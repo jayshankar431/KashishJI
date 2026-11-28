@@ -32,16 +32,18 @@ export const SEARCH_CACHE_STALE_MS = 5 * 60 * 1000; // 5 minutes Stale-While-Rev
 
 export function getHighResThumbnailUrl(videoId: string): string {
   if (!videoId) return '';
-  return `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
+  return `https://i.ytimg.com/vi/${videoId}/hq720.jpg`;
 }
 
 export function normalizeSquareThumbnail(rawUrl: string | undefined, videoId: string): string {
   const clean = (rawUrl || '').trim();
   if (clean.includes('googleusercontent.com') || clean.includes('ggpht.com')) {
-    return clean.replace(/=w\d+-h\d+[^&?]*/, '=w512-h512-l90-rj');
+    return clean.replace(/=w\d+-h\d+[^&?]*/, '=w300-h300-l85-rj');
   }
   if (videoId) {
-    return `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`;
+    // mqdefault.jpg (320x180, ~10KB) has 100% first-hit availability and zero black letterbox bars,
+    // cropping cleanly to 1:1 square with instant load speed in Android WebView/APK.
+    return `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
   }
   return clean;
 }

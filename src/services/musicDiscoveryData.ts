@@ -2041,26 +2041,41 @@ export const VIBE_CURATED_POOLS: Record<string, YouTubeTrack[]> = {
  * Returns a strictly vibe-matched Quick Picks song list:
  * - When a specific mood chip (`Romantic`, `Relax`, `Sad`, `Lo-Fi`, `Punjabi`, `Party`, `Workout`, `Focus`) is selected,
  *   ONLY songs belonging to that vibe are returned (live fetched songs + curated vibe pool), never polluted by mismatched fallback genres.
- * - When `mood === 'All'`, dynamically adapts Quick Picks to the vibe of `seedTrack` (the currently playing / last played song)
- *   and user's favorite melodies so Quick Picks always feels cohesive and never mixes jarring workout/random tracks.
+ * - When `mood === 'All'`, dynamically adapts Quick Picks to the user's LAST PLAYED SONGS (`recentHistoryTracks` + `seedTrack`),
+ *   combining live YouTube Music recommendations seeded from recent plays with multi-seed instant related tracks and matching vibe pools.
  */
 export function getVibeMatchedQuickPicks(
   mood: string,
   seedTrack?: YouTubeTrack | null,
   fetchedMoodTracks: YouTubeTrack[] = [],
-  userId = 'guest'
+  userId = 'guest',
+  recentHistoryTracks: YouTubeTrack[] = []
 ): YouTubeTrack[] {
   const seen = new Set<string>();
   const seenTitles = new Set<string>();
   const result: YouTubeTrack[] = [];
 
+  // Build ordered unique history seeds (most recent played song first)
+  const historySeeds: YouTubeTrack[] = [];
+  const seedIdSet = new Set<string>();
+  const addSeed = (t?: YouTubeTrack | null) => {
+    if (!t?.videoId || seedIdSet.has(t.videoId)) return;
+    seedIdSet.add(t.videoId);
+    historySeeds.push(resolveCanonicalTrack(t));
+  };
+  addSeed(seedTrack);
+  for (const rt of recentHistoryTracks.slice(0, 5)) {
+    addSeed(rt);
+  }
+
   const isOfficialYtmArt = (thumb?: string) =>
     Boolean(thumb) && (thumb!.includes('googleusercontent.com') || thumb!.includes('ggpht.com'));
 
-  const pushSong = (t: YouTubeTrack | undefined | null) => {
+  const pushSong = (t: YouTubeTrack | undefined | null, skipActiveSeed = false) => {
     if (!t || !t.videoId || !t.title) return;
     if (!isGenuineYouTubeMusicSong(t)) return;
     const canonical = resolveCanonicalTrack(t);
+    if (skipActiveSeed && seedTrack?.videoId && canonical.videoId === seedTrack.videoId) return;
     if (seen.has(canonical.videoId)) return;
     const tk = normalizeTrackTitleKey(canonical.title);
     if (tk && seenTitles.has(tk)) return;
@@ -2074,95 +2089,112 @@ export function getVibeMatchedQuickPicks(
     });
   };
 
-  // PRIORITY #1: Always prioritize live YouTube Music songs (especially those with official square YTM album art)
+  // PRIORITY #1: Live YouTube Music songs (seeded from recent plays when mood === 'All', or from the selected mood chip)
   if (fetchedMoodTracks.length > 0) {
+    const skipCurrent = mood === 'All' && historySeeds.length > 0;
     const withOfficialArt = fetchedMoodTracks.filter((t) => isOfficialYtmArt(t.thumbnail));
     const withoutOfficialArt = fetchedMoodTracks.filter((t) => !isOfficialYtmArt(t.thumbnail));
     for (const song of withOfficialArt) {
-      pushSong(song);
-      if (result.length >= 20) return result.slice(0, 20);
+      pushSong(song, skipCurrent);
+      if (result.length >= 18) return result.slice(0, 18);
     }
     for (const song of withoutOfficialArt) {
-      pushSong(song);
-      if (result.length >= 20) return result.slice(0, 20);
+      pushSong(song, skipCurrent);
+      if (result.length >= 18) return result.slice(0, 18);
     }
-    if (result.length >= 12) {
-      return result.slice(0, 20);
+    if (mood !== 'All' && result.length >= 12) {
+      return result.slice(0, 18);
     }
   }
 
-  // Fallback only if live YouTube Music songs are unavailable (offline) or returned fewer than 12 tracks
+  // Specific mood fallback when offline or live fetch returned fewer than 12 tracks
   if (mood && mood !== 'All') {
     const curatedForMood = VIBE_CURATED_POOLS[mood] || VIBE_CURATED_POOLS.Romantic;
     for (const song of curatedForMood) {
       pushSong(song);
-      if (result.length >= 20) break;
+      if (result.length >= 18) break;
     }
-    return result.slice(0, 20);
+    return result.slice(0, 18);
   }
 
-  // When mood === 'All' and offline/fallback, adapt to the currently playing song's vibe
-  if (seedTrack?.videoId) {
-    const ctx = inferTrackMusicalContext(seedTrack);
-    let primaryPool: YouTubeTrack[] = VIBE_CURATED_POOLS.Romantic;
-    if (ctx.language === 'punjabi' || ctx.primaryGenre === 'punjabi') {
-      primaryPool = [
-        ...VIBE_CURATED_POOLS.Punjabi,
-        ...VIBE_CURATED_POOLS.Party,
-        ...VIBE_CURATED_POOLS.Romantic,
-      ];
-    } else if (ctx.primaryGenre === 'sad') {
-      primaryPool = [
-        ...VIBE_CURATED_POOLS.Sad,
-        ...VIBE_CURATED_POOLS.Romantic,
-        ...VIBE_CURATED_POOLS['Lo-Fi'],
-      ];
-    } else if (ctx.primaryGenre === 'lofi' || ctx.primaryGenre === 'acoustic') {
-      primaryPool = [
-        ...VIBE_CURATED_POOLS['Lo-Fi'],
-        ...VIBE_CURATED_POOLS.Relax,
-        ...VIBE_CURATED_POOLS.Romantic,
-      ];
-    } else if (ctx.primaryGenre === 'workout') {
-      primaryPool = [
-        ...VIBE_CURATED_POOLS.Workout,
-        ...VIBE_CURATED_POOLS.Party,
-        ...VIBE_CURATED_POOLS.Punjabi,
-      ];
-    } else if (ctx.primaryGenre === 'sufi') {
-      primaryPool = [
-        ...VIBE_CURATED_POOLS.Focus,
-        ...VIBE_CURATED_POOLS.Relax,
-        ...VIBE_CURATED_POOLS.Romantic,
-      ];
-    } else {
-      primaryPool = [
-        ...VIBE_CURATED_POOLS.Romantic,
-        ...VIBE_CURATED_POOLS.Relax,
-      ];
+  // PRIORITY #2 (mood === 'All'): Multi-seed related tracks based on the LAST PLAYED SONGS
+  if (historySeeds.length > 0) {
+    const perSeedBuckets: YouTubeTrack[][] = historySeeds.slice(0, 4).map((seed, idx) => {
+      const limit = idx === 0 ? 8 : 5;
+      const ctx = inferTrackMusicalContext(seed);
+      return getInstantRelatedTracks(seed, limit, 'context', userId).filter((r) => {
+        if (ctx.primaryGenre !== 'workout') {
+          const rCtx = inferTrackMusicalContext(r);
+          if (rCtx.primaryGenre === 'workout') return false;
+        }
+        return true;
+      });
+    });
+
+    // Interleave round-robin across recent history seeds so Quick Picks reflects all last played songs
+    const maxLen = Math.max(0, ...perSeedBuckets.map((b) => b.length));
+    for (let i = 0; i < maxLen && result.length < 18; i++) {
+      for (let b = 0; b < perSeedBuckets.length && result.length < 18; b++) {
+        const candidate = perSeedBuckets[b][i];
+        if (candidate) pushSong(candidate, true);
+      }
     }
 
-    const related = getInstantRelatedTracks(seedTrack, 8, 'context', userId);
-    for (const r of related) {
-      if (ctx.primaryGenre !== 'workout') {
-        const rCtx = inferTrackMusicalContext(r);
-        if (rCtx.primaryGenre === 'workout') continue;
+    // Fill remaining slots with matching genre/language pools for the most recent played songs
+    for (const seed of historySeeds.slice(0, 2)) {
+      if (result.length >= 18) break;
+      const ctx = inferTrackMusicalContext(seed);
+      let primaryPool: YouTubeTrack[] = VIBE_CURATED_POOLS.Romantic;
+      if (ctx.language === 'punjabi' || ctx.primaryGenre === 'punjabi') {
+        primaryPool = [
+          ...VIBE_CURATED_POOLS.Punjabi,
+          ...VIBE_CURATED_POOLS.Party,
+          ...VIBE_CURATED_POOLS.Romantic,
+        ];
+      } else if (ctx.primaryGenre === 'sad') {
+        primaryPool = [
+          ...VIBE_CURATED_POOLS.Sad,
+          ...VIBE_CURATED_POOLS.Romantic,
+          ...VIBE_CURATED_POOLS['Lo-Fi'],
+        ];
+      } else if (ctx.primaryGenre === 'lofi' || ctx.primaryGenre === 'acoustic') {
+        primaryPool = [
+          ...VIBE_CURATED_POOLS['Lo-Fi'],
+          ...VIBE_CURATED_POOLS.Relax,
+          ...VIBE_CURATED_POOLS.Romantic,
+        ];
+      } else if (ctx.primaryGenre === 'workout') {
+        primaryPool = [
+          ...VIBE_CURATED_POOLS.Workout,
+          ...VIBE_CURATED_POOLS.Party,
+          ...VIBE_CURATED_POOLS.Punjabi,
+        ];
+      } else if (ctx.primaryGenre === 'sufi') {
+        primaryPool = [
+          ...VIBE_CURATED_POOLS.Focus,
+          ...VIBE_CURATED_POOLS.Relax,
+          ...VIBE_CURATED_POOLS.Romantic,
+        ];
+      } else {
+        primaryPool = [
+          ...VIBE_CURATED_POOLS.Romantic,
+          ...VIBE_CURATED_POOLS.Relax,
+        ];
       }
-      pushSong(r);
-      if (result.length >= 20) break;
-    }
-    for (const p of primaryPool) {
-      pushSong(p);
-      if (result.length >= 20) break;
+
+      for (const p of primaryPool) {
+        pushSong(p, true);
+        if (result.length >= 18) break;
+      }
     }
   }
 
   for (const qp of QUICK_PICKS_TRACKS) {
-    pushSong(qp);
-    if (result.length >= 20) break;
+    pushSong(qp, false);
+    if (result.length >= 18) break;
   }
 
-  return result.slice(0, 20);
+  return result.slice(0, 18);
 }
 
 

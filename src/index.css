@@ -176,7 +176,7 @@
   --ytm-chip-text: rgba(255, 255, 255, 0.92);
   --ytm-chip-active-bg: #ff4d79;
   --ytm-chip-active-text: #ffffff;
-  --ytm-input-bg: rgba(22, 12, 44, 0.72);
+  --ytm-input-bg: rgba(22, 12, 44, 0.86);
   --ytm-sheet-bg: rgba(16, 9, 34, 0.94);
   --ytm-backdrop: rgba(5, 2, 14, 0.82);
 }
@@ -215,7 +215,7 @@
   --ytm-chip-text: #cffafe;
   --ytm-chip-active-bg: #06b6d4;
   --ytm-chip-active-text: #021426;
-  --ytm-input-bg: rgba(7, 27, 54, 0.74);
+  --ytm-input-bg: rgba(7, 27, 54, 0.86);
   --ytm-sheet-bg: rgba(5, 20, 42, 0.95);
   --ytm-backdrop: rgba(2, 10, 24, 0.84);
 }
@@ -1825,6 +1825,87 @@ html[data-perf="low"] .shadow-xl {
 html[data-perf="low"] .shadow-lg {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22) !important;
 }
+
+/* ==========================================================================
+   🎵 MUSIC PLAYER OPAQUE DARK GRADIENT ISOLATION
+   Prevents global glass/liquid-glass/low-perf header & footer overrides from
+   making the Music Player shell, search header, or mini-player transparent.
+   ========================================================================== */
+html[data-perf="low"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-theme="glass"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-theme="liquid-glass"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-perf="low"][data-theme="glass"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-perf="low"][data-theme="liquid-glass"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-perf="low"][data-theme="default"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-perf="low"][data-theme="dark"] .ytm-opaque-dark header.ytm-header-bare {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ==========================================================================
+   🔍 MUSIC PLAYER SEARCH INPUT CONTRAST & THEME ISOLATION FIX
+   Placed last with high specificity so glass / liquid-glass / low-perf generic
+   input rules never hide text or add double borders inside the pill search bar.
+   ========================================================================== */
+html input.ytm-search-input,
+html input.ytm-search-input:focus,
+html[data-theme] input.ytm-search-input,
+html[data-theme] input.ytm-search-input:focus,
+html[data-perf="low"][data-theme] input.ytm-search-input,
+html[data-perf="low"][data-theme] input.ytm-search-input:focus,
+html[data-theme="glass"] input.ytm-search-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-theme="glass"] input.ytm-search-input:focus,
+html[data-theme="liquid-glass"] input.ytm-search-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-theme="liquid-glass"] input.ytm-search-input:focus,
+html[data-perf="low"][data-theme="glass"] input.ytm-search-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-perf="low"][data-theme="liquid-glass"] input.ytm-search-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: var(--ytm-text) !important;
+  -webkit-text-fill-color: var(--ytm-text) !important;
+  caret-color: var(--ytm-accent) !important;
+  opacity: 1 !important;
+  font-size: 16px !important;
+  line-height: 1.35 !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+}
+
+html input.ytm-search-input::placeholder,
+html[data-theme] input.ytm-search-input::placeholder,
+html[data-theme="glass"] input.ytm-search-input::placeholder,
+html[data-theme="liquid-glass"] input.ytm-search-input::placeholder {
+  color: var(--ytm-text-muted) !important;
+  -webkit-text-fill-color: var(--ytm-text-muted) !important;
+  opacity: 0.85 !important;
+}
+
+html input.ytm-search-input:-webkit-autofill,
+html input.ytm-search-input:-webkit-autofill:hover,
+html input.ytm-search-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--ytm-text) !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--ytm-input-bg) inset !important;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+/* Hide redundant native WebKit search clear 'X' since we render our own theme-matched Clear button */
+input.ytm-search-input::-webkit-search-decoration,
+input.ytm-search-input::-webkit-search-cancel-button,
+input.ytm-search-input::-webkit-search-results-button,
+input.ytm-search-input::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  display: none;
+}
+
 
 
 

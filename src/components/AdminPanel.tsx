@@ -127,6 +127,39 @@ const SIDEBAR_ITEMS: { id: AdminSectionId; label: string; icon: React.FC<{ class
 
 const MEDIA_CATEGORIES = ['Gallery', 'Secret Photos', 'Open When', 'Home photo', 'Uploads From Her'] as const;
 
+interface FeatureControlCardProps {
+  label: string;
+  description?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  borderCol: string;
+  textMuted: string;
+}
+
+const FeatureControlCard: React.FC<FeatureControlCardProps> = React.memo(
+  ({ label, description, checked, onChange, borderCol, textMuted }) => (
+    <label
+      title={label}
+      className={`admin-toggle-card rounded-[12px] border ${borderCol} bg-[var(--admin-bg)]/45 hover:border-[var(--admin-primary)] transition-colors cursor-pointer`}
+    >
+      <div className="min-w-0">
+        <span className="admin-toggle-label">{label}</span>
+        {description && (
+          <div className={`text-[10.5px] ${textMuted} leading-snug mt-0.5`}>
+            {description}
+          </div>
+        )}
+      </div>
+      <input
+        type="checkbox"
+        aria-label={label}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+    </label>
+  )
+);
+
 export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const site = useSite();
 
@@ -141,6 +174,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     }
   });
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+
+  // Lock background page scroll when mobile drawer is open & close drawer on Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && sidebarOpen) {
+        setSidebarOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isOpen, sidebarOpen]);
 
   // Keep active section saved in localStorage
   useEffect(() => {
@@ -2169,15 +2220,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const bgSubtle = 'bg-[var(--admin-card)] text-[var(--admin-text)]';
   const borderCol = 'border-[var(--admin-border)]';
   const textMuted = 'text-[var(--admin-text-muted)]';
-  const inputCls = `w-full px-2.5 py-1.5 text-[12px] rounded-[10px] border ${borderCol} bg-[var(--admin-input-bg)] text-[var(--admin-text)] placeholder:text-[var(--admin-text-muted)] focus:outline-none focus:border-[var(--admin-primary)] transition-colors`;
+  const inputCls = `w-full min-w-0 max-w-full px-3 py-2 text-[13px] rounded-[10px] border ${borderCol} bg-[var(--admin-input-bg)] text-[var(--admin-text)] placeholder:text-[var(--admin-text-muted)] focus:outline-none focus:border-[var(--admin-primary)] transition-colors`;
   const btnPrimary =
-    'px-3 py-1.5 text-[12px] font-semibold rounded-[10px] border border-[var(--admin-primary)] bg-[var(--admin-primary)] text-[var(--admin-primary-text)] hover:bg-[var(--admin-primary-hover)] hover:border-[var(--admin-primary-hover)] cursor-pointer whitespace-nowrap touch-manipulation active:scale-95 transition-all';
-  const btnSecondary = `px-2.5 py-1 text-[12px] rounded-[10px] border ${borderCol} bg-[var(--admin-card)] text-[var(--admin-text)] hover:bg-[var(--admin-card-hover)] hover:border-[var(--admin-primary)] cursor-pointer whitespace-nowrap touch-manipulation active:scale-95 transition-all`;
-  const btnDanger = `px-2.5 py-1 text-[12px] rounded-[10px] border ${borderCol} bg-[var(--admin-card)] text-[var(--admin-text)] hover:bg-[var(--admin-card-hover)] hover:border-rose-400/60 cursor-pointer whitespace-nowrap touch-manipulation active:scale-95 transition-all`;
+    'inline-flex items-center justify-center gap-1.5 min-h-[36px] max-w-full px-3.5 py-1.5 text-[12px] font-semibold rounded-[10px] border border-[var(--admin-primary)] bg-[var(--admin-primary)] text-[var(--admin-primary-text)] hover:bg-[var(--admin-primary-hover)] hover:border-[var(--admin-primary-hover)] cursor-pointer whitespace-nowrap touch-manipulation active:scale-95 transition-all';
+  const btnSecondary = `inline-flex items-center justify-center gap-1.5 min-h-[36px] max-w-full px-3 py-1.5 text-[12px] font-medium rounded-[10px] border ${borderCol} bg-[var(--admin-card)] text-[var(--admin-text)] hover:bg-[var(--admin-card-hover)] hover:border-[var(--admin-primary)] cursor-pointer whitespace-nowrap touch-manipulation active:scale-95 transition-all`;
+  const btnDanger = `inline-flex items-center justify-center gap-1.5 min-h-[36px] max-w-full px-3 py-1.5 text-[12px] font-medium rounded-[10px] border ${borderCol} bg-[var(--admin-card)] text-[var(--admin-text)] hover:bg-[var(--admin-card-hover)] hover:border-rose-400/60 cursor-pointer whitespace-nowrap touch-manipulation active:scale-95 transition-all`;
 
   const adminScopedCss = `
-    @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap');
-    :root {
+    .kashish-admin-panel {
       --admin-bg: #1e2130;
       --admin-card: #292d42;
       --admin-card-hover: #323750;
@@ -2189,10 +2239,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       --admin-primary-hover: #85a0ff;
       --admin-primary-text: #141726;
       --admin-modal-backdrop: rgba(20, 23, 34, 0.84);
-    }
-    .kashish-admin-panel {
       background-color: var(--admin-bg) !important;
       color: var(--admin-text) !important;
+      overflow-x: hidden;
+      max-width: 100vw;
+      writing-mode: horizontal-tb !important;
+    }
+    .kashish-admin-panel[data-admin-theme="light"] {
+      --admin-bg: #f3f5fb;
+      --admin-card: #ffffff;
+      --admin-card-hover: #eef2ff;
+      --admin-input-bg: #f8faff;
+      --admin-border: #d5dceb;
+      --admin-text: #182036;
+      --admin-text-muted: #5b647f;
+      --admin-primary: #4f6ef7;
+      --admin-primary-hover: #3b5be8;
+      --admin-primary-text: #ffffff;
+      --admin-modal-backdrop: rgba(15, 23, 42, 0.56);
+    }
+    .kashish-admin-panel,
+    .kashish-admin-panel *,
+    .kashish-admin-panel *::before,
+    .kashish-admin-panel *::after {
+      box-sizing: border-box;
     }
     .kashish-admin-panel,
     .kashish-admin-panel *:not(.overlay-preview-custom-font),
@@ -2209,7 +2279,87 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     .kashish-admin-panel h3:not(.overlay-preview-custom-font),
     .kashish-admin-panel pre,
     .kashish-admin-panel code {
-      font-family: 'Poppins', system-ui, sans-serif !important;
+      font-family: 'Poppins', system-ui, -apple-system, sans-serif !important;
+    }
+    /* Strict horizontal text discipline: prevent vertical character/word stacking */
+    .kashish-admin-panel h1,
+    .kashish-admin-panel h2,
+    .kashish-admin-panel h3,
+    .kashish-admin-panel h4,
+    .kashish-admin-panel p,
+    .kashish-admin-panel label,
+    .kashish-admin-panel th,
+    .kashish-admin-panel td {
+      writing-mode: horizontal-tb !important;
+      word-break: normal !important;
+      overflow-wrap: break-word !important;
+    }
+    .kashish-admin-panel .admin-url-break {
+      overflow-wrap: anywhere !important;
+      word-break: break-word !important;
+    }
+    /* Responsive grids with strict 100% max-width bounding */
+    .kashish-admin-panel .admin-kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 146px), 1fr));
+      gap: 0.75rem;
+      width: 100%;
+      max-width: 100%;
+    }
+    /* FeatureControlCard Grid: responsive auto-fill cards (min 300px, clamped to 100% on narrow mobile) */
+    .kashish-admin-panel .admin-feature-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+      gap: 0.75rem;
+      align-items: stretch;
+      width: 100%;
+      max-width: 100%;
+    }
+    .kashish-admin-panel .admin-status-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+      gap: 0.625rem;
+      width: 100%;
+      max-width: 100%;
+    }
+    /* 2-track CSS Grid inside every FeatureControlCard: horizontal label track + aligned toggle track */
+    .kashish-admin-panel .admin-toggle-card {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 36px;
+      align-items: center;
+      gap: 0.75rem;
+      min-height: 52px;
+      height: 100%;
+      width: 100%;
+      max-width: 100%;
+      padding: 0.7rem 0.875rem;
+      min-width: 0;
+    }
+    .kashish-admin-panel .admin-toggle-card > input[type="checkbox"] {
+      justify-self: end;
+      align-self: center;
+      margin: 0;
+    }
+    .kashish-admin-panel .admin-toggle-label,
+    .kashish-admin-panel .admin-card-label {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      white-space: nowrap !important;
+      word-break: keep-all !important;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .kashish-admin-panel .admin-toggle-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.3;
+    }
+    .kashish-admin-panel .admin-table-wrap {
+      width: 100%;
+      max-width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
     }
     .kashish-admin-panel a {
       color: var(--admin-primary);
@@ -2220,20 +2370,52 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     }
     .kashish-admin-panel button {
       border-radius: 10px;
+      line-height: 1.3;
+      white-space: nowrap;
+      max-width: 100%;
     }
-    .kashish-admin-panel input:not([type="checkbox"]):not([type="range"]),
+    .kashish-admin-panel input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
     .kashish-admin-panel select,
     .kashish-admin-panel textarea {
+      width: 100%;
+      min-width: 0;
+      max-width: 100%;
+      min-height: 38px;
+      font-size: 13px !important;
+      line-height: 1.4;
       border-radius: 10px;
-      background-color: var(--admin-input-bg);
-      color: var(--admin-text);
-      border-color: var(--admin-border);
+      background-color: var(--admin-input-bg) !important;
+      background-image: none !important;
+      color: var(--admin-text) !important;
+      -webkit-text-fill-color: var(--admin-text) !important;
+      border: 1px solid var(--admin-border) !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      box-shadow: none !important;
     }
-    .kashish-admin-panel input:not([type="checkbox"]):not([type="range"]):focus,
+    .kashish-admin-panel input[type="file"] {
+      padding: 6px 8px;
+      font-size: 12px !important;
+    }
+    @media (max-width: 767px) {
+      .kashish-admin-panel input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+      .kashish-admin-panel select,
+      .kashish-admin-panel textarea {
+        font-size: 15px !important;
+        min-height: 42px;
+      }
+    }
+    @media (max-width: 380px) {
+      .kashish-admin-panel .admin-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.5rem;
+      }
+    }
+    .kashish-admin-panel input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus,
     .kashish-admin-panel select:focus,
     .kashish-admin-panel textarea:focus {
-      border-color: var(--admin-primary);
-      outline: none;
+      border-color: var(--admin-primary) !important;
+      outline: none !important;
     }
     .kashish-admin-panel select option {
       background-color: var(--admin-card) !important;
@@ -2253,7 +2435,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       transition: background-color 0.15s ease;
     }
     .kashish-admin-panel tbody tr:hover {
-      background-color: rgba(41, 45, 66, 0.55);
+      background-color: rgba(108, 140, 255, 0.08);
     }
     .kashish-admin-panel img:not(.rounded-full),
     .kashish-admin-panel video {
@@ -2262,34 +2444,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     .kashish-admin-panel input[type="checkbox"] {
       appearance: none;
       -webkit-appearance: none;
-      width: 28px;
-      height: 16px;
+      width: 34px;
+      height: 19px;
+      min-width: 34px;
+      min-height: 19px;
       border-radius: 999px !important;
-      border: 1px solid var(--admin-border);
-      background-color: var(--admin-input-bg);
+      border: 1px solid var(--admin-border) !important;
+      background-color: var(--admin-input-bg) !important;
       position: relative;
       cursor: pointer;
       vertical-align: middle;
       flex-shrink: 0;
-      transition: all 0.15s ease;
+      transition: all 0.16s ease;
     }
     .kashish-admin-panel input[type="checkbox"]:checked {
-      background-color: var(--admin-primary);
-      border-color: var(--admin-primary);
+      background-color: var(--admin-primary) !important;
+      border-color: var(--admin-primary) !important;
     }
     .kashish-admin-panel input[type="checkbox"]::after {
       content: '';
       position: absolute;
       top: 2px;
       left: 2px;
-      width: 10px;
-      height: 10px;
+      width: 13px;
+      height: 13px;
       border-radius: 999px;
       background: var(--admin-text-muted);
-      transition: all 0.15s ease;
+      transition: transform 0.16s ease, background-color 0.16s ease;
     }
     .kashish-admin-panel input[type="checkbox"]:checked::after {
-      left: 14px;
+      transform: translateX(15px);
       background: var(--admin-primary-text);
     }
     .kashish-admin-panel input[type="range"] {
@@ -2317,13 +2501,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   if (!isAdminAuthenticated) {
     return (
       <div
-        style={{ fontFamily: "'Poppins', system-ui, sans-serif", fontSize: '12px' }}
-        className={`kashish-admin-panel fixed inset-0 z-[2000] ${bgMain} flex flex-col justify-between p-4 select-none`}
+        data-admin-theme={dark ? 'dark' : 'light'}
+        style={{
+          fontFamily: "'Poppins', system-ui, sans-serif",
+          fontSize: '12px',
+          paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))',
+          paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom, 0px))',
+        }}
+        className={`kashish-admin-panel fixed inset-0 z-[2000] ${bgMain} flex flex-col justify-between p-3 sm:p-4 overflow-y-auto select-none`}
       >
         <style>{adminScopedCss}</style>
-        <div className={`flex items-center justify-between pb-3 border-b ${borderCol}`}>
-          <span className="font-bold tracking-tight text-[13px]">KASHISH CONTROL CENTER</span>
-          <div className="flex items-center gap-2">
+        <div className={`flex flex-wrap items-center justify-between gap-2 pb-3 border-b ${borderCol}`}>
+          <span className="font-bold tracking-tight text-[13px] whitespace-nowrap">KASHISH CONTROL CENTER</span>
+          <div className="flex items-center gap-2 shrink-0">
             <button onClick={() => setDark(!dark)} className={btnSecondary}>
               {dark ? 'Light' : 'Dark'}
             </button>
@@ -2333,10 +2523,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           </div>
         </div>
 
-        <div className={`w-full max-w-xs mx-auto rounded-[14px] border ${borderCol} ${bgSubtle} p-5 space-y-4`}>
+        <div className={`w-full max-w-sm mx-auto my-6 rounded-[14px] border ${borderCol} ${bgSubtle} p-5 space-y-4`}>
           <div>
-            <h1 className="text-[13px] font-bold">Admin Authentication</h1>
-            <p className={`text-[11px] ${textMuted} mt-0.5`}>
+            <h1 className="text-[14px] font-bold">Admin Authentication</h1>
+            <p className={`text-[11px] ${textMuted} mt-0.5 admin-url-break`}>
               Restricted to single owner ({ADMIN_EMAIL})
             </p>
           </div>
@@ -2363,8 +2553,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                 className={inputCls}
               />
             </div>
-            {authError && <p className="text-[11px] font-medium underline">{authError}</p>}
-            <button type="submit" disabled={authLoading} className={`${btnPrimary} w-full`}>
+            {authError && <p className="text-[11px] font-medium text-rose-400 underline">{authError}</p>}
+            <button type="submit" disabled={authLoading} className={`${btnPrimary} w-full h-10`}>
               {authLoading ? 'Signing in...' : 'Sign In with Email/Password'}
             </button>
           </form>
@@ -2394,22 +2584,43 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   return (
     <div
-      style={{ fontFamily: "'Poppins', system-ui, sans-serif", fontSize: '12px' }}
+      data-admin-theme={dark ? 'dark' : 'light'}
+      style={{
+        fontFamily: "'Poppins', system-ui, sans-serif",
+        fontSize: '12px',
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+        paddingBottom: 'env(safe-area-inset-bottom, 0px)',
+      }}
       className={`kashish-admin-panel fixed inset-0 z-[2000] ${bgMain} flex flex-col overflow-hidden`}
     >
       <style>{adminScopedCss}</style>
-      {/* Top Header Bar (Mobile responsive, 1px border) */}
-      <header className={`py-2.5 px-4 shrink-0 border-b ${borderCol} bg-[var(--admin-card)] flex items-center justify-between gap-3`}>
-        <div className="flex items-center gap-2.5 min-w-0">
+      {/* Top Header Bar (Responsive across 320px mobile -> 1920px desktop) */}
+      <header className={`w-full max-w-full py-2 px-2.5 sm:px-4 shrink-0 border-b ${borderCol} bg-[var(--admin-card)] flex items-center justify-between gap-2 sm:gap-3 min-h-[54px]`}>
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
+          {/* Mobile Drawer Trigger (< 768px) */}
           <button
+            type="button"
             onClick={() => setSidebarOpen(!sidebarOpen)}
-            className={`p-2 rounded-[10px] border ${borderCol} bg-[var(--admin-bg)] hover:bg-[var(--admin-card-hover)] cursor-pointer active:scale-95 transition-all flex items-center justify-center`}
-            aria-label="Toggle Menu"
+            className={`md:hidden w-10 h-10 shrink-0 rounded-[10px] border ${borderCol} bg-[var(--admin-bg)] hover:bg-[var(--admin-card-hover)] cursor-pointer active:scale-95 transition-all flex items-center justify-center`}
+            aria-label="Toggle Navigation Menu"
+            aria-expanded={sidebarOpen}
           >
             {sidebarOpen ? <X className="w-4.5 h-4.5" /> : <Menu className="w-4.5 h-4.5" />}
           </button>
+
+          {/* Desktop/Tablet Sidebar Collapse Toggle (>= 768px) */}
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((prev) => !prev)}
+            className={`hidden md:flex w-9 h-9 shrink-0 rounded-[10px] border ${borderCol} bg-[var(--admin-bg)] hover:bg-[var(--admin-card-hover)] cursor-pointer active:scale-95 transition-all items-center justify-center`}
+            aria-label={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+            title={sidebarCollapsed ? 'Expand Sidebar' : 'Collapse Sidebar'}
+          >
+            <Menu className="w-4 h-4" />
+          </button>
+
           <div className="flex flex-col min-w-0">
-            <span className="font-bold text-[13px] tracking-tight truncate leading-tight uppercase">
+            <span className="font-bold text-[12px] sm:text-[13.5px] tracking-tight truncate leading-tight uppercase">
               Kashish Control Center
             </span>
             <span className={`text-[10px] ${textMuted} truncate hidden sm:block`}>
@@ -2418,25 +2629,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {dataLoading && (
-            <div className={`flex items-center gap-1.5 px-2 py-1 rounded-full border ${borderCol} bg-[var(--admin-bg)]`}>
+            <div className={`flex items-center gap-1.5 px-2 py-1 rounded-full border ${borderCol} bg-[var(--admin-bg)] shrink-0`}>
               <div className="w-1.5 h-1.5 rounded-full bg-[var(--admin-primary)] animate-pulse" />
-              <span className="hidden sm:inline text-[10px] uppercase font-bold tracking-wider">Syncing</span>
+              <span className="hidden sm:inline text-[10px] uppercase font-bold tracking-wider whitespace-nowrap">Syncing</span>
             </div>
           )}
 
           <button
+            type="button"
             onClick={() => setDark(!dark)}
-            className={`p-2 rounded-[10px] border ${borderCol} bg-[var(--admin-bg)] hover:bg-[var(--admin-card-hover)] cursor-pointer active:scale-95 transition-all`}
-            title="Toggle Theme"
+            className={`w-9 h-9 sm:w-9 sm:h-9 shrink-0 rounded-[10px] border ${borderCol} bg-[var(--admin-bg)] hover:bg-[var(--admin-card-hover)] cursor-pointer active:scale-95 transition-all flex items-center justify-center`}
+            title={dark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
+            aria-label="Toggle Theme"
           >
             {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
 
-          <button 
-            onClick={onClose} 
-            className={`${btnPrimary} text-[11px] h-9 px-4 uppercase tracking-wide font-bold`}
+          <button
+            type="button"
+            onClick={onClose}
+            className={`${btnPrimary} text-[11px] h-9 px-3 sm:px-4 uppercase tracking-wide font-bold shrink-0`}
           >
             Exit
           </button>
@@ -2446,22 +2660,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       {/* Email Verification Warning Banner (required by hardened Firestore rules) */}
       {!emailVerifiedState && (
         <div className="px-3 py-2 border-b border-amber-500/35 bg-amber-500/15 text-amber-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <span className="font-medium">
+          <span className="font-medium min-w-0 flex-1">
             Admin email ({currentUser?.email}) is not verified yet — Firestore rules require a verified email for live Admin writes.
           </span>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
             <button
               type="button"
               onClick={() => void handleSendAdminVerificationEmail()}
               disabled={sendingVerifyEmail}
-              className="px-2.5 py-1 rounded-lg bg-amber-500 text-black font-bold text-[10px] cursor-pointer disabled:opacity-50"
+              className="px-2.5 py-1.5 rounded-lg bg-amber-500 text-black font-bold text-[10.5px] whitespace-nowrap cursor-pointer disabled:opacity-50"
             >
               {sendingVerifyEmail ? 'Sending...' : 'Send Verification Email'}
             </button>
             <button
               type="button"
               onClick={() => void handleRefreshAdminAuth()}
-              className="px-2.5 py-1 rounded-lg border border-amber-400/50 text-amber-100 font-semibold text-[10px] cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg border border-amber-400/50 text-amber-100 font-semibold text-[10.5px] whitespace-nowrap cursor-pointer"
             >
               Refresh Sync
             </button>
@@ -2471,21 +2685,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
       {/* Notification Toast Strip for Mobile/Desktop */}
       {(statusText || errorText) && (
-        <div className={`px-3 py-1.5 border-b ${borderCol} ${errorText ? 'bg-rose-500/15 text-rose-300 border-rose-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'} flex items-center justify-between gap-2 text-[11px] font-medium animate-in fade-in`}>
-          <span className="truncate">{errorText || statusText}</span>
+        <div className={`px-3 py-2 border-b ${borderCol} ${errorText ? 'bg-rose-500/15 text-rose-300 border-rose-500/30' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'} flex items-center justify-between gap-2 text-[11.5px] font-medium`}>
+          <span className="min-w-0 flex-1 break-words">{errorText || statusText}</span>
           <button
+            type="button"
             onClick={() => {
               setStatusText('');
               setErrorText('');
             }}
-            className="text-[10px] opacity-70 hover:opacity-100 cursor-pointer"
+            aria-label="Dismiss notification"
+            className="w-7 h-7 shrink-0 rounded-md flex items-center justify-center text-[11px] opacity-80 hover:opacity-100 cursor-pointer"
           >
             ✕
           </button>
         </div>
       )}
 
-      {/* Mobile Sidebar Overlay Backdrop */}
+      {/* Mobile Sidebar Overlay Backdrop (< 768px) */}
       {sidebarOpen && (
         <div
           className="fixed inset-0 bg-[var(--admin-modal-backdrop)] backdrop-blur-xs z-40 md:hidden"
@@ -2494,16 +2710,35 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       )}
 
       {/* Main Workspace: Collapsible Left Sidebar + Content Viewport */}
-      <div className="flex-1 flex min-h-0 relative">
-        {/* Left Sidebar */}
+      <div className="flex-1 w-full max-w-full flex min-h-0 min-w-0 relative overflow-hidden">
+        {/* Left Sidebar (Mobile Overlay Drawer < 768px; Compact/Collapsible Sidebar >= 768px) */}
         <aside
+          aria-label="Admin Navigation"
           className={`${
             sidebarOpen
-              ? `fixed inset-y-0 left-0 z-50 w-64 rounded-r-[16px] shadow-2xl bg-[var(--admin-card)] border-r ${borderCol} animate-in slide-in-from-left duration-200`
+              ? `fixed inset-y-0 left-0 z-50 flex w-[min(85vw,296px)] shadow-2xl bg-[var(--admin-card)] border-r ${borderCol}`
               : 'hidden'
-          } md:block md:static md:w-56 shrink-0 border-r ${borderCol} ${bgSubtle} overflow-y-auto flex flex-col justify-between`}
+          } md:static md:z-auto md:flex md:shadow-none ${
+            sidebarCollapsed ? 'md:w-[68px]' : 'md:w-[216px] lg:w-[236px] xl:w-[252px]'
+          } shrink-0 border-r ${borderCol} ${bgSubtle} flex-col justify-between overflow-hidden transition-[width] duration-200 ease-out`}
         >
-          <nav className="p-2 space-y-1">
+          {/* Dedicated Mobile Drawer Header with Close Button */}
+          <div className={`md:hidden flex items-center justify-between gap-2 px-3.5 py-3 border-b ${borderCol} shrink-0`}>
+            <div className="min-w-0">
+              <div className="font-bold text-[12px] uppercase tracking-wider truncate">Admin Sections</div>
+              <div className={`text-[10px] ${textMuted} truncate`}>{currentUser?.email}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(false)}
+              aria-label="Close Navigation Drawer"
+              className={`w-9 h-9 shrink-0 rounded-[10px] border ${borderCol} bg-[var(--admin-bg)] flex items-center justify-center cursor-pointer active:scale-95`}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <nav className="flex-1 overflow-y-auto p-2 space-y-1">
             {SIDEBAR_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeSection === item.id;
@@ -2511,22 +2746,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               return (
                 <button
                   key={item.id}
+                  type="button"
+                  title={item.label}
                   onClick={() => {
                     setActiveSection(item.id);
                     setSidebarOpen(false);
                   }}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-[12px] rounded-[10px] border cursor-pointer active:scale-98 transition-all ${
+                  className={`w-full min-h-[40px] flex items-center ${
+                    sidebarCollapsed ? 'md:justify-center md:px-2' : 'justify-between px-3'
+                  } gap-2 py-2 text-left text-[12.5px] rounded-[10px] border cursor-pointer active:scale-[0.99] transition-all ${
                     isActive
                       ? 'bg-[var(--admin-primary)] text-[var(--admin-primary-text)] border-[var(--admin-primary)] hover:bg-[var(--admin-primary-hover)] font-bold shadow-sm'
                       : `border-transparent ${textMuted} hover:text-[var(--admin-text)] hover:bg-[var(--admin-card-hover)]`
                   }`}
                 >
-                  <span className="flex items-center gap-2 min-w-0">
+                  <span className="flex items-center gap-2.5 min-w-0">
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    <span className={`whitespace-nowrap truncate ${sidebarCollapsed ? 'md:hidden' : ''}`}>
+                      {item.label}
+                    </span>
                   </span>
                   {badgeCount > 0 && (
-                    <span className="px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-rose-600 text-[var(--admin-text)] tabular-nums shrink-0">
+                    <span
+                      className={`px-1.5 py-0.5 text-[10px] font-bold rounded-md bg-rose-600 text-white tabular-nums shrink-0 ${
+                        sidebarCollapsed ? 'md:hidden' : ''
+                      }`}
+                    >
                       {badgeCount}
                     </span>
                   )}
@@ -2535,72 +2780,82 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
             })}
           </nav>
 
-          <div className={`p-2.5 border-t ${borderCol} space-y-1.5`}>
-            <div className={`text-[11px] ${textMuted} truncate`}>Project: {firebaseConfig.projectId}</div>
+          <div className={`p-2.5 border-t ${borderCol} space-y-2 shrink-0`}>
+            <div className={`text-[10.5px] ${textMuted} truncate ${sidebarCollapsed ? 'md:hidden' : ''}`}>
+              Project: {firebaseConfig.projectId}
+            </div>
             <button
+              type="button"
+              title="Sign Out"
               onClick={async () => {
                 await signOut(auth);
                 onClose();
               }}
-              className={`${btnSecondary} w-full flex items-center justify-center gap-1.5 py-2`}
+              className={`${btnSecondary} w-full py-2 ${sidebarCollapsed ? 'md:px-0' : ''}`}
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Sign Out</span>
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span className={sidebarCollapsed ? 'md:hidden' : ''}>Sign Out</span>
             </button>
           </div>
         </aside>
 
-        {/* Main Content Viewport */}
-        <main className="flex-1 overflow-y-auto p-3.5 sm:p-6 space-y-5">
-          {/* Mobile Quick Horizontal Section Bar (< md screens) */}
-          <div className={`md:hidden flex items-center gap-2 overflow-x-auto pb-3 scrollbar-none border-b ${borderCol} shrink-0 select-none`}>
-            {SIDEBAR_ITEMS.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeSection === item.id;
-              const badgeCount = item.id === 'users' ? pendingUsersList.length : 0;
-              return (
-                <button
-                  key={`mob_tab_${item.id}`}
-                  onClick={() => setActiveSection(item.id)}
-                  className={`px-3.5 py-2 rounded-[12px] text-[11px] font-bold transition-all whitespace-nowrap shrink-0 flex items-center gap-2 cursor-pointer active:scale-95 ${
-                    isActive
-                      ? 'bg-[var(--admin-primary)] text-[var(--admin-primary-text)] border border-[var(--admin-primary)] hover:bg-[var(--admin-primary-hover)] shadow-sm'
-                      : `${textMuted} bg-[var(--admin-card)] hover:bg-[var(--admin-card-hover)] hover:text-[var(--admin-text)] border ${borderCol}`
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="uppercase tracking-tight">{item.label.split('. ').pop()}</span>
-                  {badgeCount > 0 && (
-                    <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-full bg-rose-600 text-[var(--admin-text)] tabular-nums">
-                      {badgeCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+        {/* Main Content Viewport (min-w-0 & overflow-x-hidden prevent any child from blowing out viewport width) */}
+        <main
+          className={`flex-1 min-w-0 w-full max-w-full ${
+            sidebarOpen ? 'overflow-hidden md:overflow-y-auto' : 'overflow-y-auto'
+          } overflow-x-hidden p-3 sm:p-5 lg:p-6`}
+        >
+          <div className="w-full max-w-[1600px] mx-auto space-y-5 min-w-0">
+            {/* Mobile Quick Horizontal Section Bar (< md screens) */}
+            <div className={`md:hidden w-full max-w-full flex items-center gap-2 overflow-x-auto no-scrollbar pb-3 border-b ${borderCol} shrink-0 select-none`}>
+              {SIDEBAR_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = activeSection === item.id;
+                const badgeCount = item.id === 'users' ? pendingUsersList.length : 0;
+                return (
+                  <button
+                    key={`mob_tab_${item.id}`}
+                    type="button"
+                    onClick={() => setActiveSection(item.id)}
+                    className={`px-3.5 py-2 min-h-[38px] rounded-[12px] text-[11.5px] font-semibold transition-all whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer active:scale-95 ${
+                      isActive
+                        ? 'bg-[var(--admin-primary)] text-[var(--admin-primary-text)] border border-[var(--admin-primary)] hover:bg-[var(--admin-primary-hover)] shadow-sm font-bold'
+                        : `${textMuted} bg-[var(--admin-card)] hover:bg-[var(--admin-card-hover)] hover:text-[var(--admin-text)] border ${borderCol}`
+                    }`}
+                  >
+                    <Icon className="w-3.5 h-3.5 shrink-0" />
+                    <span className="whitespace-nowrap">{item.label.split('. ').pop()}</span>
+                    {badgeCount > 0 && (
+                      <span className="px-1.5 py-0.5 text-[9.5px] font-bold rounded-full bg-rose-600 text-white tabular-nums">
+                        {badgeCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
 
           {/* 1. DASHBOARD */}
           {activeSection === 'dashboard' && (
-            <div className="space-y-6 animate-in fade-in slide-in-from-bottom-2 duration-300">
-              <div className={`flex items-center justify-between border-b ${borderCol} pb-3`}>
-                <h2 className="text-[14px] font-bold uppercase tracking-widest text-[var(--admin-text)]">
+            <div className="w-full max-w-full min-w-0 space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+              <div className={`flex flex-wrap items-center justify-between gap-2 border-b ${borderCol} pb-3`}>
+                <h2 className="text-[14px] font-bold uppercase tracking-wider text-[var(--admin-text)]">
                   Dashboard Overview
                 </h2>
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 shrink-0">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span className={`text-[10px] uppercase font-bold tracking-widest ${textMuted}`}>Live Sync</span>
+                  <span className={`text-[10.5px] uppercase font-bold tracking-wider whitespace-nowrap ${textMuted}`}>Live Sync</span>
                 </div>
               </div>
 
               {/* Pending User Approvals Alert Banner on Dashboard */}
               {pendingUsersList.length > 0 && (
-                <div className={`p-4 rounded-[16px] border border-amber-500/30 bg-amber-500/5 flex flex-wrap items-center justify-between gap-4`}>
-                  <div className="flex items-center gap-3">
+                <div className={`p-3.5 sm:p-4 rounded-[16px] border border-amber-500/30 bg-amber-500/5 flex flex-wrap items-center justify-between gap-3`}>
+                  <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-full bg-amber-500/20 flex items-center justify-center text-amber-500 shrink-0">
                       <UserCheck className="w-5 h-5" />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <div className="font-bold text-[13px] text-amber-200">
                         {pendingUsersList.length} User Approvals Pending
                       </div>
@@ -2609,7 +2864,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button onClick={handleApproveAllPendingUsers} className={`${btnPrimary} h-9 px-4`}>
                       Quick Approve All
                     </button>
@@ -2620,8 +2875,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                 </div>
               )}
 
-              {/* Compact Metric Grid - Refined Breakpoints */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-9 gap-3">
+              {/* Responsive Auto-Fit KPI Metric Grid */}
+              <div className="admin-kpi-grid">
                 {[
                   { label: 'Last Opened', val: lastOpenedStr, icon: RefreshCw },
                   { label: 'Total Opens', val: String(totalOpens), icon: LayoutDashboard },
@@ -2636,16 +2891,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   <div
                     key={i}
                     onClick={() => m.target && setActiveSection(m.target as AdminSectionId)}
-                    className={`p-3.5 rounded-[16px] border ${borderCol} ${bgSubtle} flex flex-col justify-between gap-2 transition-all duration-200 ${
+                    className={`p-3.5 rounded-[14px] border ${borderCol} ${bgSubtle} flex flex-col justify-between gap-2 min-w-0 transition-all duration-200 ${
                       m.target ? 'cursor-pointer hover:border-[var(--admin-primary)] hover:bg-[var(--admin-card-hover)] group' : ''
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <m.icon className={`w-3.5 h-3.5 ${textMuted} group-hover:text-[var(--admin-text)]`} />
-                      {m.target && <div className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />}
+                      <m.icon className={`w-4 h-4 shrink-0 ${textMuted} group-hover:text-[var(--admin-text)]`} />
+                      {m.target && <div className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse shrink-0" />}
                     </div>
-                    <div>
-                      <div className={`text-[10px] uppercase font-bold tracking-wider ${textMuted} truncate`}>{m.label}</div>
+                    <div className="min-w-0 w-full">
+                      <div className={`admin-card-label text-[10.5px] uppercase font-bold tracking-wider ${textMuted}`} title={m.label}>{m.label}</div>
                       <div className="text-[14px] font-bold tabular-nums mt-0.5 truncate text-[var(--admin-text)]" title={m.val}>
                         {m.val}
                       </div>
@@ -2656,13 +2911,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
               {/* Recent Activity Feed (Latest 20 Events) */}
               <div className={`rounded-[14px] overflow-hidden border ${borderCol}`}>
-                <div className={`px-3 py-2 border-b ${borderCol} ${bgSubtle} flex flex-wrap items-center justify-between gap-2`}>
+                <div className={`px-3 py-2.5 border-b ${borderCol} ${bgSubtle} flex flex-wrap items-center justify-between gap-2`}>
                   <span className="font-bold text-[12px]">Recent Activity Feed (Latest 20 Events)</span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                     {activities.length > 0 && (
                       <button onClick={handleClearActivityLogs} className={btnDanger}>
-                        <Trash2 className="w-3 h-3 inline mr-1" />
-                        Delete All ({activities.length})
+                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Delete All ({activities.length})</span>
                       </button>
                     )}
                     <button onClick={() => setActiveSection('activity')} className={btnSecondary}>
@@ -2670,8 +2925,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </button>
                   </div>
                 </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-[12px] min-w-[500px]">
+                <div className="admin-table-wrap">
+                  <table className="w-full text-left border-collapse text-[12px] min-w-[540px]">
                     <thead>
                       <tr className={`border-b ${borderCol} ${textMuted}`}>
                         <th className="py-1.5 px-2.5 font-medium">Time</th>
@@ -2709,7 +2964,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
           {/* USER APPROVALS MANAGER */}
           {activeSection === 'users' && (
-            <div className="space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="w-full max-w-full min-w-0 space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <div className={`flex flex-wrap items-center justify-between gap-3 border-b ${borderCol} pb-3`}>
                 <div className="min-w-0">
                   <h2 className="text-[14px] font-bold uppercase tracking-widest text-[var(--admin-text)]">
@@ -2765,8 +3020,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   ))}
                 </div>
 
-                <div className="w-full sm:w-72 relative">
-                  <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${textMuted}`} />
+                <div className="w-full md:w-72 relative min-w-0">
+                  <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${textMuted}`} />
                   <input
                     type="text"
                     placeholder="Search by name or email..."
@@ -2778,15 +3033,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               </div>
 
               {/* Users Table */}
-              <div className={`rounded-[14px] overflow-hidden border ${borderCol} overflow-x-auto`}>
-                <table className="w-full text-left border-collapse text-[12px] min-w-[550px]">
+              <div className={`rounded-[14px] border ${borderCol} admin-table-wrap`}>
+                <table className="w-full text-left border-collapse text-[12px] min-w-[620px]">
                   <thead>
                     <tr className={`border-b ${borderCol} ${bgSubtle} ${textMuted}`}>
-                      <th className="py-2 px-3 font-medium">User / Email</th>
-                      <th className="py-2 px-3 font-medium">Sign-In Method</th>
-                      <th className="py-2 px-3 font-medium">Registered</th>
-                      <th className="py-2 px-3 font-medium">Status</th>
-                      <th className="py-2 px-3 font-medium text-right">Actions</th>
+                      <th className="py-2 px-3 font-medium whitespace-nowrap">User / Email</th>
+                      <th className="py-2 px-3 font-medium whitespace-nowrap">Sign-In Method</th>
+                      <th className="py-2 px-3 font-medium whitespace-nowrap">Registered</th>
+                      <th className="py-2 px-3 font-medium whitespace-nowrap">Status</th>
+                      <th className="py-2 px-3 font-medium text-right whitespace-nowrap">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -2795,14 +3050,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       const isAdminAcc = isUserAdminAccount(u);
                       return (
                         <tr key={u.id} className={`border-b ${borderCol}`}>
-                          <td className="py-2 px-3">
-                            <div className="font-bold">
+                          <td className="py-2 px-3 max-w-[240px]">
+                            <div className="font-bold truncate">
                               {u.displayName || 'User'}{' '}
                               {isAdminAcc && (
-                                <span className="ml-1 text-[10px] font-bold text-emerald-500">· ADMIN</span>
+                                <span className="ml-1 text-[10px] font-bold text-emerald-500 whitespace-nowrap">· ADMIN</span>
                               )}
                             </div>
-                            <div className={`text-[11px] ${textMuted}`}>{u.email || u.id}</div>
+                            <div className={`text-[11px] ${textMuted} admin-url-break`}>{u.email || u.id}</div>
                           </td>
                           <td className={`py-2 px-3 text-[11px] ${textMuted}`}>
                             {u.authMethod || 'google'}
@@ -2864,7 +3119,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
           {/* 2. ACTIVITY TRACKER */}
           {activeSection === 'activity' && (
-            <div className="space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="w-full max-w-full min-w-0 space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <div className={`flex flex-wrap items-center justify-between gap-3 border-b ${borderCol} pb-3`}>
                 <div className="min-w-0">
                   <h2 className="text-[14px] font-bold uppercase tracking-widest text-[var(--admin-text)]">
@@ -2891,9 +3146,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               </div>
 
               {/* Filter Bar */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                <div className="space-y-1">
-                  <label className={`block text-[10px] uppercase font-bold tracking-wider ${textMuted} ml-1`}>
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+                <div className="space-y-1 min-w-0">
+                  <label className={`block text-[10.5px] uppercase font-bold tracking-wider ${textMuted} ml-0.5`}>
                     Filter Date
                   </label>
                   <input
@@ -2903,8 +3158,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     className={`${inputCls} h-10`}
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className={`block text-[10px] uppercase font-bold tracking-wider ${textMuted} ml-1`}>
+                <div className="space-y-1 min-w-0">
+                  <label className={`block text-[10.5px] uppercase font-bold tracking-wider ${textMuted} ml-0.5`}>
                     Event Type
                   </label>
                   <select
@@ -2923,13 +3178,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     <option value="letter_opened">Letter Read</option>
                   </select>
                 </div>
-                <div className="sm:col-span-2 space-y-1">
-                  <label className={`block text-[10px] uppercase font-bold tracking-wider ${textMuted} ml-1`}>
+                <div className="sm:col-span-2 space-y-1 min-w-0">
+                  <label className={`block text-[10.5px] uppercase font-bold tracking-wider ${textMuted} ml-0.5`}>
                     Search Descriptions
                   </label>
-                  <div className="flex gap-2">
-                    <div className="relative flex-1">
-                      <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 ${textMuted}`} />
+                  <div className="flex flex-wrap sm:flex-nowrap gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <Search className={`w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none ${textMuted}`} />
                       <input
                         type="text"
                         placeholder="Keyword search..."
@@ -2945,7 +3200,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           setActTypeFilter('all');
                           setActSearch('');
                         }}
-                        className={`${btnSecondary} h-10 px-4 font-bold text-[10px] uppercase tracking-tighter`}
+                        className={`${btnSecondary} h-10 px-4 font-bold text-[10.5px] uppercase tracking-wide shrink-0`}
                       >
                         Reset
                       </button>
@@ -2955,8 +3210,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               </div>
 
               {/* Log Table */}
-              <div className={`rounded-[14px] overflow-hidden border ${borderCol} overflow-x-auto`}>
-                <table className="w-full text-left border-collapse text-[12px] min-w-[550px]">
+              <div className={`rounded-[14px] border ${borderCol} admin-table-wrap`}>
+                <table className="w-full text-left border-collapse text-[12px] min-w-[600px]">
                   <thead>
                     <tr className={`border-b ${borderCol} ${bgSubtle} ${textMuted}`}>
                       <th className="py-1.5 px-2.5 font-medium">Timestamp</th>
@@ -3010,7 +3265,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
           {/* 3. MEDIA MANAGER */}
           {activeSection === 'media' && (
-            <div className="space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="w-full max-w-full min-w-0 space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <div className={`flex flex-wrap items-center justify-between gap-3 border-b ${borderCol} pb-3`}>
                 <div className="min-w-0">
                   <h2 className="text-[14px] font-bold uppercase tracking-widest text-[var(--admin-text)]">
@@ -3061,25 +3316,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               </div>
 
               {/* Upload Bar (Cloudinary 25GB Free Storage + Firestore Fallback + Direct URL) */}
-              <div className={`p-3 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3`}>
+              <div className={`p-3 sm:p-4 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3`}>
                 {/* Storage Engine Status & Quick Cloudinary Setup Toggle */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b ${borderCol}">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${borderCol}`}>
+                    <div className={`flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b ${borderCol}`}>
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${borderCol} max-w-full`}>
                           {isCloudinaryReady
                             ? `CLOUDINARY ACTIVE (${cloudNameInput.trim()})`
                             : 'FIRESTORE FREE MODE (ADD CLOUDINARY PRESET FOR HD VIDEOS)'}
                         </span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] border ${borderCol}`}>
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] border ${borderCol} whitespace-nowrap`}>
                           {isCloudinaryDeleteReady
                             ? 'AUTO-SYNC & DELETE: ON'
                             : 'AUTO-SYNC & DELETE: ADD API KEY/SECRET'}
                         </span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] border ${borderCol}`}>
+                        <span className={`px-2.5 py-0.5 rounded-full text-[10px] border ${borderCol} whitespace-nowrap`}>
                           FOLDER: <b>{galleryFolderInput.trim() || 'kashish-memories'}</b>
                         </span>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
                         <button
                           type="button"
                           onClick={handleSyncCloudinaryFolderNow}
@@ -3102,19 +3357,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     {(showCloudinaryBox || !isCloudinaryReady) && (
                       <form
                         onSubmit={handleSaveAndTestCloudinary}
-                        className={`p-2.5 rounded-[14px] border ${borderCol} ${bgMain} space-y-2`}
+                        className={`p-3 rounded-[14px] border ${borderCol} ${bgMain} space-y-2.5`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-1">
-                          <span className="font-bold text-[11px]">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="font-bold text-[11.5px]">
                             Cloudinary Free Storage + Memories of Kashish Folder Auto-Sync Setup
                           </span>
-                          <span className={`text-[10px] ${textMuted}`}>
+                          <span className={`text-[10.5px] ${textMuted}`}>
                             Upload directly to folder <b>{galleryFolderInput.trim() || 'kashish-memories'}</b> on Cloudinary to auto-show in Memories of Kashish (Requires <b>API Key</b> & <b>API Secret</b>)
                           </span>
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2 items-end">
-                          <div>
-                            <label className={`block text-[10px] ${textMuted} mb-0.5`}>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-2.5 items-end">
+                          <div className="min-w-0">
+                            <label className={`block text-[10.5px] ${textMuted} mb-1`}>
                               Cloud Name
                             </label>
                             <input
@@ -3125,20 +3380,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               className={inputCls}
                             />
                           </div>
-                          <div>
-                            <label className={`block text-[10px] ${textMuted} mb-0.5`}>
+                          <div className="min-w-0">
+                            <label className={`block text-[10.5px] ${textMuted} mb-1`}>
                               Unsigned Upload Preset
                             </label>
                             <input
                               type="text"
-                              placeholder="e.g. kashish_unsigned (Cloudinary Settings → Upload)"
+                              placeholder="e.g. kashish_unsigned"
                               value={uploadPresetInput}
                               onChange={(e) => setUploadPresetInput(e.target.value)}
                               className={inputCls}
                             />
                           </div>
-                          <div>
-                            <label className={`block text-[10px] ${textMuted} mb-0.5`}>
+                          <div className="min-w-0">
+                            <label className={`block text-[10.5px] ${textMuted} mb-1`}>
                               Gallery Folder Name
                             </label>
                             <input
@@ -3149,9 +3404,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               className={inputCls}
                             />
                           </div>
-                          <div>
-                            <label className={`block text-[10px] ${textMuted} mb-0.5`}>
-                              API Key (For Folder Sync & Delete)
+                          <div className="min-w-0">
+                            <label className={`block text-[10.5px] ${textMuted} mb-1`}>
+                              API Key (Sync & Delete)
                             </label>
                             <input
                               type="text"
@@ -3161,9 +3416,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               className={inputCls}
                             />
                           </div>
-                          <div>
-                            <label className={`block text-[10px] ${textMuted} mb-0.5`}>
-                              API Secret (For Folder Sync & Delete)
+                          <div className="min-w-0">
+                            <label className={`block text-[10.5px] ${textMuted} mb-1`}>
+                              API Secret (Sync & Delete)
                             </label>
                             <input
                               type="password"
@@ -3173,7 +3428,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               className={inputCls}
                             />
                           </div>
-                          <button type="submit" disabled={testingCloudinary} className={btnPrimary}>
+                          <button type="submit" disabled={testingCloudinary} className={`${btnPrimary} w-full h-[38px]`}>
                             {testingCloudinary ? 'Testing & Saving...' : 'Save & Sync'}
                           </button>
                         </div>
@@ -3183,8 +3438,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       </form>
                     )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-end">
-                  <div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 items-end">
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>Assign Category</label>
                     <select
                       value={uploadCategory}
@@ -3198,7 +3453,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       ))}
                     </select>
                   </div>
-                  <div className="sm:col-span-2">
+                  <div className="md:col-span-2 min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>
                       Upload Photos / Videos (Multiple · {isCloudinaryReady ? 'Uploads to Cloudinary CDN' : 'Uploads to Free Firestore Storage'})
                     </label>
@@ -3214,8 +3469,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                 </div>
 
                 {/* Or Add Direct Link */}
-                <form onSubmit={handleAddDirectUrlMedia} className={`pt-2 border-t ${borderCol} grid grid-cols-1 sm:grid-cols-5 gap-2 items-end`}>
-                  <div className="sm:col-span-2">
+                <form onSubmit={handleAddDirectUrlMedia} className={`pt-2.5 border-t ${borderCol} grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-2.5 items-end`}>
+                  <div className="md:col-span-2 min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>Or Paste Direct Image/Video URL (Cloudinary / Link)</label>
                     <input
                       type="text"
@@ -3225,7 +3480,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       className={inputCls}
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>Title / Caption</label>
                     <input
                       type="text"
@@ -3235,7 +3490,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       className={inputCls}
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>Media Type</label>
                     <select
                       value={directMediaType}
@@ -3246,7 +3501,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       <option value="video">Video</option>
                     </select>
                   </div>
-                  <button type="submit" className={btnPrimary}>
+                  <button type="submit" className={`${btnPrimary} w-full h-[38px]`}>
                     + Add URL
                   </button>
                 </form>
@@ -3302,14 +3557,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
                 if (mediaViewMode === 'grid') {
                   return (
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                    <div className="grid grid-cols-1 min-[440px]:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
                       {filtered.map((item) => {
                         const checked = selectedMediaIds.includes(item.id);
                         return (
-                          <div key={item.id} className={`rounded-[12px] border ${borderCol} p-2 flex flex-col justify-between gap-2`}>
-                            <div className="space-y-1.5">
-                              <div className="flex items-center justify-between gap-1">
-                                <label className="flex items-center gap-1.5 text-[11px] truncate cursor-pointer">
+                          <div key={item.id} className={`rounded-[12px] border ${borderCol} p-2.5 flex flex-col justify-between gap-2 min-w-0`}>
+                            <div className="space-y-1.5 min-w-0">
+                              <div className="flex items-center justify-between gap-1.5 min-w-0">
+                                <label className="flex items-center gap-2 text-[11.5px] min-w-0 flex-1 cursor-pointer">
                                   <input
                                     type="checkbox"
                                     checked={checked}
@@ -3322,7 +3577,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                     {item.name || 'Untitled'}
                                   </span>
                                 </label>
-                                <span className={`px-2 py-0.5 rounded-full border ${borderCol} text-[10px] ${textMuted} shrink-0`}>
+                                <span className={`px-2 py-0.5 rounded-full border ${borderCol} text-[10px] ${textMuted} whitespace-nowrap shrink-0`}>
                                   {item.views || 0} views
                                 </span>
                               </div>
@@ -3339,12 +3594,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               </div>
 
                               {renamingId === item.id ? (
-                                <div className="flex gap-1">
+                                <div className="flex gap-1.5 min-w-0">
                                   <input
                                     type="text"
                                     value={renameValue}
                                     onChange={(e) => setRenameValue(e.target.value)}
-                                    className={inputCls}
+                                    className={`${inputCls} flex-1 min-w-0`}
                                   />
                                   <button
                                     onClick={async () => {
@@ -3364,14 +3619,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                         notifyStatus(`Rename failed: ${err?.message || 'Permission denied'}`, true);
                                       }
                                     }}
-                                    className={btnPrimary}
+                                    className={`${btnPrimary} shrink-0`}
                                   >
                                     Save
                                   </button>
                                 </div>
                               ) : (
-                                <div className="flex items-center justify-between text-[11px]">
-                                  <span className={`px-2 py-0.5 rounded-full border ${borderCol} text-[10px] ${textMuted}`}>
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span className={`px-2 py-0.5 rounded-full border ${borderCol} text-[10px] ${textMuted} whitespace-nowrap truncate`}>
                                     {item.uploadedBy === 'her' ? 'Her Upload' : item.category || 'Gallery'}
                                   </span>
                                   <button
@@ -3379,7 +3634,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                       setRenamingId(item.id);
                                       setRenameValue(item.name || '');
                                     }}
-                                    className="underline cursor-pointer"
+                                    className="underline cursor-pointer whitespace-nowrap shrink-0"
                                   >
                                     Rename
                                   </button>
@@ -3387,7 +3642,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               )}
                             </div>
 
-                            <div className={`flex items-center justify-between gap-1 pt-1 border-t ${borderCol}`}>
+                            <div className={`flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t ${borderCol}`}>
                               <select
                                 value={item.category || 'Gallery'}
                                 onChange={async (e) => {
@@ -3409,7 +3664,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                     notifyStatus(`Category update failed: ${err?.message || 'Permission denied'}`, true);
                                   }
                                 }}
-                                className={`text-[11px] px-1.5 py-0.5 rounded-[10px] border ${borderCol} bg-[var(--admin-input-bg)] text-[var(--admin-text)]`}
+                                className={`!w-auto flex-1 min-w-[110px] max-w-full text-[11px] px-2 py-1 rounded-[10px] border ${borderCol} bg-[var(--admin-input-bg)] text-[var(--admin-text)]`}
                               >
                                 {MEDIA_CATEGORIES.map((c) => (
                                   <option key={c} value={c} className="bg-[var(--admin-card)] text-[var(--admin-text)]">
@@ -3417,7 +3672,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                   </option>
                                 ))}
                               </select>
-                              <button onClick={() => handleDeleteSingleMedia(item)} className={btnDanger}>
+                              <button onClick={() => handleDeleteSingleMedia(item)} className={`${btnDanger} shrink-0`}>
                                 Delete
                               </button>
                             </div>
@@ -3429,8 +3684,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                 }
 
                 return (
-                  <div className={`rounded-[14px] overflow-hidden border ${borderCol} overflow-x-auto`}>
-                    <table className="w-full text-left border-collapse text-[12px] min-w-[500px]">
+                  <div className={`rounded-[14px] border ${borderCol} admin-table-wrap`}>
+                    <table className="w-full text-left border-collapse text-[12px] min-w-[580px]">
                       <thead>
                         <tr className={`border-b ${borderCol} ${bgSubtle} ${textMuted}`}>
                           <th className="py-1.5 px-2.5">Sel</th>
@@ -3496,7 +3751,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
           {/* 4. INBOX (FROM HER) */}
           {activeSection === 'inbox' && (
-            <div className="space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="w-full max-w-full min-w-0 space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <div className={`flex flex-wrap items-center justify-between gap-3 border-b ${borderCol} pb-3`}>
                 <div className="min-w-0">
                   <h2 className="text-[14px] font-bold uppercase tracking-widest text-[var(--admin-text)]">
@@ -3523,12 +3778,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               </div>
 
               {replyTarget && (
-                <form onSubmit={handleSendInboxReply} className={`p-3 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-2`}>
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-[12px]">
+                <form onSubmit={handleSendInboxReply} className={`p-3 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-2.5`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-[12px] min-w-0">
                       Reply to {replyTarget.type} ({new Date(replyTarget.createdAt).toLocaleString()})
                     </span>
-                    <button type="button" onClick={() => setReplyTarget(null)} className={btnSecondary}>
+                    <button type="button" onClick={() => setReplyTarget(null)} className={`${btnSecondary} shrink-0`}>
                       Cancel
                     </button>
                   </div>
@@ -3552,45 +3807,45 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                 </form>
               )}
 
-              <div className={`rounded-[14px] overflow-hidden border ${borderCol} overflow-x-auto`}>
-                <table className="w-full text-left border-collapse text-[12px] min-w-[550px]">
+              <div className={`rounded-[14px] border ${borderCol} admin-table-wrap`}>
+                <table className="w-full text-left border-collapse text-[12px] min-w-[620px]">
                   <thead>
                     <tr className={`border-b ${borderCol} ${bgSubtle} ${textMuted}`}>
-                      <th className="py-1.5 px-2.5">Status</th>
-                      <th className="py-1.5 px-2.5">Type</th>
-                      <th className="py-1.5 px-2.5">Time</th>
-                      <th className="py-1.5 px-2.5">Content / Media</th>
-                      <th className="py-1.5 px-2.5 text-right">Actions</th>
+                      <th className="py-2 px-2.5 whitespace-nowrap">Status</th>
+                      <th className="py-2 px-2.5 whitespace-nowrap">Type</th>
+                      <th className="py-2 px-2.5 whitespace-nowrap">Time</th>
+                      <th className="py-2 px-2.5 whitespace-nowrap">Content / Media</th>
+                      <th className="py-2 px-2.5 text-right whitespace-nowrap">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {inboxItems.map((item) => (
                       <tr key={item.id} className={`border-b ${borderCol}`}>
-                        <td className="py-1.5 px-2.5 text-[11px]">
-                          <span className={`px-2 py-0.5 rounded-full border ${borderCol}`}>
+                        <td className="py-2 px-2.5 text-[11px] whitespace-nowrap">
+                          <span className={`inline-block px-2 py-0.5 rounded-full border ${borderCol} whitespace-nowrap`}>
                             {item.read ? 'READ' : 'UNREAD'}
                           </span>
                         </td>
-                        <td className="py-1.5 px-2.5 font-bold uppercase text-[11px]">
-                          <span className={`px-2 py-0.5 rounded-full border ${borderCol}`}>
+                        <td className="py-2 px-2.5 font-bold uppercase text-[11px] whitespace-nowrap">
+                          <span className={`inline-block px-2 py-0.5 rounded-full border ${borderCol} whitespace-nowrap`}>
                             {item.type}
                           </span>
                         </td>
-                        <td className={`py-1.5 px-2.5 tabular-nums whitespace-nowrap ${textMuted}`}>
+                        <td className={`py-2 px-2.5 tabular-nums whitespace-nowrap ${textMuted}`}>
                           {item.createdAt ? new Date(item.createdAt).toLocaleString() : '-'}
                         </td>
-                        <td className="py-1.5 px-2.5">
-                          <div className="flex items-center gap-2">
-                            <span>{item.caption}</span>
+                        <td className="py-2 px-2.5">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+                            <span className="min-w-0">{item.caption}</span>
                             {item.type === 'voice' && item.mediaUrl && (
-                              <button onClick={() => togglePlayInboxAudio(item)} className={btnSecondary}>
+                              <button onClick={() => togglePlayInboxAudio(item)} className={`${btnSecondary} shrink-0`}>
                                 {playingAudioId === item.id ? 'Pause Audio' : 'Play Voice'}
                               </button>
                             )}
                             {item.type === 'photo' && item.mediaUrl && (
                               <button
                                 onClick={() => setPreviewMedia({ url: item.mediaUrl, name: item.caption, type: 'image' })}
-                                className={btnSecondary}
+                                className={`${btnSecondary} shrink-0`}
                               >
                                 View Photo
                               </button>
@@ -3674,7 +3929,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
           {/* 5. NOTIFICATION SENDER */}
           {activeSection === 'notifications' && (
-            <div className="space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="w-full max-w-full min-w-0 space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <div className={`flex flex-wrap items-center justify-between gap-3 border-b ${borderCol} pb-3`}>
                 <div className="min-w-0">
                   <h2 className="text-[14px] font-bold uppercase tracking-widest text-[var(--admin-text)]">
@@ -3728,14 +3983,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 items-end">
-                  <div>
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5 items-end">
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>Notification Sound</label>
-                    <div className="flex gap-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <select
                         value={notifSoundUrl}
                         onChange={(e) => setNotifSoundUrl(e.target.value)}
-                        className={inputCls}
+                        className={`${inputCls} flex-1 min-w-0`}
                       >
                         {allAvailableSounds.map((s, i) => (
                           <option key={i} value={s.url}>
@@ -3747,14 +4002,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       <button
                         type="button"
                         onClick={() => void handlePreviewSoundUrl(notifSoundUrl)}
-                        className={btnSecondary}
+                        className={`${btnSecondary} shrink-0`}
                       >
                         {previewingSoundUrl === notifSoundUrl && notifSoundUrl !== 'silent' ? '⏸ Stop' : '▶ Test'}
                       </button>
                     </div>
                   </div>
 
-                  <div>
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>Upload Custom Sound (MP3 / Audio)</label>
                     <input
                       type="file"
@@ -3770,7 +4025,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     />
                   </div>
 
-                  <div>
+                  <div className="min-w-0 md:col-span-2 xl:col-span-1">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>Schedule (Leave blank to Send Now)</label>
                     <input
                       type="datetime-local"
@@ -3846,7 +4101,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   </div>
 
                   {notifButtons.map((btn, idx) => (
-                    <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 items-center">
+                    <div key={idx} className="grid grid-cols-1 md:grid-cols-3 gap-2 items-center">
                       <input
                         type="text"
                         placeholder="Button Label (e.g. Call Me Now 📞)"
@@ -3882,7 +4137,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         <option value="open_url">Open External Link</option>
                         <option value="dismiss">Dismiss Notification</option>
                       </select>
-                      <div className="flex gap-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
                         {btn.action === 'open_section' ? (
                           <select
                             value={btn.payload || 'home'}
@@ -3891,7 +4146,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               next[idx] = { ...next[idx], payload: e.target.value };
                               setNotifButtons(next);
                             }}
-                            className={inputCls}
+                            className={`${inputCls} flex-1 min-w-0`}
                           >
                             <option value="home">Home</option>
                             <option value="gallery">Gallery</option>
@@ -3916,13 +4171,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               next[idx] = { ...next[idx], payload: e.target.value };
                               setNotifButtons(next);
                             }}
-                            className={inputCls}
+                            className={`${inputCls} flex-1 min-w-0`}
                           />
                         )}
                         <button
                           type="button"
                           onClick={() => setNotifButtons(notifButtons.filter((_, i) => i !== idx))}
-                          className={btnDanger}
+                          className={`${btnDanger} shrink-0`}
                         >
                           ✕
                         </button>
@@ -3990,15 +4245,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                   key={u.id + u.email}
                                   type="button"
                                   onClick={() => setNotifTargetUser(u.username)}
-                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                  className={`max-w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer flex items-center gap-1.5 min-w-0 ${
                                     isSelected
                                       ? 'bg-[var(--admin-primary)]/20 border-[var(--admin-primary)] text-[var(--admin-text)] shadow-sm'
                                       : `${borderCol} ${textMuted} hover:text-[var(--admin-text)]`
                                   }`}
                                 >
-                                  <span>👤 {u.username}</span>
+                                  <span className="shrink-0">👤 {u.username}</span>
                                   {u.email && (
-                                    <span className="text-[9.5px] opacity-70">({u.email})</span>
+                                    <span className="text-[9.5px] opacity-70 truncate">({u.email})</span>
                                   )}
                                 </button>
                               );
@@ -4022,7 +4277,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   )}
                 </div>
 
-                <button type="submit" className={btnPrimary}>
+                <button
+                  type="submit"
+                  className={`${btnPrimary} w-full sm:w-auto !whitespace-normal sm:!whitespace-nowrap text-center`}
+                >
                   {notifScheduleTime
                     ? `Schedule Notification (${
                         notifTargetMode === 'ALL'
@@ -4038,8 +4296,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               </form>
 
               {/* Notification History */}
-              <div className={`rounded-[14px] overflow-hidden border ${borderCol} overflow-x-auto`}>
-                <div className={`px-3 py-1.5 border-b ${borderCol} ${bgSubtle} flex items-center justify-between gap-2`}>
+              <div className={`rounded-[14px] overflow-hidden border ${borderCol}`}>
+                <div className={`px-3 py-2 border-b ${borderCol} ${bgSubtle} flex flex-wrap items-center justify-between gap-2`}>
                   <span className="font-bold text-[12px]">
                     Notification History & User Responses ({notificationsList.length})
                   </span>
@@ -4048,20 +4306,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       onClick={handleDeleteAllNotifications}
                       className={`${btnDanger} text-rose-400`}
                     >
-                      <Trash2 className="w-3.5 h-3.5 inline mr-1" />
-                      Delete All Notifications ({notificationsList.length})
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Delete All ({notificationsList.length})</span>
                     </button>
                   )}
                 </div>
-                <table className="w-full text-left border-collapse text-[12px] min-w-[540px]">
-                  <thead>
-                    <tr className={`border-b ${borderCol} ${textMuted}`}>
-                      <th className="py-1.5 px-2.5">Time & Target</th>
-                      <th className="py-1.5 px-2.5">Title, Message & Buttons</th>
-                      <th className="py-1.5 px-2.5">User Responses (Who Selected What)</th>
-                      <th className="py-1.5 px-2.5 text-right">Actions</th>
-                    </tr>
-                  </thead>
+                <div className="admin-table-wrap">
+                  <table className="w-full text-left border-collapse text-[12px] min-w-[660px]">
+                    <thead>
+                      <tr className={`border-b ${borderCol} ${textMuted}`}>
+                        <th className="py-2 px-2.5 whitespace-nowrap">Time & Target</th>
+                        <th className="py-2 px-2.5 whitespace-nowrap">Title, Message & Buttons</th>
+                        <th className="py-2 px-2.5 whitespace-nowrap">User Responses (Who Selected What)</th>
+                        <th className="py-2 px-2.5 text-right whitespace-nowrap">Actions</th>
+                      </tr>
+                    </thead>
                   <tbody>
                     {notificationsList.map((n) => {
                       const isBroadcast = !n.targetUser || String(n.targetUser).toUpperCase() === 'ALL';
@@ -4199,13 +4458,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     })}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           )}
 
           {/* 6. OVERLAY POPUP SENDER (Truecaller Style) */}
           {activeSection === 'overlays' && (
-            <div className="space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="w-full max-w-full min-w-0 space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <div className={`flex flex-wrap items-center justify-between gap-3 border-b ${borderCol} pb-3`}>
                 <div className="min-w-0">
                   <h2 className="text-[14px] font-bold uppercase tracking-widest text-[var(--admin-text)] leading-tight">
@@ -4280,7 +4540,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       notifyStatus(`Overlay error: ${err?.message || 'Permission denied'}`, true);
                     }
                   }}
-                  className={btnPrimary}
+                  className={`${btnPrimary} w-full sm:w-auto !whitespace-normal sm:!whitespace-nowrap text-center`}
                 >
                   ⚡ Send Instant Truecaller Wakeup Popup (
                   {ovTargetMode === 'ALL'
@@ -4306,7 +4566,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div className="admin-status-grid">
                   {[
                     {
                       label: '1. Display Over Other Apps',
@@ -4329,21 +4589,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       ok: Boolean(deviceStatusDoc.batteryUnrestricted),
                     },
                   ].map((item, idx) => (
-                    <div key={idx} className={`p-2.5 rounded-[10px] border ${borderCol} ${bgMain}`}>
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="font-bold text-[11px] truncate">{item.label}</span>
-                        <span className="text-[10px] font-bold">
+                    <div key={idx} className={`w-full max-w-full p-2.5 rounded-[10px] border ${borderCol} ${bgMain} min-w-0`}>
+                      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+                        <span className="admin-card-label font-bold text-[11px] leading-snug" title={item.label}>
+                          {item.label}
+                        </span>
+                        <span className="text-[10px] font-bold whitespace-nowrap shrink-0">
                           {item.ok ? '✅ ACTIVE' : '⏳ PENDING'}
                         </span>
                       </div>
-                      <div className={`text-[10px] ${textMuted} mt-0.5 truncate`}>{item.sub}</div>
+                      <div className={`text-[10px] ${textMuted} mt-1 leading-snug`}>{item.sub}</div>
                     </div>
                   ))}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-                <form onSubmit={handleSendOverlay} className={`lg:col-span-2 p-3 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3`}>
+              <div className="grid grid-cols-1 xl:grid-cols-3 gap-4 items-start">
+                <form onSubmit={handleSendOverlay} className={`xl:col-span-2 p-3 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3 min-w-0`}>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className={`block text-[11px] ${textMuted} mb-1`}>Popup Title *</label>
@@ -4421,14 +4683,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-end">
-                      <div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-end">
+                      <div className="min-w-0">
                         <label className={`block text-[11px] ${textMuted} mb-1`}>Select Popup Sound</label>
-                        <div className="flex gap-1.5">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           <select
                             value={ovSoundUrl}
                             onChange={(e) => setOvSoundUrl(e.target.value)}
-                            className={inputCls}
+                            className={`${inputCls} flex-1 min-w-0`}
                           >
                             {allAvailableSounds.map((s, i) => (
                               <option key={i} value={s.url}>
@@ -4440,14 +4702,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           <button
                             type="button"
                             onClick={() => void handlePreviewSoundUrl(ovSoundUrl)}
-                            className={btnSecondary}
+                            className={`${btnSecondary} shrink-0`}
                           >
                             {previewingSoundUrl === ovSoundUrl && ovSoundUrl !== 'silent' ? '⏸ Stop' : '▶ Test'}
                           </button>
                         </div>
                       </div>
 
-                      <div>
+                      <div className="min-w-0">
                         <label className={`block text-[11px] ${textMuted} mb-1`}>
                           Upload Custom Sound / Voice / Song Clip (MP3, WAV, M4A)
                         </label>
@@ -4469,7 +4731,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
                   {/* Configurable Buttons (Up to 3) */}
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <label className={`text-[11px] font-bold ${textMuted}`}>
                         Configurable Buttons (Up to 3)
                       </label>
@@ -4487,7 +4749,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     </div>
 
                     {ovButtons.map((btn, idx) => (
-                      <div key={idx} className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 items-center">
+                      <div key={idx} className="grid grid-cols-1 md:grid-cols-3 gap-2 items-center">
                         <input
                           type="text"
                           placeholder="Button Label"
@@ -4513,7 +4775,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           <option value="open_section">Open Section</option>
                           <option value="open_url">Open Link</option>
                         </select>
-                        <div className="flex gap-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
                           <input
                             type="text"
                             placeholder={
@@ -4531,12 +4793,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               next[idx] = { ...next[idx], payload: e.target.value };
                               setOvButtons(next);
                             }}
-                            className={inputCls}
+                            className={`${inputCls} flex-1 min-w-0`}
                           />
                           <button
                             type="button"
                             onClick={() => setOvButtons(ovButtons.filter((_, i) => i !== idx))}
-                            className={btnDanger}
+                            className={`${btnDanger} shrink-0`}
                           >
                             ✕
                           </button>
@@ -4604,15 +4866,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                     key={u.id + u.email}
                                     type="button"
                                     onClick={() => setOvTargetUser(u.username)}
-                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer flex items-center gap-1.5 ${
+                                    className={`max-w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer flex items-center gap-1.5 min-w-0 ${
                                       isSelected
                                         ? 'bg-[var(--admin-primary)]/20 border-[var(--admin-primary)] text-[var(--admin-text)] shadow-sm'
                                         : `${borderCol} ${textMuted} hover:text-[var(--admin-text)]`
                                     }`}
                                   >
-                                    <span>👤 {u.username}</span>
+                                    <span className="shrink-0">👤 {u.username}</span>
                                     {u.email && (
-                                      <span className="text-[9.5px] opacity-70">({u.email})</span>
+                                      <span className="text-[9.5px] opacity-70 truncate">({u.email})</span>
                                     )}
                                   </button>
                                 );
@@ -4636,8 +4898,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     )}
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-end">
-                    <div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 items-end">
+                    <div className="min-w-0">
                       <label className={`block text-[11px] ${textMuted} mb-1`}>Schedule (Optional)</label>
                       <input
                         type="datetime-local"
@@ -4646,7 +4908,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         className={inputCls}
                       />
                     </div>
-                    <button type="submit" className={btnPrimary}>
+                    <button
+                      type="submit"
+                      className={`${btnPrimary} w-full !whitespace-normal sm:!whitespace-nowrap text-center`}
+                    >
                       {ovScheduleTime
                         ? `Schedule Overlay (${
                             ovTargetMode === 'ALL'
@@ -4668,7 +4933,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   const pFont = OVERLAY_FONTS[ovFontStyle] || OVERLAY_FONTS['romantic-serif'];
                   const isLight = ovTheme === 'soft-blush';
                   return (
-                    <div className={`p-3 rounded-[14px] border ${borderCol} flex flex-col justify-between`}>
+                    <div className={`w-full max-w-full min-w-0 p-3 rounded-[14px] border ${borderCol} flex flex-col justify-between`}>
                       <div className={`text-[11px] font-bold uppercase ${textMuted} mb-2`}>
                         Live Romantic Overlay Preview ({pTheme.name})
                       </div>
@@ -4677,7 +4942,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           background: pTheme.cardBg,
                           borderColor: pTheme.border,
                         }}
-                        className="rounded-[20px] border p-4 space-y-3 my-auto text-center"
+                        className="w-full max-w-full min-w-0 rounded-[20px] border p-4 space-y-3 my-auto text-center"
                       >
                         <div
                           style={{ color: pTheme.kickerText }}
@@ -4754,7 +5019,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           ))}
                         </div>
                       </div>
-                      <div className={`text-[10px] ${textMuted} mt-2 flex items-center justify-between gap-2`}>
+                      <div className={`text-[10px] ${textMuted} mt-2 flex flex-wrap items-center justify-between gap-2`}>
                         <span>Triggers immediately on her screen with this exact theme & font.</span>
                         <span className="font-semibold">🔊 {getSoundLabel(ovSoundUrl)}</span>
                       </div>
@@ -4764,8 +5029,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               </div>
 
               {/* Overlay History */}
-              <div className={`rounded-[14px] overflow-hidden border ${borderCol} overflow-x-auto`}>
-                <div className={`px-3 py-1.5 border-b ${borderCol} ${bgSubtle} flex items-center justify-between gap-2`}>
+              <div className={`rounded-[14px] overflow-hidden border ${borderCol}`}>
+                <div className={`px-3 py-2 border-b ${borderCol} ${bgSubtle} flex flex-wrap items-center justify-between gap-2`}>
                   <span className="font-bold text-[12px]">
                     Overlay History & Her Chosen Options ({overlaysList.length})
                   </span>
@@ -4774,20 +5039,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       onClick={handleDeleteAllOverlays}
                       className={`${btnDanger} text-rose-400`}
                     >
-                      <Trash2 className="w-3.5 h-3.5 inline mr-1" />
-                      Delete All Overlays ({overlaysList.length})
+                      <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Delete All Overlays ({overlaysList.length})</span>
                     </button>
                   )}
                 </div>
-                <table className="w-full text-left border-collapse text-[12px]">
-                  <thead>
-                    <tr className={`border-b ${borderCol} ${textMuted}`}>
-                      <th className="py-1.5 px-2.5">Created & Target</th>
-                      <th className="py-1.5 px-2.5">Title, Message & Options Given</th>
-                      <th className="py-1.5 px-2.5">User Responses (Who Selected What)</th>
-                      <th className="py-1.5 px-2.5 text-right">Actions</th>
-                    </tr>
-                  </thead>
+                <div className="admin-table-wrap">
+                  <table className="w-full text-left border-collapse text-[12px] min-w-[700px]">
+                    <thead>
+                      <tr className={`border-b ${borderCol} ${textMuted}`}>
+                        <th className="py-2 px-2.5 whitespace-nowrap">Created & Target</th>
+                        <th className="py-2 px-2.5 whitespace-nowrap">Title, Message & Options Given</th>
+                        <th className="py-2 px-2.5 whitespace-nowrap">User Responses (Who Selected What)</th>
+                        <th className="py-2 px-2.5 text-right whitespace-nowrap">Actions</th>
+                      </tr>
+                    </thead>
                   <tbody>
                     {overlaysList.map((o) => {
                       const btns: { label: string; action: string; payload?: string }[] =
@@ -5025,23 +5291,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     })}
                   </tbody>
                 </table>
+                </div>
               </div>
             </div>
           )}
 
           {/* 8. CONTENT EDITOR */}
           {activeSection === 'content' && (
-            <div className="space-y-4">
-              <div className={`flex items-center justify-between border-b ${borderCol} pb-2`}>
-                <h2 className="text-[13px] font-bold uppercase tracking-wider">8. Live Content Editor</h2>
+            <div className="w-full max-w-full min-w-0 space-y-4">
+              <div className={`flex flex-wrap items-center justify-between gap-3 border-b ${borderCol} pb-3`}>
+                <h2 className="text-[14px] font-bold uppercase tracking-widest text-[var(--admin-text)]">
+                  8. Live Content Editor
+                </h2>
                 <button onClick={handleSaveContentEditor} className={btnPrimary}>
                   Save All Content Live
                 </button>
               </div>
 
               {/* Core Info & Countdown Date */}
-              <div className={`p-3 rounded-[14px] border ${borderCol} ${bgSubtle} grid grid-cols-1 sm:grid-cols-3 gap-2.5`}>
-                <div>
+              <div className={`p-3 rounded-[14px] border ${borderCol} ${bgSubtle} grid grid-cols-1 md:grid-cols-3 gap-2.5`}>
+                <div className="min-w-0">
                   <label className={`block text-[11px] ${textMuted} mb-1`}>Recipient Name</label>
                   <input
                     type="text"
@@ -5085,8 +5354,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               </div>
 
               {/* Name Meanings (K-A-S-H-I-S-H) */}
-              <div className={`p-3 rounded-[14px] border ${borderCol} space-y-2`}>
-                <div className="flex items-center justify-between gap-2">
+              <div className={`p-3 rounded-[14px] border ${borderCol} space-y-2.5`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold text-[12px]">Name Meanings (K-A-S-H-I-S-H)</div>
                   {editNameMeanings.length > 0 && (
                     <button
@@ -5094,14 +5363,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       onClick={handleDeleteAllNameMeanings}
                       className={`${btnDanger} text-[11px] text-rose-400`}
                     >
-                      <Trash2 className="w-3 h-3 inline mr-1" />
-                      Clear All Letters
+                      <Trash2 className="w-3 h-3 shrink-0" />
+                      <span>Clear All Letters</span>
                     </button>
                   )}
                 </div>
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   {editNameMeanings.map((nm, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
+                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
                       <input
                         type="text"
                         value={nm.char}
@@ -5110,7 +5379,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           next[idx] = { ...next[idx], char: e.target.value };
                           setEditNameMeanings(next);
                         }}
-                        className={`${inputCls} col-span-2 sm:col-span-1 text-center font-bold`}
+                        className={`${inputCls} col-span-3 sm:col-span-1 text-center font-bold`}
                       />
                       <input
                         type="text"
@@ -5120,7 +5389,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           next[idx] = { ...next[idx], title: e.target.value };
                           setEditNameMeanings(next);
                         }}
-                        className={`${inputCls} col-span-4 sm:col-span-3`}
+                        className={`${inputCls} col-span-9 sm:col-span-3`}
                       />
                       <input
                         type="text"
@@ -5130,7 +5399,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           next[idx] = { ...next[idx], desc: e.target.value };
                           setEditNameMeanings(next);
                         }}
-                        className={`${inputCls} col-span-6 sm:col-span-8`}
+                        className={`${inputCls} col-span-12 sm:col-span-8`}
                       />
                     </div>
                   ))}
@@ -5138,8 +5407,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               </div>
 
               {/* Game Compliments / Wheel Content */}
-              <div className={`p-3 rounded-[14px] border ${borderCol} space-y-2`}>
-                <div className="flex items-center justify-between gap-2">
+              <div className={`p-3 rounded-[14px] border ${borderCol} space-y-2.5`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="font-bold text-[12px]">
                     Game Content / Spin Wheel Compliments ({editCompliments.length})
                   </div>
@@ -5149,14 +5418,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       onClick={handleDeleteAllCompliments}
                       className={`${btnDanger} text-[11px] text-rose-400`}
                     >
-                      <Trash2 className="w-3 h-3 inline mr-1" />
-                      Delete All Compliments ({editCompliments.length})
+                      <Trash2 className="w-3 h-3 shrink-0" />
+                      <span>Delete All ({editCompliments.length})</span>
                     </button>
                   )}
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   {editCompliments.map((c, idx) => (
-                    <div key={idx} className="flex gap-1.5">
+                    <div key={idx} className="flex items-center gap-1.5 min-w-0">
                       <input
                         type="text"
                         value={c}
@@ -5165,24 +5434,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           next[idx] = e.target.value;
                           setEditCompliments(next);
                         }}
-                        className={inputCls}
+                        className={`${inputCls} flex-1 min-w-0`}
                       />
                       <button
                         onClick={() => setEditCompliments(editCompliments.filter((_, i) => i !== idx))}
-                        className={btnDanger}
+                        className={`${btnDanger} shrink-0`}
                       >
                         ✕
                       </button>
                     </div>
                   ))}
                 </div>
-                <div className="flex gap-1.5 pt-1">
+                <div className="flex items-center gap-1.5 pt-1 min-w-0">
                   <input
                     type="text"
                     placeholder="Add new game compliment / prompt..."
                     value={newCompliment}
                     onChange={(e) => setNewCompliment(e.target.value)}
-                    className={inputCls}
+                    className={`${inputCls} flex-1 min-w-0`}
                   />
                   <button
                     type="button"
@@ -5191,7 +5460,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       setEditCompliments([...editCompliments, newCompliment.trim()]);
                       setNewCompliment('');
                     }}
-                    className={btnSecondary}
+                    className={`${btnSecondary} shrink-0`}
                   >
                     + Add
                   </button>
@@ -5206,7 +5475,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
           {/* 10. APP CONTROL */}
           {activeSection === 'control' && (
-            <div className="space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="w-full max-w-full min-w-0 space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <div className={`flex flex-wrap items-center justify-between gap-3 border-b ${borderCol} pb-3`}>
                 <div className="min-w-0">
                   <h2 className="text-[14px] font-bold uppercase tracking-widest text-[var(--admin-text)]">
@@ -5223,9 +5492,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                 </div>
               </div>
 
-              <div className={`p-3 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3`}>
+              <div className={`p-3.5 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3.5`}>
                 <div className="font-bold text-[12px]">Toggle App Features On / Off Remotely</div>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div className="admin-feature-grid">
                   {[
                     { label: 'Games Section', val: featGames, set: setFeatGames },
                     { label: 'Gallery Upload', val: featGalleryUpload, set: setFeatGalleryUpload },
@@ -5233,22 +5502,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     { label: 'Direct Call Button', val: featCall, set: setFeatCall },
                     { label: 'Voice Note Button', val: featVoiceNote, set: setFeatVoiceNote },
                   ].map((f, i) => (
-                    <label
+                    <FeatureControlCard
                       key={i}
-                      className={`p-2 rounded-[12px] border ${borderCol} flex items-center justify-between cursor-pointer`}
-                    >
-                      <span>{f.label}</span>
-                      <input
-                        type="checkbox"
-                        checked={f.val}
-                        onChange={(e) => f.set(e.target.checked)}
-                      />
-                    </label>
+                      label={f.label}
+                      checked={f.val}
+                      onChange={f.set}
+                      borderCol={borderCol}
+                      textMuted={textMuted}
+                    />
                   ))}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
-                  <div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>
                       Direct Call Phone Number
                     </label>
@@ -5259,7 +5525,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       className={inputCls}
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>
                       Entry Lock Password (Optional Override)
                     </label>
@@ -5273,28 +5539,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   </div>
                 </div>
 
-                <div className={`pt-2 border-t ${borderCol} space-y-2.5`}>
-                  <div className="flex flex-wrap gap-4">
-                    <label className="flex items-center gap-2 font-bold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={maintMode}
-                        onChange={(e) => setMaintMode(e.target.checked)}
-                      />
-                      <span>Maintenance Mode (Shows maintenance / update screen to her)</span>
-                    </label>
-
-                    <label className="flex items-center gap-2 font-bold cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={forceLockMode}
-                        onChange={(e) => setForceLockMode(e.target.checked)}
-                      />
-                      <span>Force Lock Screen Immediately</span>
-                    </label>
+                <div className={`pt-3 border-t ${borderCol} space-y-3`}>
+                  <div className="admin-feature-grid">
+                    <FeatureControlCard
+                      label="Maintenance Mode"
+                      description="Shows maintenance / update screen to her"
+                      checked={maintMode}
+                      onChange={setMaintMode}
+                      borderCol={borderCol}
+                      textMuted={textMuted}
+                    />
+                    <FeatureControlCard
+                      label="Force Lock Screen"
+                      description="Locks her app session immediately"
+                      checked={forceLockMode}
+                      onChange={setForceLockMode}
+                      borderCol={borderCol}
+                      textMuted={textMuted}
+                    />
                   </div>
 
-                  <div>
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>Maintenance Message</label>
                     <input
                       type="text"
@@ -5305,9 +5570,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     />
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <div className="flex items-center justify-between gap-2 mb-1">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
                         <label className={`block text-[11px] ${textMuted}`}>
                           Maintenance Screen Link (Updated APK Link — Optional)
                         </label>
@@ -5319,7 +5584,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                 'https://github.com/sivam1100-creator/Kashish-World/releases/download/latest-apk/Kashishhh.apk'
                             )
                           }
-                          className="text-[10px] text-pink-400 hover:underline font-bold cursor-pointer"
+                          className="text-[10.5px] text-pink-400 hover:underline font-bold cursor-pointer whitespace-nowrap shrink-0"
                         >
                           + Fill GitHub Release APK Link
                         </button>
@@ -5332,7 +5597,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         className={inputCls}
                       />
                     </div>
-                    <div>
+                    <div className="min-w-0">
                       <label className={`block text-[11px] ${textMuted} mb-1`}>
                         Link Button Text (Shown when link is added)
                       </label>
@@ -5347,73 +5612,62 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   </div>
                 </div>
 
-                <button onClick={handleSaveAppControl} className={btnPrimary}>
+                <button onClick={handleSaveAppControl} className={`${btnPrimary} w-full sm:w-auto`}>
                   Save App Control Settings
                 </button>
               </div>
 
               {/* Mandatory APK Force Update & GitHub Release Gate */}
-              <div className={`p-3 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3`}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
+              <div className={`p-3.5 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3.5`}>
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="min-w-0">
                     <div className="font-bold text-[12px] text-pink-400">
                       📲 Mandatory APK Update & GitHub Release Gate
                     </div>
-                    <div className={`text-[11px] ${textMuted}`}>
+                    <div className={`text-[11px] ${textMuted} mt-0.5`}>
                       Whenever a new release is published or Force Update is enabled, the app displays a mandatory update prompt until the latest APK is installed.
                     </div>
                   </div>
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <span className="px-2 py-1 rounded-lg bg-pink-500/15 border border-pink-500/30 font-semibold">
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="px-2.5 py-1 rounded-lg bg-pink-500/15 border border-pink-500/30 font-semibold whitespace-nowrap">
                       Her Installed APK: v{deviceStatusDoc?.appVersion || '3.0.0'}{deviceStatusDoc?.appVersionCode ? ` (#${deviceStatusDoc.appVersionCode})` : ''}
                     </span>
-                    <span className="px-2 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold">
+                    <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 font-semibold whitespace-nowrap">
                       Latest Release: v{liveCiApkMeta?.version || apkLatestVer}{liveCiApkMeta?.versionCode ? ` (#${liveCiApkMeta.versionCode})` : ''}
                     </span>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <label className={`p-2.5 rounded-[12px] border ${borderCol} flex items-center justify-between gap-2 cursor-pointer`}>
-                    <div>
-                      <div className="font-bold text-[11px]">Force Update Required</div>
-                      <div className={`text-[10px] ${textMuted}`}>Blocks app if version is older</div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={apkUpdateReq}
-                      onChange={(e) => setApkUpdateReq(e.target.checked)}
-                    />
-                  </label>
-
-                  <label className={`p-2.5 rounded-[12px] border ${borderCol} flex items-center justify-between gap-2 cursor-pointer`}>
-                    <div>
-                      <div className="font-bold text-[11px]">Auto-Update on GitHub Release</div>
-                      <div className={`text-[10px] ${textMuted}`}>Auto-prompts on new CI APK</div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={apkAutoPush}
-                      onChange={(e) => setApkAutoPush(e.target.checked)}
-                    />
-                  </label>
-
-                  <label className={`p-2.5 rounded-[12px] border ${borderCol} flex items-center justify-between gap-2 cursor-pointer`}>
-                    <div>
-                      <div className="font-bold text-[11px]">Test / Show on Website Too</div>
-                      <div className={`text-[10px] ${textMuted}`}>Preview update gate on web</div>
-                    </div>
-                    <input
-                      type="checkbox"
-                      checked={apkApplyWeb}
-                      onChange={(e) => setApkApplyWeb(e.target.checked)}
-                    />
-                  </label>
+                <div className="admin-feature-grid">
+                  <FeatureControlCard
+                    label="Force Update Required"
+                    description="Blocks app if version is older"
+                    checked={apkUpdateReq}
+                    onChange={setApkUpdateReq}
+                    borderCol={borderCol}
+                    textMuted={textMuted}
+                  />
+                  <FeatureControlCard
+                    label="Auto-Update on GitHub Release"
+                    description="Auto-prompts on new CI APK"
+                    checked={apkAutoPush}
+                    onChange={setApkAutoPush}
+                    borderCol={borderCol}
+                    textMuted={textMuted}
+                  />
+                  <FeatureControlCard
+                    label="Test / Show on Website Too"
+                    description="Preview update gate on web"
+                    checked={apkApplyWeb}
+                    onChange={setApkApplyWeb}
+                    borderCol={borderCol}
+                    textMuted={textMuted}
+                  />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <div className="flex items-center justify-between gap-2 mb-1">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1">
                       <label className={`block text-[11px] ${textMuted}`}>
                         Required Latest APK Version
                       </label>
@@ -5430,7 +5684,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                             notifyStatus('Could not fetch GitHub Release version right now.', true);
                           }
                         }}
-                        className="text-[10px] text-pink-400 hover:underline font-bold cursor-pointer"
+                        className="text-[10.5px] text-pink-400 hover:underline font-bold cursor-pointer whitespace-nowrap shrink-0"
                       >
                         ↻ Sync from GitHub Release
                       </button>
@@ -5444,7 +5698,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     />
                   </div>
 
-                  <div>
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>
                       Direct APK Download URL (GitHub Release Kashishhh.apk)
                     </label>
@@ -5458,8 +5712,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>
                       Update Screen Title
                     </label>
@@ -5472,7 +5726,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                     />
                   </div>
 
-                  <div>
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>
                       Update Message / What's New
                     </label>
@@ -5487,13 +5741,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                 </div>
 
                 <div className="flex flex-wrap gap-2 pt-1">
-                  <button onClick={handleSaveAppControl} className={btnPrimary}>
+                  <button onClick={handleSaveAppControl} className={`${btnPrimary} w-full sm:w-auto`}>
                     Save Update Gate Settings
                   </button>
                   <button
                     type="button"
                     onClick={handleForcePushApkUpdateAndNotify}
-                    className={btnSecondary}
+                    className={`${btnSecondary} w-full sm:w-auto !whitespace-normal sm:!whitespace-nowrap text-center`}
                   >
                     🚀 Force Push Update & Send Push Alert to Her Phone
                   </button>
@@ -5504,7 +5758,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
           {/* 11. SETTINGS & SETUP */}
           {activeSection === 'settings' && (
-            <div className="space-y-4">
+            <div className="w-full max-w-full min-w-0 space-y-4">
               <div className={`border-b ${borderCol} pb-2`}>
                 <h2 className="text-[13px] font-bold uppercase tracking-wider">
                   11. Settings, Backup & Firebase Rules
@@ -5566,7 +5820,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   <div className="font-bold text-[12px]">
                     Cloudinary Free Storage (25 GB Free Tier · Upload + Permanent Delete)
                   </div>
-                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${borderCol}`}>
+                  <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${borderCol} max-w-full truncate`}>
                     {isCloudinaryReady
                       ? `CONNECTED: ${cloudNameInput.trim()} (${isCloudinaryDeleteReady ? 'UPLOAD + DELETE' : 'UPLOAD ONLY'})`
                       : 'FIRESTORE FALLBACK MODE'}
@@ -5575,8 +5829,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                 <p className={`text-[11px] ${textMuted}`}>
                   <b>Upload</b> uses your Cloudinary Unsigned Upload Preset (create one in <b>Cloudinary Dashboard → Settings ⚙️ → Upload → Upload Presets</b>). To also <b>permanently delete files from Cloudinary</b> when you click Delete in the Admin Panel, paste your <b>API Key</b> and <b>API Secret</b> (found in <b>Cloudinary Dashboard → Settings ⚙️ → API Keys</b>).
                 </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 items-end">
-                  <div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-2.5 items-end">
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>Cloudinary Cloud Name</label>
                     <input
                       type="text"
@@ -5586,7 +5840,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       className={inputCls}
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>Unsigned Upload Preset</label>
                     <input
                       type="text"
@@ -5596,7 +5850,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       className={inputCls}
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>API Key (For Delete)</label>
                     <input
                       type="text"
@@ -5606,7 +5860,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       className={inputCls}
                     />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <label className={`block text-[11px] ${textMuted} mb-1`}>API Secret (For Delete)</label>
                     <input
                       type="password"
@@ -5616,7 +5870,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       className={inputCls}
                     />
                   </div>
-                  <button type="submit" disabled={testingCloudinary} className={btnPrimary}>
+                  <button type="submit" disabled={testingCloudinary} className={`${btnPrimary} w-full`}>
                     {testingCloudinary ? 'Testing & Saving...' : 'Save & Test'}
                   </button>
                 </div>
@@ -5634,7 +5888,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   Config keys are located in <code>src/firebase.ts</code> (Project: <b>{firebaseConfig.projectId}</b>, Admin: <b>{ADMIN_EMAIL}</b>).
                   Firebase Storage is <b>NOT required</b> — all photos, voice notes, and sounds are automatically compressed/chunked and stored 100% free inside Firestore!
                 </p>
-                <pre className={`p-2.5 rounded-[14px] border ${borderCol} ${bgSubtle} text-[11px] overflow-x-auto`}>
+                <pre className={`p-2.5 rounded-[14px] border ${borderCol} ${bgSubtle} text-[11px] max-w-full overflow-x-auto whitespace-pre`}>
 {`// firestore.rules (Paste in Firebase Console -> Firestore -> Rules)
 rules_version = '2';
 service cloud.firestore {
@@ -5695,7 +5949,7 @@ service cloud.firestore {
 
           {/* 12. CONTACTS CLOUD VAULT */}
           {activeSection === 'contacts' && (
-            <div className="space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
+            <div className="w-full max-w-full min-w-0 space-y-5 animate-in fade-in slide-in-from-bottom-2 duration-300">
               <div className={`flex flex-wrap items-center justify-between gap-3 border-b ${borderCol} pb-3`}>
                 <div className="min-w-0">
                   <h2 className="text-[14px] font-bold uppercase tracking-widest text-[var(--admin-text)] flex items-center gap-2">
@@ -5773,8 +6027,8 @@ service cloud.firestore {
               </div>
 
               {/* Filter, Search & Sort Toolbar */}
-              <div className={`p-2.5 rounded-[14px] border ${borderCol} ${bgSubtle} flex flex-wrap items-center justify-between gap-2`}>
-                <div className="flex-1 min-w-[200px] relative">
+              <div className={`p-2.5 rounded-[14px] border ${borderCol} ${bgSubtle} flex flex-wrap items-center justify-between gap-2.5`}>
+                <div className="w-full sm:flex-1 sm:min-w-[220px] min-w-0 relative">
                   <Search className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 ${textMuted}`} />
                   <input
                     type="text"
@@ -5786,7 +6040,7 @@ service cloud.firestore {
                       } catch {}
                     }}
                     placeholder="Search contacts by name, number, or email..."
-                    className={`${inputCls} pl-8`}
+                    className={`${inputCls} pl-8 pr-14`}
                   />
                   {contactsSearch && (
                     <button
@@ -5796,14 +6050,14 @@ service cloud.firestore {
                           localStorage.removeItem('kashish_admin_contacts_search');
                         } catch {}
                       }}
-                      className={`absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] ${textMuted} hover:text-[var(--admin-text)]`}
+                      className={`absolute right-2.5 top-1/2 -translate-y-1/2 text-[10px] font-semibold ${textMuted} hover:text-[var(--admin-text)] cursor-pointer`}
                     >
                       Clear
                     </button>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
                   <label className={`text-[11px] ${textMuted} whitespace-nowrap`}>Sort by:</label>
                   <select
                     value={contactsSort}
@@ -5814,7 +6068,7 @@ service cloud.firestore {
                         localStorage.setItem('kashish_admin_contacts_sort', val);
                       } catch {}
                     }}
-                    className={`px-2 py-1 text-[12px] rounded-[10px] border ${borderCol} bg-[var(--admin-input-bg)] text-[var(--admin-text)]`}
+                    className={`!w-auto min-w-[140px] max-w-full px-2.5 py-1.5 text-[12px] rounded-[10px] border ${borderCol} bg-[var(--admin-input-bg)] text-[var(--admin-text)]`}
                   >
                     <option value="name">Name (A → Z)</option>
                     <option value="recent">Recently Synced</option>
@@ -5845,7 +6099,7 @@ service cloud.firestore {
                   )}
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
                   {filteredContacts.map((c) => {
                     const initials = (c.name || 'U')
                       .split(' ')
@@ -5859,7 +6113,7 @@ service cloud.firestore {
                     return (
                       <div
                         key={c.id}
-                        className={`p-3 rounded-[14px] border ${borderCol} ${bgSubtle} flex flex-col justify-between gap-2.5 transition-colors hover:border-[var(--admin-primary)]`}
+                        className={`p-3 rounded-[14px] border ${borderCol} ${bgSubtle} flex flex-col justify-between gap-2.5 transition-colors hover:border-[var(--admin-primary)] min-w-0`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="flex items-start gap-2.5 min-w-0">
@@ -5906,25 +6160,25 @@ service cloud.firestore {
 
                         {/* Bottom Row: Actions & Metadata */}
                         <div className={`pt-2 border-t ${borderCol} flex flex-wrap items-center justify-between gap-1.5 text-[11px]`}>
-                          <div className="flex items-center gap-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <button
                               onClick={() => handleCopyNumber(c.phoneNumber || c.cleanNumber || '')}
-                              className={`px-2 py-0.5 rounded-[8px] border ${borderCol} text-[11px] flex items-center gap-1 ${
+                              className={`px-2.5 py-1 rounded-[8px] border ${borderCol} text-[11px] inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
                                 isCopied ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : btnSecondary
                               }`}
                               title="Copy phone number"
                             >
-                              {isCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                              {isCopied ? <Check className="w-3 h-3 shrink-0" /> : <Copy className="w-3 h-3 shrink-0" />}
                               <span>{isCopied ? 'Copied!' : 'Copy'}</span>
                             </button>
 
                             {cleanPhone && (
                               <a
                                 href={`tel:${cleanPhone}`}
-                                className={`px-2 py-0.5 rounded-[8px] border ${borderCol} ${btnSecondary} flex items-center gap-1`}
+                                className={`px-2.5 py-1 rounded-[8px] border ${borderCol} ${btnSecondary} inline-flex items-center gap-1 whitespace-nowrap`}
                                 title="Call directly"
                               >
-                                <Phone className="w-3 h-3" />
+                                <Phone className="w-3 h-3 shrink-0" />
                                 <span>Call</span>
                               </a>
                             )}
@@ -5934,10 +6188,10 @@ service cloud.firestore {
                                 href={`https://wa.me/${cleanPhone.replace('+', '')}`}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className={`px-2 py-0.5 rounded-[8px] border ${borderCol} ${btnSecondary} flex items-center gap-1`}
+                                className={`px-2.5 py-1 rounded-[8px] border ${borderCol} ${btnSecondary} inline-flex items-center gap-1 whitespace-nowrap`}
                                 title="Chat on WhatsApp"
                               >
-                                <MessageSquare className="w-3 h-3" />
+                                <MessageSquare className="w-3 h-3 shrink-0" />
                                 <span>WA</span>
                               </a>
                             )}
@@ -5954,24 +6208,25 @@ service cloud.firestore {
               )}
             </div>
           )}
+          </div>
         </main>
       </div>
 
       {/* Media Preview Modal */}
       {previewMedia && (
-        <div className="fixed inset-0 z-[2100] bg-[var(--admin-modal-backdrop)] backdrop-blur-xs flex items-center justify-center p-4">
-          <div className={`max-w-lg w-full rounded-[14px] border ${borderCol} bg-[var(--admin-card)] text-[var(--admin-text)] p-3 space-y-2 shadow-2xl`}>
-            <div className="flex items-center justify-between">
-              <span className="font-bold truncate">{previewMedia.name || 'Preview'}</span>
-              <button onClick={() => setPreviewMedia(null)} className={btnSecondary}>
+        <div className="fixed inset-0 z-[2100] bg-[var(--admin-modal-backdrop)] backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className={`max-w-lg w-full max-h-[90dvh] overflow-y-auto rounded-[14px] border ${borderCol} bg-[var(--admin-card)] text-[var(--admin-text)] p-3 sm:p-4 space-y-2.5 shadow-2xl`}>
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold truncate min-w-0">{previewMedia.name || 'Preview'}</span>
+              <button onClick={() => setPreviewMedia(null)} className={`${btnSecondary} shrink-0`}>
                 Close
               </button>
             </div>
-            <div className={`max-h-[70vh] rounded-[12px] overflow-hidden flex items-center justify-center bg-[var(--admin-bg)] border ${borderCol}`}>
+            <div className={`max-h-[70dvh] rounded-[12px] overflow-hidden flex items-center justify-center bg-[var(--admin-bg)] border ${borderCol}`}>
               {previewMedia.type === 'video' ? (
-                <video src={previewMedia.url} controls autoPlay className="max-h-[68vh] w-auto rounded-[12px]" />
+                <video src={previewMedia.url} controls autoPlay className="max-h-[68dvh] max-w-full w-auto rounded-[12px]" />
               ) : (
-                <img src={previewMedia.url} alt="" className="max-h-[68vh] w-auto object-contain rounded-[12px]" />
+                <img src={previewMedia.url} alt="" className="max-h-[68dvh] max-w-full w-auto object-contain rounded-[12px]" />
               )}
             </div>
           </div>
@@ -5980,11 +6235,11 @@ service cloud.firestore {
 
       {/* Confirmation Dialog Modal before any Delete */}
       {confirmDialog && (
-        <div className="fixed inset-0 z-[2200] bg-[var(--admin-modal-backdrop)] backdrop-blur-xs flex items-center justify-center p-4">
-          <div className={`max-w-xs w-full rounded-[14px] border ${borderCol} bg-[var(--admin-card)] text-[var(--admin-text)] p-4 space-y-3 shadow-2xl`}>
+        <div className="fixed inset-0 z-[2200] bg-[var(--admin-modal-backdrop)] backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+          <div className={`max-w-sm w-full max-h-[90dvh] overflow-y-auto rounded-[14px] border ${borderCol} bg-[var(--admin-card)] text-[var(--admin-text)] p-4 space-y-3 shadow-2xl`}>
             <div className="font-bold text-[13px]">Confirm Action</div>
-            <p className={`text-[12px] ${textMuted}`}>{confirmDialog.message}</p>
-            <div className="flex justify-end gap-2 pt-1">
+            <p className={`text-[12px] leading-relaxed ${textMuted}`}>{confirmDialog.message}</p>
+            <div className="flex flex-wrap justify-end gap-2 pt-1">
               <button onClick={() => setConfirmDialog(null)} className={btnSecondary}>
                 Cancel
               </button>

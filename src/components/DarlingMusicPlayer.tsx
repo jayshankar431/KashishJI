@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback, memo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Music,
@@ -599,6 +599,20 @@ const PlayerProgressBar = memo(
     const lastMediaSessionSyncRef = useRef<number>(0);
     const lastSyncedPosRef = useRef<number>(-1);
 
+    const currentTimeRef = useRef<number>(0);
+    const durationRef = useRef<number>(fallbackDurationSec);
+    const fallbackDurationRef = useRef<number>(fallbackDurationSec);
+    const trackIdRef = useRef<string>(trackId);
+    const variantRef = useRef<ProgressBarProps['variant']>(variant);
+    const onSeekToRef = useRef(onSeekTo);
+
+    currentTimeRef.current = currentTime;
+    durationRef.current = duration;
+    fallbackDurationRef.current = fallbackDurationSec;
+    trackIdRef.current = trackId;
+    variantRef.current = variant;
+    onSeekToRef.current = onSeekTo;
+
     useEffect(() => {
       isDraggingRef.current = false;
       seekTargetRef.current = null;
@@ -611,12 +625,14 @@ const PlayerProgressBar = memo(
     }, [trackId, fallbackDurationSec]);
 
     useEffect(() => {
+      const quantizeTime = (val: number) => {
+        const step = variantRef.current === 'top-edge' ? 0.5 : 0.25;
+        return Math.round(val / step) * step;
+      };
+
       const updateProgress = () => {
         if (isDraggingRef.current) return;
-        if (
-          typeof document !== 'undefined' &&
-          document.hidden
-        ) {
+        if (typeof document !== 'undefined' && document.hidden) {
           return;
         }
         if (typeof window !== 'undefined' && (window as any).__kashishAppInBackground === true) {
@@ -624,25 +640,33 @@ const PlayerProgressBar = memo(
         }
         try {
           const { currentTime: cur, duration: dur } = getPlaybackMetrics();
-          const effectiveDur = dur > 0 ? dur : fallbackDurationSec;
+          const effectiveDur = dur > 0 ? dur : fallbackDurationRef.current;
 
+          let nextTimeToDisplay: number;
           if (seekTargetRef.current !== null) {
             const elapsedSinceSeek = performance.now() - seekCommitTimestampRef.current;
             const drift = Math.abs(cur - seekTargetRef.current);
             if (drift <= 1.8 || elapsedSinceSeek > 3000) {
               // Player has caught up to the seek target (or 3s lock window expired)
               seekTargetRef.current = null;
-              setCurrentTime(cur);
+              nextTimeToDisplay = quantizeTime(cur);
             } else {
               // Keep showing the committed seek position while YouTube IFrame buffer catches up
-              setCurrentTime(seekTargetRef.current);
+              nextTimeToDisplay = seekTargetRef.current;
             }
           } else {
-            setCurrentTime(cur);
+            nextTimeToDisplay = quantizeTime(cur);
           }
 
+          const minDelta = variantRef.current === 'top-edge' ? 0.45 : 0.2;
+          setCurrentTime((prev) =>
+            Math.abs(prev - nextTimeToDisplay) >= minDelta ? nextTimeToDisplay : prev
+          );
+
           if (effectiveDur > 0) {
-            setDuration(effectiveDur);
+            setDuration((prev) =>
+              Math.abs(prev - effectiveDur) >= 0.5 ? effectiveDur : prev
+            );
             // Throttle mediaSession position updates to once every 4 seconds or when drift > 2.5s
             // to avoid spamming the Android OS MediaSession Binder and crashing notification
             const now = performance.now();
@@ -663,7 +687,8 @@ const PlayerProgressBar = memo(
 
       updateProgress();
       if (!isPlaying) return;
-      const interval = window.setInterval(updateProgress, 400);
+      const intervalMs = variant === 'top-edge' ? 500 : 400;
+      const interval = window.setInterval(updateProgress, intervalMs);
       const onBgState = (e: Event) => {
         const detail = (e as CustomEvent)?.detail;
         if (detail && detail.backgrounded === false) {
@@ -675,78 +700,87 @@ const PlayerProgressBar = memo(
         window.clearInterval(interval);
         window.removeEventListener('kashish-app-background-state', onBgState);
       };
-    }, [isPlaying, getPlaybackMetrics, fallbackDurationSec]);
+    }, [isPlaying, getPlaybackMetrics, variant]);
 
-    const computeSecondsFromClientX = useCallback(
-      (clientX: number): number => {
-        const el = barContainerRef.current;
-        const effectiveDur = duration > 0 ? duration : fallbackDurationSec;
-        if (!el || effectiveDur <= 0) return 0;
-        const rect = el.getBoundingClientRect();
-        if (rect.width <= 0) return 0;
-        const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-        return Math.round(ratio * effectiveDur * 2) / 2;
+    const computeSecondsFromClientX = useCallback((clientX: number): number => {
+      const el = barContainerRef.current;
+      const effectiveDur = durationRef.current > 0 ? durationRef.current : fallbackDurationRef.current;
+      if (!el || effectiveDur <= 0) return 0;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0) return 0;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      return Math.round(ratio * effectiveDur * 2) / 2;
+    }, []);
+
+    const handlePointerDown = useCallback(
+      (e: React.PointerEvent<HTMLDivElement>) => {
+        e.stopPropagation();
+        const effectiveDur =
+          durationRef.current > 0 ? durationRef.current : fallbackDurationRef.current;
+        if (!trackIdRef.current || effectiveDur <= 0) return;
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {}
+        isDraggingRef.current = true;
+        setIsSeeking(true);
+        const nextSec = computeSecondsFromClientX(e.clientX);
+        seekTargetRef.current = nextSec;
+        setCurrentTime(nextSec);
       },
-      [duration, fallbackDurationSec]
+      [computeSecondsFromClientX]
     );
 
-    const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-      e.stopPropagation();
-      const effectiveDur = duration > 0 ? duration : fallbackDurationSec;
-      if (!trackId || effectiveDur <= 0) return;
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {}
-      isDraggingRef.current = true;
-      setIsSeeking(true);
-      const nextSec = computeSecondsFromClientX(e.clientX);
-      seekTargetRef.current = nextSec;
-      setCurrentTime(nextSec);
-    };
+    const handlePointerMove = useCallback(
+      (e: React.PointerEvent<HTMLDivElement>) => {
+        if (!isDraggingRef.current) return;
+        e.stopPropagation();
+        const nextSec = computeSecondsFromClientX(e.clientX);
+        seekTargetRef.current = nextSec;
+        setCurrentTime(nextSec);
+      },
+      [computeSecondsFromClientX]
+    );
 
-    const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!isDraggingRef.current) return;
-      e.stopPropagation();
-      const nextSec = computeSecondsFromClientX(e.clientX);
-      seekTargetRef.current = nextSec;
-      setCurrentTime(nextSec);
-    };
-
-    const commitPointerSeek = (e: React.PointerEvent<HTMLDivElement>) => {
-      if (!isDraggingRef.current) return;
-      e.stopPropagation();
-      try {
-        if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
-          e.currentTarget.releasePointerCapture(e.pointerId);
-        }
-      } catch {}
-      isDraggingRef.current = false;
-      const seekToSec = computeSecondsFromClientX(e.clientX);
-      seekTargetRef.current = seekToSec;
-      seekCommitTimestampRef.current = performance.now();
-      setCurrentTime(seekToSec);
-      setIsSeeking(false);
-      onSeekTo(seekToSec);
-      const effectiveDur = duration > 0 ? duration : fallbackDurationSec;
-      if (effectiveDur > 0) {
-        updateMediaSessionPosition(seekToSec, effectiveDur);
-      }
-    };
-
-    const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-      const effectiveDur = duration > 0 ? duration : fallbackDurationSec;
-      if (!trackId || effectiveDur <= 0) return;
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        const delta = e.key === 'ArrowRight' ? 5 : -5;
-        const seekToSec = Math.max(0, Math.min(effectiveDur, currentTime + delta));
+    const commitPointerSeek = useCallback(
+      (e: React.PointerEvent<HTMLDivElement>) => {
+        if (!isDraggingRef.current) return;
+        e.stopPropagation();
+        try {
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        } catch {}
+        isDraggingRef.current = false;
+        const seekToSec = computeSecondsFromClientX(e.clientX);
         seekTargetRef.current = seekToSec;
         seekCommitTimestampRef.current = performance.now();
         setCurrentTime(seekToSec);
-        onSeekTo(seekToSec);
+        setIsSeeking(false);
+        onSeekToRef.current(seekToSec);
+        const effectiveDur =
+          durationRef.current > 0 ? durationRef.current : fallbackDurationRef.current;
+        if (effectiveDur > 0) {
+          updateMediaSessionPosition(seekToSec, effectiveDur);
+        }
+      },
+      [computeSecondsFromClientX]
+    );
+
+    const handleKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
+      const effectiveDur =
+        durationRef.current > 0 ? durationRef.current : fallbackDurationRef.current;
+      if (!trackIdRef.current || effectiveDur <= 0) return;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const delta = e.key === 'ArrowRight' ? 5 : -5;
+        const seekToSec = Math.max(0, Math.min(effectiveDur, currentTimeRef.current + delta));
+        seekTargetRef.current = seekToSec;
+        seekCommitTimestampRef.current = performance.now();
+        setCurrentTime(seekToSec);
+        onSeekToRef.current(seekToSec);
         updateMediaSessionPosition(seekToSec, effectiveDur);
       }
-    };
+    }, []);
 
     const effectiveDur = duration > 0 ? duration : fallbackDurationSec;
     const progressPercent = effectiveDur > 0 ? Math.min(100, (currentTime / effectiveDur) * 100) : 0;
@@ -1200,7 +1234,7 @@ function extractDominantCoverColor(
   onColor: (rgbString: string) => void
 ): void {
   if (!videoId) {
-    onColor('255, 0, 51');
+    onColor('225, 29, 72');
     return;
   }
   const cached = coverColorCache.get(videoId);
@@ -1221,56 +1255,241 @@ function extractDominantCoverColor(
         const canvas = document.createElement('canvas');
         canvas.width = 24;
         canvas.height = 24;
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
         if (!ctx) return;
         ctx.drawImage(img, 0, 0, 24, 24);
         const data = ctx.getImageData(0, 0, 24, 24).data;
-        let rSum = 0;
-        let gSum = 0;
-        let bSum = 0;
-        let count = 0;
+        let rWeighted = 0;
+        let gWeighted = 0;
+        let bWeighted = 0;
+        let totalWeight = 0;
         for (let i = 0; i < data.length; i += 4) {
           const r = data[i];
           const g = data[i + 1];
           const b = data[i + 2];
+          const maxC = Math.max(r, g, b);
+          const minC = Math.min(r, g, b);
           const brightness = (r + g + b) / 3;
-          // Ignore near-black and near-white pixels for richer ambient color
-          if (brightness > 28 && brightness < 235) {
-            rSum += r;
-            gSum += g;
-            bSum += b;
-            count++;
+          const chroma = maxC - minC;
+          // Ignore near-black and near-white pixels; weight richer chromatic pixels higher
+          if (brightness > 22 && brightness < 238) {
+            const weight = 1 + (chroma / 255) * 3.5;
+            rWeighted += r * weight;
+            gWeighted += g * weight;
+            bWeighted += b * weight;
+            totalWeight += weight;
           }
         }
-        if (count > 10) {
-          const rAvg = Math.min(255, Math.round((rSum / count) * 1.15));
-          const gAvg = Math.min(255, Math.round((gSum / count) * 1.15));
-          const bAvg = Math.min(255, Math.round((bSum / count) * 1.15));
+        if (totalWeight > 8) {
+          let rAvg = rWeighted / totalWeight;
+          let gAvg = gWeighted / totalWeight;
+          let bAvg = bWeighted / totalWeight;
+          // Boost saturation slightly while keeping a deep, moody dark-gradient luminance
+          const avg = (rAvg + gAvg + bAvg) / 3;
+          const satBoost = 1.28;
+          rAvg = Math.max(24, Math.min(220, Math.round(avg + (rAvg - avg) * satBoost)));
+          gAvg = Math.max(20, Math.min(220, Math.round(avg + (gAvg - avg) * satBoost)));
+          bAvg = Math.max(28, Math.min(225, Math.round(avg + (bAvg - avg) * satBoost)));
           const rgb = `${rAvg}, ${gAvg}, ${bAvg}`;
           coverColorCache.set(videoId, rgb);
           onColor(rgb);
         }
       } catch {
-        // Canvas tainted by cross-origin policy — keep deterministic fallbackRgb
         coverColorCache.set(videoId, fallbackRgb);
       }
     };
     img.onerror = () => {
       coverColorCache.set(videoId, fallbackRgb);
     };
-    img.src = normalizeSquareThumbnail(thumbnailUrl, videoId);
+    // Sample a tiny (~6-10KB) thumbnail so color extraction completes in <25ms without slowing UI images
+    const cleanRaw = (thumbnailUrl || '').trim();
+    if (cleanRaw.includes('googleusercontent.com') || cleanRaw.includes('ggpht.com')) {
+      img.src = cleanRaw.replace(/=w\d+-h\d+[^&?]*/, '=w64-h64-l80-rj');
+    } else {
+      img.src = `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
+    }
   } catch {
     coverColorCache.set(videoId, fallbackRgb);
   }
 }
 
-const verifiedThumbnailCache = new Map<string, string>();
+const MAX_THUMBNAIL_CACHE_ENTRIES = 350;
+const thumbnailResolvedUrlCache = new Map<string, string>();
+const decodedThumbnailUrls = new Set<string>();
+const thumbnailInFlightDecodes = new Map<string, Promise<string | null>>();
+
+function touchThumbnailCache(cacheKey: string, url: string) {
+  if (!cacheKey || !url) return;
+  if (thumbnailResolvedUrlCache.has(cacheKey)) {
+    thumbnailResolvedUrlCache.delete(cacheKey);
+  }
+  thumbnailResolvedUrlCache.set(cacheKey, url);
+  if (thumbnailResolvedUrlCache.size > MAX_THUMBNAIL_CACHE_ENTRIES) {
+    const oldestKey = thumbnailResolvedUrlCache.keys().next().value;
+    if (oldestKey) thumbnailResolvedUrlCache.delete(oldestKey);
+  }
+}
+
+function getThumbnailFastSrc(
+  videoId: string,
+  rawThumbnail: string | undefined,
+  size: 'sm' | 'md' | 'lg'
+): { src: string; isGoogleCdn: boolean; cacheKey: string } {
+  const isGoogleCdn =
+    Boolean(rawThumbnail) &&
+    (rawThumbnail!.includes('googleusercontent.com') || rawThumbnail!.includes('ggpht.com'));
+  const cacheKey = `${size}:${videoId || rawThumbnail || ''}`;
+
+  const cached = thumbnailResolvedUrlCache.get(cacheKey);
+  if (cached) {
+    return { src: cached, isGoogleCdn, cacheKey };
+  }
+
+  if (isGoogleCdn && rawThumbnail) {
+    const targetDim = size === 'lg' ? '=w544-h544-l90-rj' : '=w240-h240-l85-rj';
+    return {
+      src: rawThumbnail.replace(/=w\d+-h\d+[^&?]*/, targetDim),
+      isGoogleCdn,
+      cacheKey,
+    };
+  }
+
+  // mqdefault.jpg (320x180, ~10KB) exists 100% of the time with ZERO black letterbox bars
+  // and loads instantaneously in Android WebView/APK with zero 404 retry waterfall.
+  return {
+    src: videoId ? `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg` : rawThumbnail || '',
+    isGoogleCdn,
+    cacheKey,
+  };
+}
+
+function preloadAndDecodeThumbnail(url: string, minWidth = 100): Promise<string | null> {
+  if (!url || typeof Image === 'undefined') return Promise.resolve(null);
+  if (decodedThumbnailUrls.has(url)) return Promise.resolve(url);
+
+  const existing = thumbnailInFlightDecodes.get(url);
+  if (existing) return existing;
+
+  const task = new Promise<string | null>((resolve) => {
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    img.decoding = 'async';
+
+    const finalizeSuccess = () => {
+      if (img.naturalWidth >= minWidth) {
+        decodedThumbnailUrls.add(url);
+        if (decodedThumbnailUrls.size > MAX_THUMBNAIL_CACHE_ENTRIES * 2) {
+          const first = decodedThumbnailUrls.values().next().value;
+          if (first) decodedThumbnailUrls.delete(first);
+        }
+        resolve(url);
+      } else {
+        resolve(null);
+      }
+      thumbnailInFlightDecodes.delete(url);
+    };
+
+    img.onload = () => {
+      if (typeof img.decode === 'function') {
+        img
+          .decode()
+          .then(finalizeSuccess)
+          .catch(finalizeSuccess);
+      } else {
+        finalizeSuccess();
+      }
+    };
+    img.onerror = () => {
+      thumbnailInFlightDecodes.delete(url);
+      resolve(null);
+    };
+    img.src = url;
+  });
+
+  thumbnailInFlightDecodes.set(url, task);
+  return task;
+}
+
+/**
+ * High-performance LRU-cached + pre-decoded thumbnail hook.
+ * Eliminates layout shift and paint flicker across track carousels, grids, and lists.
+ */
+function useThumbnailCache(
+  videoId: string,
+  rawThumbnail: string | undefined,
+  size: 'sm' | 'md' | 'lg'
+) {
+  const initialMeta = getThumbnailFastSrc(videoId, rawThumbnail, size);
+  const [src, setSrc] = useState<string>(initialMeta.src);
+  const [isReady, setIsReady] = useState<boolean>(() => decodedThumbnailUrls.has(initialMeta.src));
+  const fallbackUsedRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    fallbackUsedRef.current = false;
+    const { src: immediateSrc, isGoogleCdn, cacheKey } = getThumbnailFastSrc(
+      videoId,
+      rawThumbnail,
+      size
+    );
+    setSrc((prev) => (prev === immediateSrc ? prev : immediateSrc));
+    setIsReady(decodedThumbnailUrls.has(immediateSrc));
+
+    let cancelled = false;
+
+    if (immediateSrc && !decodedThumbnailUrls.has(immediateSrc)) {
+      void preloadAndDecodeThumbnail(immediateSrc, 60).then((decodedUrl) => {
+        if (cancelled) return;
+        if (decodedUrl) {
+          touchThumbnailCache(cacheKey, decodedUrl);
+          setIsReady(true);
+        }
+      });
+    } else if (immediateSrc) {
+      touchThumbnailCache(cacheKey, immediateSrc);
+    }
+
+    // For large Now Playing artwork ONLY, silently upgrade mqdefault -> hq720 in background once decoded
+    const hiUrl = videoId ? `https://i.ytimg.com/vi/${videoId}/hq720.jpg` : '';
+    if (size === 'lg' && !isGoogleCdn && videoId && immediateSrc !== hiUrl) {
+      void preloadAndDecodeThumbnail(hiUrl, 321).then((verifiedHiUrl) => {
+        if (!cancelled && verifiedHiUrl) {
+          touchThumbnailCache(cacheKey, verifiedHiUrl);
+          setSrc(verifiedHiUrl);
+          setIsReady(true);
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [videoId, rawThumbnail, size]);
+
+  const markLoaded = useCallback(() => {
+    if (src) {
+      decodedThumbnailUrls.add(src);
+      touchThumbnailCache(`${size}:${videoId || rawThumbnail || ''}`, src);
+    }
+    setIsReady(true);
+  }, [src, size, videoId, rawThumbnail]);
+
+  const markError = useCallback(() => {
+    if (fallbackUsedRef.current || !videoId) return;
+    fallbackUsedRef.current = true;
+    const fallbackUrl = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    touchThumbnailCache(`${size}:${videoId}`, fallbackUrl);
+    setSrc(fallbackUrl);
+  }, [videoId, size]);
+
+  return { src, isReady, markLoaded, markError };
+}
 
 interface HighResThumbnailProps {
   videoId: string;
   rawThumbnail?: string;
   alt: string;
   aspect?: 'square' | 'video';
+  size?: 'sm' | 'md' | 'lg';
   className?: string;
   loading?: 'eager' | 'lazy';
 }
@@ -1280,88 +1499,36 @@ const HighResThumbnail = memo(
     videoId,
     rawThumbnail,
     alt,
-    aspect = 'square',
+    size = 'md',
     className = '',
-    loading = 'eager',
+    loading = 'lazy',
   }: HighResThumbnailProps) => {
-    const isGoogleCdn =
-      Boolean(rawThumbnail) &&
-      (rawThumbnail!.includes('googleusercontent.com') || rawThumbnail!.includes('ggpht.com'));
-
-    const initialSrc = isGoogleCdn
-      ? rawThumbnail!.replace(/=w\d+-h\d+[^&?]*/, '=w512-h512-l90-rj')
-      : verifiedThumbnailCache.get(videoId) ||
-        (videoId ? `https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg` : rawThumbnail || '');
-
-    const [src, setSrc] = useState<string>(initialSrc);
-    const [isLoaded, setIsLoaded] = useState<boolean>(() => verifiedThumbnailCache.has(videoId));
-    const fallbackStepRef = useRef<number>(0);
-
-    useEffect(() => {
-      fallbackStepRef.current = 0;
-      if (isGoogleCdn) {
-        setSrc(rawThumbnail!.replace(/=w\d+-h\d+[^&?]*/, '=w512-h512-l90-rj'));
-        setIsLoaded(true);
-      } else {
-        const cached = verifiedThumbnailCache.get(videoId);
-        if (cached) {
-          setSrc(cached);
-          setIsLoaded(true);
-        } else if (videoId) {
-          setSrc(`https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`);
-          setIsLoaded(false);
-        }
-      }
-    }, [videoId, rawThumbnail, isGoogleCdn]);
-
-    const handleStepDown = useCallback(() => {
-      if (isGoogleCdn || !videoId) return;
-      fallbackStepRef.current += 1;
-      const step = fallbackStepRef.current;
-      let nextSrc = '';
-      if (step === 1) {
-        nextSrc = `https://i.ytimg.com/vi/${videoId}/hq720.jpg`;
-      } else if (step === 2) {
-        nextSrc = `https://i.ytimg.com/vi/${videoId}/sddefault.jpg`;
-      } else if (step === 3) {
-        nextSrc = `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
-      } else if (step === 4) {
-        nextSrc = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
-      }
-      if (nextSrc) {
-        setSrc(nextSrc);
-      }
-    }, [videoId, isGoogleCdn]);
-
-    const handleLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
-      const img = e.currentTarget;
-      // YouTube returns a 120x90 placeholder when maxresdefault does not exist
-      if (!isGoogleCdn && img.naturalWidth > 0 && img.naturalWidth <= 120 && fallbackStepRef.current === 0) {
-        handleStepDown();
-        return;
-      }
-      setIsLoaded(true);
-      if (videoId && src) {
-        verifiedThumbnailCache.set(videoId, src);
-      }
-    };
+    const { src, isReady, markLoaded, markError } = useThumbnailCache(
+      videoId,
+      rawThumbnail,
+      size
+    );
+    const dim = size === 'lg' ? 544 : 240;
 
     return (
-      <div className="absolute inset-0 w-full h-full overflow-hidden bg-black/40">
-        {!isLoaded && (
-          <div className="absolute inset-0 bg-white/5 animate-pulse pointer-events-none" />
-        )}
+      <div
+        className="absolute inset-0 w-full h-full overflow-hidden bg-[#14111f]"
+        style={{ contain: 'layout paint size' }}
+      >
         <img
           src={src}
           alt={alt}
-          loading={loading}
+          width={dim}
+          height={dim}
+          loading={size === 'lg' ? 'eager' : loading}
           decoding="async"
+          fetchPriority={size === 'lg' ? 'high' : 'auto'}
           referrerPolicy="no-referrer"
-          onLoad={handleLoad}
-          onError={handleStepDown}
-          className={`absolute inset-0 w-full h-full object-cover object-center block transition-opacity duration-200 ${
-            isLoaded ? 'opacity-100' : 'opacity-0'
-          } ${className}`}
+          onLoad={markLoaded}
+          onError={markError}
+          className={`absolute inset-0 w-full h-full object-cover object-center block ${
+            isReady ? 'opacity-100' : 'opacity-90'
+          } transition-opacity duration-150 ${className}`}
           style={{
             position: 'absolute',
             top: 0,
@@ -1434,16 +1601,17 @@ const MemoSongRow = memo(
       }}
       className="cv-row-auto group flex items-center gap-3 px-2.5 sm:px-3 py-2 rounded-xl border transition-transform cursor-pointer select-none hover:opacity-95 active:scale-[0.97]"
     >
-      {/* Thumbnail with play overlay */}
+      {/* Thumbnail with play overlay (always 1:1 square) */}
       <div
         style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
-        className="relative w-11 h-11 sm:w-12 sm:h-12 rounded-lg overflow-hidden shrink-0"
+        className="relative w-11 h-11 sm:w-12 sm:h-12 aspect-square rounded-lg overflow-hidden shrink-0"
       >
         <HighResThumbnail
           videoId={song.videoId}
           rawThumbnail={song.thumbnail}
           alt={song.title}
           aspect="square"
+          size="sm"
           loading="lazy"
           className="w-full h-full object-cover"
         />
@@ -1633,19 +1801,20 @@ const MemoTrackCard = memo(
         }}
         className={
           isCarousel
-            ? 'snap-start group w-[142px] min-w-[142px] max-w-[142px] sm:w-[172px] sm:min-w-[172px] sm:max-w-[172px] shrink-0 rounded-2xl p-2.5 sm:p-3 border transition-transform cursor-pointer flex flex-col justify-between overflow-hidden shadow-xs active:scale-[0.97]'
-            : 'cv-card-auto group rounded-2xl border p-2.5 transition-transform cursor-pointer flex flex-col overflow-hidden shadow-xs active:scale-[0.97]'
+            ? 'snap-start group w-[132px] min-w-[132px] max-w-[132px] sm:w-[164px] sm:min-w-[164px] sm:max-w-[164px] shrink-0 rounded-2xl p-2 sm:p-2.5 border transition-transform cursor-pointer flex flex-col justify-between overflow-hidden shadow-xs active:scale-[0.97]'
+            : 'cv-card-auto group min-w-0 w-full rounded-xl sm:rounded-2xl border p-1.5 sm:p-2.5 transition-transform cursor-pointer flex flex-col overflow-hidden shadow-xs active:scale-[0.97]'
         }
       >
         <div
           style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
-          className={`relative w-full aspect-square rounded-xl overflow-hidden ${isCarousel ? 'mb-2.5 shadow-sm' : 'mb-2'} shrink-0`}
+          className={`relative w-full aspect-square rounded-lg sm:rounded-xl overflow-hidden ${isCarousel ? 'mb-2 shadow-sm' : 'mb-1.5 sm:mb-2'} shrink-0`}
         >
           <HighResThumbnail
             videoId={song.videoId}
             rawThumbnail={song.thumbnail}
             alt={song.title}
             aspect="square"
+            size="md"
             loading="lazy"
             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
           />
@@ -1656,12 +1825,12 @@ const MemoTrackCard = memo(
           >
             <div
               style={{ backgroundColor: 'var(--ytm-accent)' }}
-              className="w-10 h-10 rounded-full text-white flex items-center justify-center shadow-lg transform group-hover:scale-105 transition-transform"
+              className={`${isCarousel ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-8 h-8 sm:w-10 sm:h-10'} rounded-full text-white flex items-center justify-center shadow-lg transform group-hover:scale-105 transition-transform`}
             >
               {isRowPlaying ? (
-                <Pause className={`${isCarousel ? 'w-5 h-5' : 'w-4.5 h-4.5'} fill-white`} />
+                <Pause className={`${isCarousel ? 'w-4.5 h-4.5' : 'w-4 h-4 sm:w-4.5 sm:h-4.5'} fill-white`} />
               ) : (
-                <Play className={`${isCarousel ? 'w-5 h-5' : 'w-4.5 h-4.5'} fill-white ml-0.5`} />
+                <Play className={`${isCarousel ? 'w-4.5 h-4.5' : 'w-4 h-4 sm:w-4.5 sm:h-4.5'} fill-white ml-0.5`} />
               )}
             </div>
           </div>
@@ -1671,15 +1840,15 @@ const MemoTrackCard = memo(
               e.stopPropagation();
               onToggleFavorite(song);
             }}
-            className={`absolute top-2 right-2 w-7 h-7 rounded-full text-white flex items-center justify-center transition-transform active:scale-[0.97] ${
+            className={`absolute top-1.5 right-1.5 w-6 h-6 sm:w-7 sm:h-7 rounded-full text-white flex items-center justify-center transition-transform active:scale-[0.95] ${
               isCarousel
-                ? 'bg-black/60 opacity-0 group-hover:opacity-100 hover:scale-110'
-                : 'bg-black/55'
+                ? 'bg-black/65 opacity-0 group-hover:opacity-100 hover:scale-110'
+                : 'bg-black/60'
             }`}
             aria-label="Like track"
           >
             <Heart
-              className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`}
+              className={`w-3 h-3 sm:w-3.5 sm:h-3.5 ${isFav ? 'fill-current' : ''}`}
               style={{ color: isFav ? 'var(--ytm-accent)' : '#ffffff' }}
             />
           </button>
@@ -1690,7 +1859,7 @@ const MemoTrackCard = memo(
             className={
               isCarousel
                 ? 'block text-xs sm:text-sm font-bold truncate whitespace-nowrap'
-                : 'text-xs sm:text-sm font-bold truncate leading-snug'
+                : 'block text-[11px] sm:text-xs font-bold truncate leading-snug'
             }
           >
             {song.title}
@@ -1700,7 +1869,7 @@ const MemoTrackCard = memo(
             className={
               isCarousel
                 ? 'block text-[11px] truncate whitespace-nowrap mt-0.5'
-                : 'text-[11px] truncate mt-0.5'
+                : 'block text-[10px] sm:text-[11px] truncate mt-0.5'
             }
           >
             {song.artist}
@@ -1710,6 +1879,237 @@ const MemoTrackCard = memo(
     );
   }
 );
+
+interface MemoListenAgainRowProps {
+  tracks: YouTubeTrack[];
+  currentTrackId: string;
+  isPlaying: boolean;
+  favoriteIds: Set<string>;
+  queueLabel: string;
+  onPreCue: (track: YouTubeTrack) => void;
+  onSelect: (track: YouTubeTrack, context: YouTubeTrack[], label: string) => void;
+  onToggleFavorite: (track: YouTubeTrack) => void;
+}
+
+const MemoListenAgainRow = memo(
+  ({
+    tracks,
+    currentTrackId,
+    isPlaying,
+    favoriteIds,
+    queueLabel,
+    onPreCue,
+    onSelect,
+    onToggleFavorite,
+  }: MemoListenAgainRowProps) => (
+    <div className="-mx-3 px-3 sm:mx-0 sm:px-0 flex items-stretch gap-3 sm:gap-4 overflow-x-auto overflow-y-hidden pb-2 no-scrollbar touch-pan-x snap-x snap-mandatory scroll-pl-3 sm:scroll-pl-0">
+      {tracks.map((item) => {
+        const isCurrent = currentTrackId === item.videoId;
+        return (
+          <MemoTrackCard
+            key={`listen-again-${item.videoId}`}
+            song={item}
+            isCurrent={isCurrent}
+            isRowPlaying={isCurrent && isPlaying}
+            isFav={favoriteIds.has(item.videoId)}
+            queueContext={tracks}
+            queueLabel={queueLabel}
+            variant="carousel"
+            onPreCue={onPreCue}
+            onSelect={onSelect}
+            onToggleFavorite={onToggleFavorite}
+          />
+        );
+      })}
+    </div>
+  )
+);
+
+interface MemoQuickPicksGridProps {
+  tracks: YouTubeTrack[];
+  currentTrackId: string;
+  isPlaying: boolean;
+  favoriteIds: Set<string>;
+  queueLabel: string;
+  isLoadingSkeleton: boolean;
+  onPreCue: (track: YouTubeTrack) => void;
+  onSelect: (track: YouTubeTrack, context: YouTubeTrack[], label: string) => void;
+  onToggleFavorite: (track: YouTubeTrack) => void;
+}
+
+const MemoQuickPicksGrid = memo(
+  ({
+    tracks,
+    currentTrackId,
+    isPlaying,
+    favoriteIds,
+    queueLabel,
+    isLoadingSkeleton,
+    onPreCue,
+    onSelect,
+    onToggleFavorite,
+  }: MemoQuickPicksGridProps) => (
+    <div className="grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3">
+      {isLoadingSkeleton ? (
+        Array.from({ length: 9 }).map((_, idx) => (
+          <div
+            key={`qp-skel-${idx}`}
+            style={{
+              backgroundColor: 'var(--ytm-surface)',
+              borderColor: 'var(--ytm-border)',
+            }}
+            className="rounded-xl sm:rounded-2xl border p-1.5 sm:p-2.5 animate-pulse flex flex-col"
+          >
+            <div
+              style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
+              className="w-full aspect-square rounded-lg sm:rounded-xl mb-1.5 sm:mb-2"
+            />
+            <div
+              style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
+              className="h-3 w-3/4 rounded mb-1"
+            />
+            <div
+              style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
+              className="h-2.5 w-1/2 rounded"
+            />
+          </div>
+        ))
+      ) : (
+        tracks.map((song) => {
+          const isCurrent = currentTrackId === song.videoId;
+          return (
+            <MemoTrackCard
+              key={`quick-pick-grid-${song.videoId}`}
+              song={song}
+              isCurrent={isCurrent}
+              isRowPlaying={isCurrent && isPlaying}
+              isFav={favoriteIds.has(song.videoId)}
+              queueContext={tracks}
+              queueLabel={queueLabel}
+              forceSongCatalog
+              variant="grid"
+              onPreCue={onPreCue}
+              onSelect={onSelect}
+              onToggleFavorite={onToggleFavorite}
+            />
+          );
+        })
+      )}
+    </div>
+  )
+);
+
+interface MemoSongListProps {
+  tracks: YouTubeTrack[];
+  queueContext?: YouTubeTrack[];
+  queueLabel: string;
+  currentTrackId: string;
+  isPlaying: boolean;
+  favoriteIds: Set<string>;
+  showPlaylistRemoveId?: string;
+  showQueueControls?: boolean;
+  onPreCue: (track: YouTubeTrack) => void;
+  onSelect: (
+    track: YouTubeTrack,
+    context: YouTubeTrack[],
+    label: string,
+    keepQueue?: boolean
+  ) => void;
+  onToggleFavorite: (track: YouTubeTrack) => void;
+  onOpenPlaylistModal: (track: YouTubeTrack) => void;
+  onAddToQueue: (track: YouTubeTrack) => void;
+  onRemoveFromPlaylist: (playlistId: string, videoId: string) => void;
+  onMoveQueueItem: (index: number, direction: 'up' | 'down') => void;
+  onRemoveFromQueue: (videoId: string) => void;
+}
+
+const MemoSongList = memo(
+  ({
+    tracks,
+    queueContext,
+    queueLabel,
+    currentTrackId,
+    isPlaying,
+    favoriteIds,
+    showPlaylistRemoveId,
+    showQueueControls,
+    onPreCue,
+    onSelect,
+    onToggleFavorite,
+    onOpenPlaylistModal,
+    onAddToQueue,
+    onRemoveFromPlaylist,
+    onMoveQueueItem,
+    onRemoveFromQueue,
+  }: MemoSongListProps) => {
+    const resolvedContext = queueContext || tracks;
+    const totalInQueue = tracks.length;
+    return (
+      <>
+        {tracks.map((song, idx) => {
+          const isCurrent = currentTrackId === song.videoId;
+          return (
+            <MemoSongRow
+              key={`${queueLabel}-${song.videoId}-${idx}`}
+              song={song}
+              idx={idx}
+              isCurrent={isCurrent}
+              isRowPlaying={isCurrent && isPlaying}
+              isFav={favoriteIds.has(song.videoId)}
+              queueContext={resolvedContext}
+              queueLabel={queueLabel}
+              showPlaylistRemoveId={showPlaylistRemoveId}
+              showQueueControls={showQueueControls}
+              totalInQueue={showQueueControls ? totalInQueue : undefined}
+              onPreCue={onPreCue}
+              onSelect={onSelect}
+              onToggleFavorite={onToggleFavorite}
+              onOpenPlaylistModal={onOpenPlaylistModal}
+              onAddToQueue={onAddToQueue}
+              onRemoveFromPlaylist={onRemoveFromPlaylist}
+              onMoveQueueItem={onMoveQueueItem}
+              onRemoveFromQueue={onRemoveFromQueue}
+            />
+          );
+        })}
+      </>
+    );
+  }
+);
+
+function computeActivePlaybackQueue(
+  cur: YouTubeTrack | null,
+  explicitQueue: YouTubeTrack[],
+  relatedTracksList: YouTubeTrack[],
+  videos: YouTubeTrack[],
+  activeResultSection: 'discover' | 'songs' | 'videos'
+): YouTubeTrack[] {
+  if (cur && explicitQueue.length > 0 && explicitQueue.some((t) => t.videoId === cur.videoId)) {
+    return explicitQueue;
+  }
+
+  if (cur && relatedTracksList.length > 0) {
+    const others = relatedTracksList.filter((t) => t.videoId !== cur.videoId);
+    return [cur, ...others];
+  }
+
+  if (cur) {
+    if (cur.mediaType === 'video' && videos.some((v) => v.videoId === cur.videoId)) {
+      return videos;
+    }
+    if (ALL_DISCOVERY_TRACKS.some((d) => d.videoId === cur.videoId)) {
+      return ALL_DISCOVERY_TRACKS;
+    }
+  }
+
+  if (explicitQueue.length > 0) {
+    return explicitQueue;
+  }
+  if (activeResultSection === 'videos' && videos.length > 0) {
+    return videos;
+  }
+  return ALL_DISCOVERY_TRACKS;
+}
 
 interface DarlingMusicPlayerProps {
   activeTab: NavTab;
@@ -2123,15 +2523,29 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
     }
   }, [tracks, videoTracks]);
 
-  // Pre-warm only the track's thumbnail artwork on hover/touchStart.
-  // NEVER call cueVideoById on the singleton YouTube player during hover/scroll,
-  // because cueVideoById immediately stops active playback and desynchronizes loadedVideoIdInPlayerRef from currentTrack!
+  const preloadedNativeIdsRef = useRef<Set<string>>(new Set());
+
+  // Pre-warm fast thumbnail AND native ExoPlayer stream resolution on touchStart/hover
+  // so tapping a song starts playback with minimal delay in Android APK.
   const handlePreCueTrack = useCallback((track: YouTubeTrack) => {
     if (!track?.videoId) return;
     const canonical = resolveCanonicalTrack(track);
-    if (canonical.thumbnail) {
+    const playableId = getKnownPlayableVideoId(canonical.videoId);
+    if (
+      typeof window !== 'undefined' &&
+      typeof window.AndroidApp?.nativePreloadTrack === 'function' &&
+      !preloadedNativeIdsRef.current.has(playableId)
+    ) {
+      preloadedNativeIdsRef.current.add(playableId);
+      try {
+        window.AndroidApp.nativePreloadTrack(playableId);
+      } catch {}
+    }
+    const fastThumb = normalizeSquareThumbnail(canonical.thumbnail, canonical.videoId);
+    if (fastThumb) {
       const img = new Image();
-      img.src = canonical.thumbnail;
+      img.referrerPolicy = 'no-referrer';
+      img.src = fastThumb;
     }
   }, []);
 
@@ -2363,7 +2777,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
       const hasNativeAndroidBridge =
         typeof window !== 'undefined' && Boolean(window.AndroidApp);
       const nativeHttpThumb = toAbsolute(
-        verifiedThumbnailCache.get(track.videoId) ||
+        thumbnailResolvedUrlCache.get(`lg:${track.videoId}`) ||
+          thumbnailResolvedUrlCache.get(`md:${track.videoId}`) ||
           normalizeSquareThumbnail(track.thumbnail, track.videoId)
       );
       const artworkList = buildMediaArtworkList(track.thumbnail, track.videoId);
@@ -3545,39 +3960,13 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
   }, [applyMediaMetadata, handleSelectTrack, startYouTubeIframePlayback]);
 
   const getActivePlaybackQueue = useCallback((): YouTubeTrack[] => {
-    const cur = currentTrackRef.current;
-    const explicitQueue = customQueueRef.current;
-    const videos = videoTracksRef.current;
-
-    // 1. If the explicit active queue (including RELATED queue) contains the current track,
-    //    return it in its exact preserved order so queue index (1/N, 2/N, 3/N) and Next/Prev work seamlessly!
-    if (cur && explicitQueue.length > 0 && explicitQueue.some((t) => t.videoId === cur.videoId)) {
-      return explicitQueue;
-    }
-
-    // 2. Otherwise if we have related tracks for the playing song, build a related queue
-    if (cur && relatedTracksRef.current.length > 0) {
-      const others = relatedTracksRef.current.filter((t) => t.videoId !== cur.videoId);
-      return [cur, ...others];
-    }
-
-    // 3. Otherwise match against Videos or Discovery
-    if (cur) {
-      if (cur.mediaType === 'video' && videos.some((v) => v.videoId === cur.videoId)) {
-        return videos;
-      }
-      if (ALL_DISCOVERY_TRACKS.some((d) => d.videoId === cur.videoId)) {
-        return ALL_DISCOVERY_TRACKS;
-      }
-    }
-
-    if (explicitQueue.length > 0) {
-      return explicitQueue;
-    }
-    if (activeResultSectionRef.current === 'videos' && videos.length > 0) {
-      return videos;
-    }
-    return ALL_DISCOVERY_TRACKS;
+    return computeActivePlaybackQueue(
+      currentTrackRef.current,
+      customQueueRef.current,
+      relatedTracksRef.current,
+      videoTracksRef.current,
+      activeResultSectionRef.current
+    );
   }, []);
 
   const playNextTrack = useCallback(() => {
@@ -4656,20 +5045,56 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
     { id: 'Focus', label: 'Focus', query: 'Peaceful sufi acoustic hindi focus songs' },
   ];
 
+  // Build a dynamic fingerprint of the user's most recently played tracks so Quick Picks
+  // automatically refreshes whenever the user plays new songs.
+  const recentHistorySeeds = React.useMemo(() => {
+    const out: YouTubeTrack[] = [];
+    const seen = new Set<string>();
+    const add = (t?: YouTubeTrack | null) => {
+      if (!t?.videoId || seen.has(t.videoId)) return;
+      seen.add(t.videoId);
+      out.push(t);
+    };
+    add(currentTrack);
+    for (const r of recentPlayedTracks.slice(0, 4)) {
+      add(r);
+    }
+    return out;
+  }, [currentTrack, recentPlayedTracks]);
+
+  const recentHistoryCacheKey = React.useMemo(() => {
+    if (recentHistorySeeds.length === 0) return 'All';
+    return `All::${recentHistorySeeds
+      .slice(0, 3)
+      .map((t) => t.videoId)
+      .join('_')}`;
+  }, [recentHistorySeeds]);
+
   useEffect(() => {
-    if (moodTracksCache[homeMood] && moodTracksCache[homeMood].length > 0) {
+    const cacheKey = homeMood === 'All' ? recentHistoryCacheKey : homeMood;
+    if (moodTracksCache[cacheKey] && moodTracksCache[cacheKey].length > 0) {
       setIsLoadingMood(false);
       return;
     }
     const chip = HOME_MOOD_CHIPS.find((c) => c.id === homeMood);
     if (!chip || !chip.query) return;
 
-    // For 'All', adapt query dynamically to current song's artist/vibe if user already picked a track
+    // For 'All', dynamically build search query from the user's last played songs (artist + title vibe)
     let effectiveQuery = chip.query;
-    if (homeMood === 'All' && currentTrack?.artist) {
-      const cleanArtist = currentTrack.artist.split(/[,&]/)[0]?.trim();
-      if (cleanArtist && cleanArtist.length >= 3 && !/youtube|music artist/i.test(cleanArtist)) {
-        effectiveQuery = `${cleanArtist} top hindi hit songs`;
+    if (homeMood === 'All' && recentHistorySeeds.length > 0) {
+      const latest = recentHistorySeeds[0];
+      const second = recentHistorySeeds[1];
+      const primaryArtist = (latest.artist || '').split(/[,&•|]/)[0]?.trim() || '';
+      const secondArtist = (second?.artist || '').split(/[,&•|]/)[0]?.trim() || '';
+      const isValidArtist = (a: string) =>
+        a.length >= 3 && !/youtube|music artist|official|topic/i.test(a);
+
+      if (isValidArtist(primaryArtist) && isValidArtist(secondArtist) && primaryArtist.toLowerCase() !== secondArtist.toLowerCase()) {
+        effectiveQuery = `${primaryArtist} ${secondArtist} hit songs`;
+      } else if (isValidArtist(primaryArtist)) {
+        effectiveQuery = `${primaryArtist} best songs similar to ${latest.title}`;
+      } else if (latest.title) {
+        effectiveQuery = `${latest.title} similar songs`;
       }
     }
 
@@ -4678,7 +5103,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
     void searchYouTubeSongs(effectiveQuery, controller.signal)
       .then((res) => {
         if (!controller.signal.aborted && res.length > 0) {
-          setMoodTracksCache((prev) => ({ ...prev, [homeMood]: res }));
+          setMoodTracksCache((prev) => ({ ...prev, [cacheKey]: res }));
         }
       })
       .catch(() => {})
@@ -4689,7 +5114,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
       });
 
     return () => controller.abort();
-  }, [homeMood, moodTracksCache, currentTrack?.artist]);
+  }, [homeMood, moodTracksCache, recentHistoryCacheKey, recentHistorySeeds]);
 
   const getFilteredHomePools = useCallback((): {
     listenAgain: YouTubeTrack[];
@@ -4700,12 +5125,14 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
       recentPlayedTracks[0] ||
       QUICK_PICKS_TRACKS[0];
 
-    const fetchedForMood = moodTracksCache[homeMood] || [];
+    const cacheKey = homeMood === 'All' ? recentHistoryCacheKey : homeMood;
+    const fetchedForMood = moodTracksCache[cacheKey] || moodTracksCache[homeMood] || [];
     const vibeQuickPicks = getVibeMatchedQuickPicks(
       homeMood,
       activeSeedTrack,
       fetchedForMood,
-      userId
+      userId,
+      recentPlayedTracks
     );
 
     if (homeMood === 'All') {
@@ -4723,19 +5150,22 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
       listenAgain: vibeQuickPicks.slice(0, 10),
       quickPicks: vibeQuickPicks,
     };
-  }, [currentTrack, homeMood, moodTracksCache, recentPlayedTracks, userId]);
+  }, [currentTrack, homeMood, moodTracksCache, recentHistoryCacheKey, recentPlayedTracks, userId]);
 
   const isMelodiesPage = activeTab === 'melodies';
-  const filteredPool =
-    activeResultSection === 'discover'
-      ? QUICK_PICKS_TRACKS
-      : activeResultSection === 'videos'
-        ? videoTracks
-        : tracks;
-  const displayTrack: YouTubeTrack =
-    currentTrack ||
-    filteredPool[0] ||
-    QUICK_PICKS_TRACKS[0];
+  const filteredPool = useMemo(
+    () =>
+      activeResultSection === 'discover'
+        ? QUICK_PICKS_TRACKS
+        : activeResultSection === 'videos'
+          ? videoTracks
+          : tracks,
+    [activeResultSection, videoTracks, tracks]
+  );
+  const displayTrack: YouTubeTrack = useMemo(
+    () => currentTrack || filteredPool[0] || QUICK_PICKS_TRACKS[0],
+    [currentTrack, filteredPool]
+  );
 
   // Dynamic Now Playing Cover Ambient Color
   const [coverAmbientRgb, setCoverAmbientRgb] = useState<string>(() =>
@@ -5131,27 +5561,115 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
     ytmView,
   ]);
 
-  const { listenAgain: homeListenAgain, quickPicks: homeQuickPicks } = getFilteredHomePools();
-  const activeQueueList = getActivePlaybackQueue();
-  const selectedPlaylist = playlists.find((p) => p.id === selectedPlaylistId) || null;
+  const { listenAgain: homeListenAgain, quickPicks: homeQuickPicks } = useMemo(
+    () => getFilteredHomePools(),
+    [getFilteredHomePools]
+  );
+  const activeQueueList = useMemo(
+    () =>
+      computeActivePlaybackQueue(
+        currentTrack,
+        customQueue,
+        relatedTracks,
+        videoTracks,
+        activeResultSection
+      ),
+    [currentTrack, customQueue, relatedTracks, videoTracks, activeResultSection]
+  );
+  const selectedPlaylist = useMemo(
+    () => playlists.find((p) => p.id === selectedPlaylistId) || null,
+    [playlists, selectedPlaylistId]
+  );
+  const relatedQueueContext = useMemo(
+    () => [displayTrack, ...relatedTracks],
+    [displayTrack, relatedTracks]
+  );
 
-  const ytmPalette = {
-    shellBg: 'var(--ytm-bg)',
-    shellBgImage: 'var(--bg-gradient)',
-    shellBorder: 'var(--ytm-border)',
-    shellShadow: 'var(--glass-shadow)',
-    deckBg: 'var(--ytm-surface)',
-    deckBorder: 'var(--ytm-border)',
-    subBg: 'var(--ytm-surface-elevated)',
-    inputBg: 'var(--ytm-input-bg)',
-    accent: 'var(--ytm-accent)',
-    accentHover: 'var(--accent-hover)',
-    accentText: 'var(--ytm-accent-text)',
-    accentGradient: 'linear-gradient(135deg, var(--ytm-accent) 0%, var(--accent-hover) 100%)',
-    accentGlow: 'var(--ytm-accent-soft)',
-    textPrimary: 'var(--ytm-text)',
-    textSecondary: 'var(--ytm-text-muted)',
-  };
+  // Proactively warm native ExoPlayer stream cache for visible Quick Picks & next queue songs in Android APK
+  useEffect(() => {
+    if (!isMelodiesPage || typeof window === 'undefined') return;
+    if (typeof window.AndroidApp?.nativePreloadTrack !== 'function') return;
+
+    const candidates: YouTubeTrack[] = [];
+    const curIdx = currentTrack
+      ? activeQueueList.findIndex((t) => t.videoId === currentTrack.videoId)
+      : -1;
+    if (curIdx >= 0 && curIdx + 1 < activeQueueList.length) {
+      candidates.push(activeQueueList[curIdx + 1]);
+    }
+    if (curIdx >= 0 && curIdx + 2 < activeQueueList.length) {
+      candidates.push(activeQueueList[curIdx + 2]);
+    }
+    for (const qp of homeQuickPicks.slice(0, 3)) {
+      candidates.push(qp);
+    }
+
+    const timers: number[] = [];
+    let delay = 350;
+    for (const track of candidates) {
+      const playableId = getKnownPlayableVideoId(track.videoId);
+      if (!playableId || preloadedNativeIdsRef.current.has(playableId)) continue;
+      preloadedNativeIdsRef.current.add(playableId);
+      const t = window.setTimeout(() => {
+        try {
+          window.AndroidApp?.nativePreloadTrack?.(playableId);
+        } catch {}
+      }, delay);
+      timers.push(t);
+      delay += 450;
+    }
+
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, [isMelodiesPage, currentTrack?.videoId, homeQuickPicks, activeQueueList]);
+
+  // Guaranteed opaque dark ambient CSS token overrides scoped strictly to the Music Player
+  // so the player display NEVER becomes transparent and ALWAYS renders a crisp dark gradient matched to coverAmbientRgb.
+  const musicPlayerDarkThemeVars = useMemo(
+    () =>
+      ({
+        '--ytm-bg': '#08070d',
+        '--ytm-surface': 'rgba(20, 17, 30, 0.94)',
+        '--ytm-surface-elevated': '#191526',
+        '--ytm-surface-hover': 'rgba(255, 255, 255, 0.1)',
+        '--ytm-border': 'rgba(255, 255, 255, 0.12)',
+        '--ytm-text': '#f8fafc',
+        '--ytm-text-muted': 'rgba(226, 232, 240, 0.74)',
+        '--ytm-accent': '#ff3b6b',
+        '--ytm-accent-soft': 'rgba(255, 59, 107, 0.22)',
+        '--ytm-accent-text': '#ffffff',
+        '--ytm-chip-bg': 'rgba(255, 255, 255, 0.1)',
+        '--ytm-chip-text': '#f1f5f9',
+        '--ytm-chip-active-bg': '#ffffff',
+        '--ytm-chip-active-text': '#09080f',
+        '--ytm-input-bg': 'rgba(26, 22, 38, 0.96)',
+        '--ytm-sheet-bg': '#14111f',
+        '--ytm-backdrop': 'rgba(5, 4, 10, 0.86)',
+      }) as React.CSSProperties,
+    []
+  );
+
+  const dynamicShellDarkGradient = useMemo(
+    () =>
+      `radial-gradient(130% 72% at 50% -8%, rgba(${coverAmbientRgb}, 0.52) 0%, rgba(${coverAmbientRgb}, 0.22) 38%, rgba(11, 9, 18, 0.96) 72%, #08070d 100%)`,
+    [coverAmbientRgb]
+  );
+  const dynamicNowPlayingDarkGradient = useMemo(
+    () =>
+      `radial-gradient(135% 88% at 50% 4%, rgba(${coverAmbientRgb}, 0.68) 0%, rgba(${coverAmbientRgb}, 0.30) 42%, rgba(10, 8, 16, 0.97) 78%, #07060b 100%)`,
+    [coverAmbientRgb]
+  );
+  const dynamicMiniPlayerDarkGradient = useMemo(
+    () =>
+      `linear-gradient(95deg, rgba(${coverAmbientRgb}, 0.44) 0%, rgba(20, 16, 30, 0.98) 58%, #120f1c 100%)`,
+    [coverAmbientRgb]
+  );
+  const dynamicTopBarDarkGradient = useMemo(
+    () =>
+      `linear-gradient(180deg, rgba(${coverAmbientRgb}, 0.28) 0%, rgba(11, 9, 18, 0.96) 100%)`,
+    [coverAmbientRgb]
+  );
 
   const handleOpenPlaylistModal = useCallback((song: YouTubeTrack) => {
     triggerHaptic(10);
@@ -5167,80 +5685,79 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
     window.dispatchEvent(new CustomEvent('kashish-overlay-pause', { detail: { paused } }));
   }, [isMelodiesPage, isNowPlayingOpen, isKashishHubOpen, isFullSearchOpen, isSearchFocused]);
 
-  const renderSongRow = useCallback(
-    (
-      song: YouTubeTrack,
-      idx: number,
-      queueContext: YouTubeTrack[],
-      queueLabel: string,
-      options?: {
-        showPlaylistRemoveId?: string;
-        showQueueControls?: boolean;
-        totalInQueue?: number;
-      }
-    ) => {
-      const isCurrent = displayTrack.videoId === song.videoId;
-      const isFav = favoriteIds.has(song.videoId);
-      return (
-        <MemoSongRow
-          key={`${queueLabel}-${song.videoId}-${idx}`}
-          song={song}
-          idx={idx}
-          isCurrent={isCurrent}
-          isRowPlaying={isCurrent && isPlaying}
-          isFav={isFav}
-          queueContext={queueContext}
-          queueLabel={queueLabel}
-          showPlaylistRemoveId={options?.showPlaylistRemoveId}
-          showQueueControls={options?.showQueueControls}
-          totalInQueue={options?.totalInQueue}
-          onPreCue={handlePreCueTrack}
-          onSelect={handleSelectTrack}
-          onToggleFavorite={handleToggleFavorite}
-          onOpenPlaylistModal={handleOpenPlaylistModal}
-          onAddToQueue={handleAddTrackToQueue}
-          onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
-          onMoveQueueItem={handleMoveQueueItem}
-          onRemoveFromQueue={handleRemoveFromQueue}
-        />
-      );
-    },
-    [
-      displayTrack.videoId,
-      favoriteIds,
-      isPlaying,
-      handlePreCueTrack,
-      handleSelectTrack,
-      handleToggleFavorite,
-      handleOpenPlaylistModal,
-      handleAddTrackToQueue,
-      handleRemoveTrackFromPlaylist,
-      handleMoveQueueItem,
-      handleRemoveFromQueue,
-    ]
-  );
+  // Keep Melodies top bar & modal inputs pinned cleanly within the visual viewport when mobile keyboards open
+  const [vvLayout, setVvLayout] = useState<{ offsetTop: number; height: number | null }>({
+    offsetTop: 0,
+    height: null,
+  });
+
+  useEffect(() => {
+    if (!isMelodiesPage || typeof window === 'undefined') return;
+    const vv = window.visualViewport;
+    const syncVv = () => {
+      if (!vv) return;
+      const top = Math.max(0, Math.round(vv.offsetTop));
+      const h = Math.round(vv.height);
+      const layoutH = window.innerHeight || h;
+      const isShrunk = layoutH - h > 110;
+      setVvLayout((prev) => {
+        const nextHeight = isShrunk ? h : null;
+        if (prev.offsetTop === top && prev.height === nextHeight) return prev;
+        return { offsetTop: top, height: nextHeight };
+      });
+    };
+    syncVv();
+    vv?.addEventListener('resize', syncVv);
+    vv?.addEventListener('scroll', syncVv);
+    window.addEventListener('resize', syncVv);
+    return () => {
+      vv?.removeEventListener('resize', syncVv);
+      vv?.removeEventListener('scroll', syncVv);
+      window.removeEventListener('resize', syncVv);
+    };
+  }, [isMelodiesPage]);
+
+  const isTopPinnedSheet = isNowPlayingOpen || isKashishHubOpen;
+  const isElevatedModalOpen =
+    isEqMenuOpen ||
+    isSleepMenuOpen ||
+    isCreatePlaylistOpen ||
+    isFullSearchOpen ||
+    Boolean(trackForPlaylistModal);
 
   return (
     <div
       style={
         isMelodiesPage
           ? {
-              backgroundColor: 'var(--ytm-bg)',
-              backgroundImage: 'var(--bg-gradient)',
-              color: 'var(--ytm-text)',
+              ...musicPlayerDarkThemeVars,
+              backgroundColor: '#08070d',
+              backgroundImage: dynamicShellDarkGradient,
+              color: '#f8fafc',
+              ...(vvLayout.offsetTop > 0
+                ? {
+                    top: isTopPinnedSheet
+                      ? `${vvLayout.offsetTop}px`
+                      : `calc(3.5rem + ${vvLayout.offsetTop}px)`,
+                  }
+                : {}),
+              ...(vvLayout.height !== null
+                ? {
+                    height: isTopPinnedSheet
+                      ? `${vvLayout.height}px`
+                      : `max(240px, calc(${vvLayout.height}px - 3.5rem))`,
+                  }
+                : {}),
             }
           : undefined
       }
       className={
         isMelodiesPage
-          ? isNowPlayingOpen || isKashishHubOpen
-            ? 'fixed inset-0 top-0 z-[130] w-screen h-[100dvh] pb-0 flex flex-col overflow-hidden select-none transition-colors duration-300'
-            : isEqMenuOpen ||
-                isSleepMenuOpen ||
-                isCreatePlaylistOpen ||
-                Boolean(trackForPlaylistModal)
-              ? 'fixed inset-0 top-14 z-[130] w-full h-[calc(var(--stable-vh,100dvh)-3.5rem)] pb-[calc(3rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none transition-colors duration-300'
-              : 'fixed inset-0 top-14 z-30 w-full h-[calc(var(--stable-vh,100dvh)-3.5rem)] pb-[calc(3rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none transition-colors duration-300'
+          ? isTopPinnedSheet
+            ? 'ytm-opaque-dark fixed inset-0 top-0 z-[130] w-screen h-[100dvh] pb-0 flex flex-col overflow-hidden select-none transition-[background-image] duration-500'
+            : isElevatedModalOpen
+              ? 'ytm-opaque-dark fixed inset-0 top-14 z-[130] w-full h-[calc(var(--stable-vh,100dvh)-3.5rem)] pb-[calc(3rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none transition-[background-image] duration-500'
+              : 'ytm-opaque-dark fixed inset-0 top-14 z-30 w-full h-[calc(var(--stable-vh,100dvh)-3.5rem)] pb-[calc(3rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none transition-[background-image] duration-500'
           : 'fixed -top-[9999px] -left-[9999px] w-px h-px overflow-hidden opacity-0 pointer-events-none'
       }
     >
@@ -5249,32 +5766,59 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
         <div
           ref={searchContainerRef}
           style={{
-            backgroundColor: 'var(--ytm-bg)',
+            backgroundColor: '#0c0a14',
+            backgroundImage: dynamicTopBarDarkGradient,
             borderColor: 'var(--ytm-border)',
           }}
           className="shrink-0 z-40 border-b transition-colors duration-300"
         >
-          <header className="h-14 sm:h-16 px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
-            {/* Full-Width Search Trigger Button -> Opens Full-Screen 3-Stage Search Overlay */}
-            <button
-              type="button"
-              onClick={() => {
-                triggerHaptic(15);
-                setIsFullSearchOpen(true);
-              }}
+          <header className="ytm-header-bare h-14 sm:h-16 px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
+            {/* Full-Width Search Trigger Bar -> Opens Full-Screen 3-Stage Search Overlay */}
+            <div
               style={{
                 backgroundColor: 'var(--ytm-input-bg)',
                 borderColor: 'var(--ytm-border)',
-                color: 'var(--ytm-text-muted)',
               }}
-              className="flex-1 min-w-0 h-10 sm:h-11 px-3.5 rounded-full border flex items-center gap-2.5 text-left cursor-pointer transition-colors hover:opacity-95 active:scale-[0.99]"
-              aria-label="Open full-screen music search"
+              className="flex-1 min-w-0 h-10 sm:h-11 pl-3.5 pr-1.5 rounded-full border flex items-center gap-2 transition-colors hover:opacity-95"
             >
-              <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
-              <span className="text-xs sm:text-sm font-medium truncate">
-                {searchQuery.trim() ? searchQuery.trim() : 'Search songs, artists, albums...'}
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic(15);
+                  setIsFullSearchOpen(true);
+                }}
+                style={{
+                  color: searchQuery.trim() ? 'var(--ytm-text)' : 'var(--ytm-text-muted)',
+                }}
+                className="flex-1 min-w-0 h-full flex items-center gap-2.5 text-left cursor-pointer active:scale-[0.99]"
+                aria-label="Open full-screen music search"
+              >
+                <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
+                <span
+                  style={{
+                    color: searchQuery.trim() ? 'var(--ytm-text)' : 'var(--ytm-text-muted)',
+                  }}
+                  className="text-xs sm:text-sm font-medium truncate"
+                >
+                  {searchQuery.trim() ? searchQuery.trim() : 'Search songs, artists, albums...'}
+                </span>
+              </button>
+              {searchQuery.trim() && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    triggerHaptic(12);
+                    setSearchQuery('');
+                  }}
+                  aria-label="Clear search query"
+                  style={{ color: 'var(--ytm-text-muted)' }}
+                  className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer hover:opacity-80"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
 
             {/* Right: Equalizer, Sleep Timer & Kashish Logo Hub Icon */}
             <div className="flex items-center gap-1 sm:gap-2 shrink-0">
@@ -5561,29 +6105,19 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                     </button>
                   </div>
 
-                  <div className="-mx-3 px-3 sm:mx-0 sm:px-0 flex items-stretch gap-3 sm:gap-4 overflow-x-auto overflow-y-hidden pb-2 no-scrollbar touch-pan-x snap-x snap-mandatory scroll-pl-3 sm:scroll-pl-0">
-                    {homeListenAgain.map((item) => {
-                      const isCurrent = displayTrack.videoId === item.videoId;
-                      return (
-                        <MemoTrackCard
-                          key={`listen-again-${item.videoId}`}
-                          song={item}
-                          isCurrent={isCurrent}
-                          isRowPlaying={isCurrent && isPlaying}
-                          isFav={favoriteIds.has(item.videoId)}
-                          queueContext={homeListenAgain}
-                          queueLabel={`LISTEN_AGAIN_${homeMood.toUpperCase()}`}
-                          variant="carousel"
-                          onPreCue={handlePreCueTrack}
-                          onSelect={handleSelectTrack}
-                          onToggleFavorite={handleToggleFavorite}
-                        />
-                      );
-                    })}
-                  </div>
+                  <MemoListenAgainRow
+                    tracks={homeListenAgain}
+                    currentTrackId={displayTrack.videoId}
+                    isPlaying={isPlaying}
+                    favoriteIds={favoriteIds}
+                    queueLabel={`LISTEN_AGAIN_${homeMood.toUpperCase()}`}
+                    onPreCue={handlePreCueTrack}
+                    onSelect={handleSelectTrack}
+                    onToggleFavorite={handleToggleFavorite}
+                  />
                 </section>
 
-                {/* 3. "Quick picks" Responsive Thumbnail Grid */}
+                {/* 3. "Quick picks" Dynamic History-Based 3-Column Horizontal Grid (1:1 Thumbnails Always) */}
                 <section className="space-y-3">
                   <div className="flex items-end justify-between gap-2">
                     <div className="min-w-0">
@@ -5591,7 +6125,9 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                         style={{ color: 'var(--ytm-text-muted)' }}
                         className="text-[11px] font-semibold uppercase tracking-wider truncate"
                       >
-                        Start radio from a song
+                        {homeMood === 'All' && recentHistorySeeds.length > 0
+                          ? `Based on "${recentHistorySeeds[0].title}" & recent plays`
+                          : 'Start radio from a song'}
                       </p>
                       <h2
                         style={{ color: 'var(--ytm-text)' }}
@@ -5623,53 +6159,21 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                    {isLoadingMood && !(moodTracksCache[homeMood]?.length) ? (
-                      Array.from({ length: 8 }).map((_, idx) => (
-                        <div
-                          key={`qp-skel-${idx}`}
-                          style={{
-                            backgroundColor: 'var(--ytm-surface)',
-                            borderColor: 'var(--ytm-border)',
-                          }}
-                          className="rounded-2xl border p-2.5 animate-pulse flex flex-col"
-                        >
-                          <div
-                            style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
-                            className="w-full aspect-square rounded-xl mb-2"
-                          />
-                          <div
-                            style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
-                            className="h-3.5 w-3/4 rounded mb-1.5"
-                          />
-                          <div
-                            style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
-                            className="h-2.5 w-1/2 rounded"
-                          />
-                        </div>
-                      ))
-                    ) : (
-                      homeQuickPicks.map((song) => {
-                        const isCurrent = displayTrack.videoId === song.videoId;
-                        return (
-                          <MemoTrackCard
-                            key={`quick-pick-grid-${song.videoId}`}
-                            song={song}
-                            isCurrent={isCurrent}
-                            isRowPlaying={isCurrent && isPlaying}
-                            isFav={favoriteIds.has(song.videoId)}
-                            queueContext={homeQuickPicks}
-                            queueLabel={`QUICK_PICKS_${homeMood.toUpperCase()}`}
-                            forceSongCatalog
-                            variant="grid"
-                            onPreCue={handlePreCueTrack}
-                            onSelect={handleSelectTrack}
-                            onToggleFavorite={handleToggleFavorite}
-                          />
-                        );
-                      })
-                    )}
-                  </div>
+                  <MemoQuickPicksGrid
+                    tracks={homeQuickPicks}
+                    currentTrackId={displayTrack.videoId}
+                    isPlaying={isPlaying}
+                    favoriteIds={favoriteIds}
+                    queueLabel={`QUICK_PICKS_${homeMood.toUpperCase()}`}
+                    isLoadingSkeleton={
+                      isLoadingMood &&
+                      !(moodTracksCache[homeMood === 'All' ? recentHistoryCacheKey : homeMood]?.length) &&
+                      homeQuickPicks.length === 0
+                    }
+                    onPreCue={handlePreCueTrack}
+                    onSelect={handleSelectTrack}
+                    onToggleFavorite={handleToggleFavorite}
+                  />
                 </section>
               </div>
             )}
@@ -5806,12 +6310,13 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                           }}
                           className="group rounded-2xl border p-2.5 transition-all cursor-pointer"
                         >
-                          <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black mb-2.5">
+                          <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-[#120f1c] mb-2.5">
                             <HighResThumbnail
                               videoId={vid.videoId}
                               rawThumbnail={vid.thumbnail}
                               alt={vid.title}
-                              aspect="video"
+                              aspect="square"
+                              size="md"
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                             />
                             <div className="absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
@@ -5852,9 +6357,21 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                     }}
                     className="border rounded-2xl p-2 sm:p-3 space-y-0.5"
                   >
-                    {tracks.map((song, idx) =>
-                      renderSongRow(song, idx, tracks, 'SEARCH_RESULTS')
-                    )}
+                    <MemoSongList
+                      tracks={tracks}
+                      queueLabel="SEARCH_RESULTS"
+                      currentTrackId={displayTrack.videoId}
+                      isPlaying={isPlaying}
+                      favoriteIds={favoriteIds}
+                      onPreCue={handlePreCueTrack}
+                      onSelect={handleSelectTrack}
+                      onToggleFavorite={handleToggleFavorite}
+                      onOpenPlaylistModal={handleOpenPlaylistModal}
+                      onAddToQueue={handleAddTrackToQueue}
+                      onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                      onMoveQueueItem={handleMoveQueueItem}
+                      onRemoveFromQueue={handleRemoveFromQueue}
+                    />
                   </div>
                 )}
               </div>
@@ -5867,16 +6384,16 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
           style={
             isMelodiesPage && isNowPlayingOpen
               ? {
-                  background: isLightTheme
-                    ? `radial-gradient(120% 90% at 50% 0%, rgba(${coverAmbientRgb}, 0.28) 0%, rgba(${coverAmbientRgb}, 0.12) 48%, transparent 100%), var(--ytm-bg)`
-                    : `radial-gradient(120% 90% at 50% 0%, rgba(${coverAmbientRgb}, 0.68) 0%, rgba(${coverAmbientRgb}, 0.34) 45%, rgba(12, 12, 16, 0.96) 100%), linear-gradient(180deg, rgba(${coverAmbientRgb}, 0.42) 0%, var(--ytm-bg) 100%)`,
-                  color: 'var(--ytm-text)',
+                  ...musicPlayerDarkThemeVars,
+                  backgroundColor: '#07060b',
+                  backgroundImage: dynamicNowPlayingDarkGradient,
+                  color: '#f8fafc',
                 }
               : undefined
           }
           className={
             isMelodiesPage && isNowPlayingOpen
-              ? 'fixed inset-0 z-[130] w-screen h-[var(--stable-vh,100dvh)] pt-[max(0.5rem,env(safe-area-inset-top,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] opacity-100 translate-y-0 pointer-events-auto backdrop-blur-3xl will-change-[opacity,transform]'
+              ? 'ytm-opaque-dark fixed inset-0 z-[130] w-screen h-[var(--stable-vh,100dvh)] pt-[max(0.5rem,env(safe-area-inset-top,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden transition-[opacity,transform,background-image] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] opacity-100 translate-y-0 pointer-events-auto will-change-[opacity,transform]'
               : 'fixed -top-[9999px] -left-[9999px] w-px h-px opacity-0 translate-y-6 pointer-events-none overflow-hidden z-[-1] transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]'
           }
         >
@@ -6157,14 +6674,10 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                   <div className="w-full flex items-center justify-center my-auto py-1">
                     <div
                       onClick={handleTogglePlayPause}
-                      style={{ backgroundColor: 'var(--ytm-surface)' }}
+                      style={{ backgroundColor: '#14111f' }}
                       className={`relative w-[min(76vw,36dvh)] sm:w-[min(76vw,40dvh)] max-w-[320px] aspect-square rounded-[24px] overflow-hidden cursor-pointer transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
                         isPlaying
-                          ? isLightTheme
-                            ? 'scale-100 shadow-[0_22px_48px_rgba(0,0,0,0.22)] ring-1 ring-black/10'
-                            : 'scale-100 shadow-[0_24px_50px_rgba(0,0,0,0.72)] ring-1 ring-white/15'
-                          : isLightTheme
-                          ? 'scale-[0.88] opacity-90 shadow-[0_12px_24px_rgba(0,0,0,0.14)] ring-1 ring-black/5'
+                          ? 'scale-100 shadow-[0_24px_50px_rgba(0,0,0,0.72)] ring-1 ring-white/15'
                           : 'scale-[0.88] opacity-90 shadow-[0_12px_28px_rgba(0,0,0,0.45)] ring-1 ring-white/10'
                       }`}
                     >
@@ -6173,6 +6686,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                         rawThumbnail={displayTrack.thumbnail}
                         alt={displayTrack.title}
                         aspect="square"
+                        size="lg"
+                        loading="eager"
                         className="w-full h-full object-cover"
                       />
                     </div>
@@ -6243,9 +6758,9 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                     isPlaying={isPlaying}
                     trackId={displayTrack.videoId}
                     fallbackDurationSec={displayTrack.durationSeconds || 215}
-                    accentColor={isLightTheme ? 'var(--ytm-accent)' : 'rgba(255,255,255,0.95)'}
-                    trackBg={isLightTheme ? 'rgba(0,0,0,0.14)' : 'rgba(255,255,255,0.22)'}
-                    textColor={isLightTheme ? 'rgba(26,16,20,0.68)' : 'rgba(255,255,255,0.68)'}
+                    accentColor="rgba(255,255,255,0.96)"
+                    trackBg="rgba(255,255,255,0.22)"
+                    textColor="rgba(255,255,255,0.72)"
                   />
                 </div>
 
@@ -6280,10 +6795,10 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                     type="button"
                     onClick={handleTogglePlayPause}
                     style={{
-                      backgroundColor: isLightTheme ? 'var(--ytm-accent)' : 'rgba(255,255,255,0.14)',
-                      color: isLightTheme ? 'var(--ytm-accent-text)' : '#ffffff',
+                      backgroundColor: 'rgba(255,255,255,0.16)',
+                      color: '#ffffff',
                     }}
-                    className="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center shadow-lg active:scale-90 transition-all cursor-pointer"
+                    className="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center shadow-lg ring-1 ring-white/20 active:scale-90 transition-all cursor-pointer"
                     title={isPlaying ? 'Pause' : 'Play'}
                     aria-label={isPlaying ? 'Pause' : 'Play'}
                   >
@@ -6344,13 +6859,14 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                   >
                     <div
                       style={{ backgroundColor: 'var(--ytm-surface)' }}
-                      className="relative w-11 h-11 rounded-xl overflow-hidden shadow-md ring-1 ring-black/10 shrink-0 group-hover:scale-105 transition-transform"
+                      className="relative w-11 h-11 aspect-square rounded-xl overflow-hidden shadow-md ring-1 ring-white/10 shrink-0 group-hover:scale-105 transition-transform"
                     >
                       <HighResThumbnail
                         videoId={displayTrack.videoId}
                         rawThumbnail={displayTrack.thumbnail}
                         alt={displayTrack.title}
                         aspect="square"
+                        size="sm"
                         className="w-full h-full object-cover"
                       />
                     </div>
@@ -6460,12 +6976,22 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                         </div>
                       </div>
                       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y py-1.5 pb-4 space-y-1">
-                        {activeQueueList.map((song, idx) =>
-                          renderSongRow(song, idx, activeQueueList, activeQueueLabel, {
-                            showQueueControls: true,
-                            totalInQueue: activeQueueList.length,
-                          })
-                        )}
+                        <MemoSongList
+                          tracks={activeQueueList}
+                          queueLabel={activeQueueLabel}
+                          currentTrackId={displayTrack.videoId}
+                          isPlaying={isPlaying}
+                          favoriteIds={favoriteIds}
+                          showQueueControls
+                          onPreCue={handlePreCueTrack}
+                          onSelect={handleSelectTrack}
+                          onToggleFavorite={handleToggleFavorite}
+                          onOpenPlaylistModal={handleOpenPlaylistModal}
+                          onAddToQueue={handleAddTrackToQueue}
+                          onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                          onMoveQueueItem={handleMoveQueueItem}
+                          onRemoveFromQueue={handleRemoveFromQueue}
+                        />
                       </div>
                     </div>
                   )}
@@ -6547,9 +7073,22 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                         onScroll={handleRelatedListScroll}
                         className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y py-1.5 pb-4 space-y-1"
                       >
-                        {relatedTracks.map((song, idx) =>
-                          renderSongRow(song, idx, [displayTrack, ...relatedTracks], 'RELATED')
-                        )}
+                        <MemoSongList
+                          tracks={relatedTracks}
+                          queueContext={relatedQueueContext}
+                          queueLabel="RELATED"
+                          currentTrackId={displayTrack.videoId}
+                          isPlaying={isPlaying}
+                          favoriteIds={favoriteIds}
+                          onPreCue={handlePreCueTrack}
+                          onSelect={handleSelectTrack}
+                          onToggleFavorite={handleToggleFavorite}
+                          onOpenPlaylistModal={handleOpenPlaylistModal}
+                          onAddToQueue={handleAddTrackToQueue}
+                          onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                          onMoveQueueItem={handleMoveQueueItem}
+                          onRemoveFromQueue={handleRemoveFromQueue}
+                        />
 
                         {isLoadingRelated && (
                           <div
@@ -6668,18 +7207,17 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
         </div>
       </div>
 
-      {/* ==================== 4. FLOATING PILL MINI-PLAYER (THEME-ADAPTIVE) ==================== */}
+      {/* ==================== 4. OPAQUE DARK-GRADIENT MINI-PLAYER BAR ==================== */}
       {isMelodiesPage && !isNowPlayingOpen && (
         <footer
           onClick={() => setIsNowPlayingOpen(true)}
           style={{
-            background: isLightTheme
-              ? `linear-gradient(90deg, rgba(${coverAmbientRgb}, 0.16) 0%, var(--ytm-surface-elevated) 65%)`
-              : `linear-gradient(90deg, rgba(${coverAmbientRgb}, 0.28) 0%, var(--ytm-surface-elevated) 65%)`,
-            borderColor: 'var(--ytm-border)',
-            color: 'var(--ytm-text)',
+            backgroundColor: '#13101d',
+            backgroundImage: dynamicMiniPlayerDarkGradient,
+            borderColor: 'rgba(255,255,255,0.14)',
+            color: '#f8fafc',
           }}
-          className="relative h-14 sm:h-16 mx-2 mb-1 sm:mx-3 sm:mb-1.5 rounded-2xl backdrop-blur-2xl border shadow-lg px-3 sm:px-4 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 z-40 cursor-pointer transition-all duration-200 ease-out overflow-hidden"
+          className="ytm-mini-opaque relative h-14 sm:h-16 mx-2 mb-1 sm:mx-3 sm:mb-1.5 rounded-2xl border shadow-lg px-3 sm:px-4 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 z-40 cursor-pointer transition-all duration-200 ease-out overflow-hidden"
         >
           {/* Thin Subtle Progress Bar at the Top Edge of the Mini-Player Pill */}
           <PlayerProgressBar
@@ -6690,20 +7228,22 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
             trackId={displayTrack.videoId}
             fallbackDurationSec={displayTrack.durationSeconds || 215}
             accentColor="var(--ytm-accent)"
-            trackBg={isLightTheme ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.14)'}
+            trackBg="rgba(255,255,255,0.14)"
           />
 
-          {/* LEFT: Rounded Album Art + Song Title & Artist */}
+          {/* LEFT: Rounded 1:1 Album Art + Song Title & Artist */}
           <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
             <div
-              style={{ backgroundColor: 'var(--ytm-surface)' }}
-              className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl overflow-hidden shadow-md ring-1 ring-black/10 shrink-0"
+              style={{ backgroundColor: '#1a1628' }}
+              className="relative w-10 h-10 sm:w-11 sm:h-11 aspect-square rounded-xl overflow-hidden shadow-md ring-1 ring-white/15 shrink-0"
             >
               <HighResThumbnail
                 videoId={displayTrack.videoId}
                 rawThumbnail={displayTrack.thumbnail}
                 alt={displayTrack.title}
                 aspect="square"
+                size="sm"
+                loading="eager"
                 className="w-full h-full object-cover"
               />
             </div>
@@ -6816,6 +7356,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                   backgroundColor: 'var(--ytm-input-bg)',
                   borderColor: 'var(--ytm-border)',
                   color: 'var(--ytm-text)',
+                  WebkitTextFillColor: 'var(--ytm-text)',
+                  caretColor: 'var(--ytm-accent)',
                 }}
                 className="w-full px-3.5 py-2.5 rounded-xl border text-sm outline-none"
               />
@@ -7115,20 +7657,22 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
       {isMelodiesPage && isKashishHubOpen && (
         <div
           style={{
-            backgroundColor: 'var(--ytm-bg)',
-            color: 'var(--ytm-text)',
+            ...musicPlayerDarkThemeVars,
+            backgroundColor: '#08070d',
+            backgroundImage: dynamicShellDarkGradient,
+            color: '#f8fafc',
             paddingTop: 'max(0.5rem, env(safe-area-inset-top, 0px))',
             paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom, 0px))',
           }}
-          className="fixed inset-0 z-[165] w-screen h-[var(--stable-vh,100dvh)] flex flex-col overflow-hidden liquid-overlay-in"
+          className="ytm-opaque-dark fixed inset-0 z-[165] w-screen h-[var(--stable-vh,100dvh)] flex flex-col overflow-hidden liquid-overlay-in"
         >
           {/* Sticky Top Header */}
           <div
             style={{
-              backgroundColor: 'var(--ytm-surface-elevated)',
+              backgroundColor: '#120f1c',
               borderColor: 'var(--ytm-border)',
             }}
-            className="w-full border-b backdrop-blur-xl shrink-0"
+            className="w-full border-b shrink-0"
           >
             <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-2.5 pb-3">
               <div className="flex items-center justify-between gap-2.5">
@@ -7436,11 +7980,22 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
 
                           {pl.tracks.length > 0 && (
                             <div className="pt-1 space-y-0.5 max-h-60 overflow-y-auto">
-                              {pl.tracks.map((song, idx) =>
-                                renderSongRow(song, idx, pl.tracks, `PLAYLIST_${pl.name}`, {
-                                  showPlaylistRemoveId: pl.id,
-                                })
-                              )}
+                              <MemoSongList
+                                tracks={pl.tracks}
+                                queueLabel={`PLAYLIST_${pl.name}`}
+                                currentTrackId={displayTrack.videoId}
+                                isPlaying={isPlaying}
+                                favoriteIds={favoriteIds}
+                                showPlaylistRemoveId={pl.id}
+                                onPreCue={handlePreCueTrack}
+                                onSelect={handleSelectTrack}
+                                onToggleFavorite={handleToggleFavorite}
+                                onOpenPlaylistModal={handleOpenPlaylistModal}
+                                onAddToQueue={handleAddTrackToQueue}
+                                onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                                onMoveQueueItem={handleMoveQueueItem}
+                                onRemoveFromQueue={handleRemoveFromQueue}
+                              />
                             </div>
                           )}
                         </div>
@@ -7506,9 +8061,21 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                       }}
                       className="rounded-2xl border p-1.5 space-y-0.5"
                     >
-                      {favoriteTracks.map((song, idx) =>
-                        renderSongRow(song, idx, favoriteTracks, 'LIKED_SONGS')
-                      )}
+                      <MemoSongList
+                        tracks={favoriteTracks}
+                        queueLabel="LIKED_SONGS"
+                        currentTrackId={displayTrack.videoId}
+                        isPlaying={isPlaying}
+                        favoriteIds={favoriteIds}
+                        onPreCue={handlePreCueTrack}
+                        onSelect={handleSelectTrack}
+                        onToggleFavorite={handleToggleFavorite}
+                        onOpenPlaylistModal={handleOpenPlaylistModal}
+                        onAddToQueue={handleAddTrackToQueue}
+                        onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                        onMoveQueueItem={handleMoveQueueItem}
+                        onRemoveFromQueue={handleRemoveFromQueue}
+                      />
                     </div>
                   )}
                 </div>
@@ -7570,9 +8137,21 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                       }}
                       className="rounded-2xl border p-1.5 space-y-0.5"
                     >
-                      {recentPlayedTracks.map((song, idx) =>
-                        renderSongRow(song, idx, recentPlayedTracks, 'HISTORY')
-                      )}
+                      <MemoSongList
+                        tracks={recentPlayedTracks}
+                        queueLabel="HISTORY"
+                        currentTrackId={displayTrack.videoId}
+                        isPlaying={isPlaying}
+                        favoriteIds={favoriteIds}
+                        onPreCue={handlePreCueTrack}
+                        onSelect={handleSelectTrack}
+                        onToggleFavorite={handleToggleFavorite}
+                        onOpenPlaylistModal={handleOpenPlaylistModal}
+                        onAddToQueue={handleAddTrackToQueue}
+                        onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                        onMoveQueueItem={handleMoveQueueItem}
+                        onRemoveFromQueue={handleRemoveFromQueue}
+                      />
                     </div>
                   )}
                 </div>
@@ -7640,12 +8219,22 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                     }}
                     className="rounded-2xl border p-1.5 space-y-0.5"
                   >
-                    {activeQueueList.map((song, idx) =>
-                      renderSongRow(song, idx, activeQueueList, activeQueueLabel, {
-                        showQueueControls: true,
-                        totalInQueue: activeQueueList.length,
-                      })
-                    )}
+                    <MemoSongList
+                      tracks={activeQueueList}
+                      queueLabel={activeQueueLabel}
+                      currentTrackId={displayTrack.videoId}
+                      isPlaying={isPlaying}
+                      favoriteIds={favoriteIds}
+                      showQueueControls
+                      onPreCue={handlePreCueTrack}
+                      onSelect={handleSelectTrack}
+                      onToggleFavorite={handleToggleFavorite}
+                      onOpenPlaylistModal={handleOpenPlaylistModal}
+                      onAddToQueue={handleAddTrackToQueue}
+                      onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                      onMoveQueueItem={handleMoveQueueItem}
+                      onRemoveFromQueue={handleRemoveFromQueue}
+                    />
                   </div>
                 </div>
               )}
@@ -7662,6 +8251,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
         currentTrackId={displayTrack.videoId}
         isPlaying={isPlaying}
         favoriteIds={favoriteIds}
+        coverAmbientRgb={coverAmbientRgb}
         onClose={() => setIsFullSearchOpen(false)}
         onAddRecentSearch={(q) => {
           const trimmed = q.trim();

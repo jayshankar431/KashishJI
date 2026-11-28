@@ -16,8 +16,10 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -32,15 +34,19 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Native Media3 ExoPlayer Audio Engine:
  * - Plays YouTube Music audio natively via Android AudioTrack / MediaCodec (100% immune to WebView throttling)
- * - 150MB LRU disk cache (`SimpleCache`) + 20s-60s anti-stutter RAM buffer (`DefaultLoadControl`)
+ * - 150MB LRU disk cache (`SimpleCache`) + instant-start anti-stutter RAM buffer (`DefaultLoadControl`)
  * - Real per-session hardware Equalizer + BassBoost + LoudnessEnhancer attached to `exoPlayer.audioSessionId`
- * - Multi-client InnerTube background stream resolver with 20-min URL cache + next-track preloading
+ * - Parallel-racing multi-client InnerTube stream resolver with 18-min URL cache + chunk pre-warming
  * - Zero JS bridge chatter while app is backgrounded to eliminate CPU usage during heavy multitasking
  */
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
@@ -49,6 +55,7 @@ object NativeMusicPlayerEngine {
     private const val TAG = "NativeMusicEngine"
     private const val AUDIO_CACHE_MAX_BYTES = 150L * 1024L * 1024L // 150 MB native audio disk cache
     private const val STREAM_URL_TTL_MS = 18L * 60L * 1000L // 18 minutes
+    private const val PRELOAD_WARM_BYTES = 160L * 1024L // Pre-warm initial ~160KB (~10s audio) into SimpleCache
 
     private data class CachedStream(
         val videoId: String,
@@ -59,11 +66,16 @@ object NativeMusicPlayerEngine {
     )
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val resolverExecutor = Executors.newFixedThreadPool(3)
+    // Dedicated high-priority pool for active user play requests (never blocked by background preloads)
+    private val playExecutor = Executors.newCachedThreadPool()
+    // Separate bounded pool for background stream URL resolution & cache pre-warming
+    private val preloadExecutor = Executors.newFixedThreadPool(2)
     private val streamCache = ConcurrentHashMap<String, CachedStream>()
     // Prevent repeated UI preload requests from queuing duplicate resolver work.
     private val preloadInFlight = ConcurrentHashMap.newKeySet<String>()
     private val playTokenCounter = AtomicLong(0L)
+    @Volatile
+    private var lastWinningClientIndex: Int = 0
 
     @Volatile
     private var appContext: Context? = null
@@ -139,8 +151,8 @@ object NativeMusicPlayerEngine {
         val appCtx = ctx.applicationContext
         val httpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 14; en_US; Quest 3)")
-            .setConnectTimeoutMs(10_000)
-            .setReadTimeoutMs(15_000)
+            .setConnectTimeoutMs(5_000)
+            .setReadTimeoutMs(8_000)
             .setAllowCrossProtocolRedirects(true)
 
         val cache = getOrCreateSimpleCache(appCtx)
@@ -153,13 +165,13 @@ object NativeMusicPlayerEngine {
             httpFactory
         }
 
-        // Generous anti-stutter buffer (20s min, 60s max) for zero cutouts under heavy multitasking
+        // Fast-start anti-stutter buffer: starts audio in ~450ms while buffering up to 45s ahead
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                20_000, // minBufferMs
-                60_000, // maxBufferMs
-                1_200,  // bufferForPlaybackMs
-                2_500   // bufferForPlaybackAfterRebufferMs
+                15_000, // minBufferMs
+                45_000, // maxBufferMs
+                450,    // bufferForPlaybackMs (fast instant start)
+                1_100   // bufferForPlaybackAfterRebufferMs
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -319,7 +331,7 @@ object NativeMusicPlayerEngine {
             emitStateToWebView("buffering")
         }
 
-        resolverExecutor.execute {
+        playExecutor.execute {
             val resolved = resolveAudioStreamSync(cleanId, forceRefresh = false)
             if (token != playTokenCounter.get()) return@execute
 
@@ -362,20 +374,26 @@ object NativeMusicPlayerEngine {
     fun preloadTrack(videoId: String) {
         val cleanId = videoId.trim()
         // YouTube video IDs are 11 characters; reject invalid values before
-        // occupying one of the limited resolver threads.
+        // occupying one of the background preload threads.
         if (cleanId.length != 11) return
 
         val cached = streamCache[cleanId]
-        if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) return
+        val hasValidUrl = cached != null && System.currentTimeMillis() < cached.expiresAtMs
 
-        // Rapid track changes or repeated UI events can request the same preload.
-        // Keep only one resolver job per video ID at a time.
+        // Keep only one preload job per video ID at a time.
         if (!preloadInFlight.add(cleanId)) return
 
         try {
-            resolverExecutor.execute {
+            preloadExecutor.execute {
                 try {
-                    resolveAudioStreamSync(cleanId, forceRefresh = false)
+                    val stream = if (hasValidUrl) {
+                        cached
+                    } else {
+                        resolveAudioStreamSync(cleanId, forceRefresh = false)
+                    }
+                    if (stream != null && stream.url.isNotBlank()) {
+                        warmInitialAudioChunk(cleanId, stream.url)
+                    }
                 } finally {
                     preloadInFlight.remove(cleanId)
                 }
@@ -383,6 +401,38 @@ object NativeMusicPlayerEngine {
         } catch (e: java.util.concurrent.RejectedExecutionException) {
             preloadInFlight.remove(cleanId)
             Log.w(TAG, "Preload queue rejected for $cleanId: ${e.message}")
+        }
+    }
+
+    private fun warmInitialAudioChunk(videoId: String, streamUrl: String) {
+        val ctx = appContext ?: return
+        val cache = getOrCreateSimpleCache(ctx) ?: return
+        val cacheKey = "yt_audio_$videoId"
+        try {
+            // Skip if initial bytes are already cached on disk
+            if (cache.getCachedBytes(cacheKey, 0L, PRELOAD_WARM_BYTES) >= PRELOAD_WARM_BYTES / 2) {
+                return
+            }
+            val httpFactory = DefaultHttpDataSource.Factory()
+                .setUserAgent("com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 14; en_US; Quest 3)")
+                .setConnectTimeoutMs(3_500)
+                .setReadTimeoutMs(4_000)
+                .setAllowCrossProtocolRedirects(true)
+            val cacheDataSource = CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(httpFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+                .createDataSource()
+            val dataSpec = DataSpec.Builder()
+                .setUri(streamUrl)
+                .setPosition(0L)
+                .setLength(PRELOAD_WARM_BYTES)
+                .setKey(cacheKey)
+                .build()
+            val writer = CacheWriter(cacheDataSource, dataSpec, ByteArray(16 * 1024), null)
+            writer.cache()
+        } catch (_: Exception) {
+            // Pre-warming is purely opportunistic; playback will still stream normally
         }
     }
 
@@ -630,7 +680,7 @@ object NativeMusicPlayerEngine {
             }
         }
 
-        val clients = listOf(
+        val allClients = listOf(
             Triple(
                 "ANDROID_VR",
                 "1.60.19",
@@ -648,13 +698,63 @@ object NativeMusicPlayerEngine {
             )
         )
 
-        for ((clientName, clientVersion, userAgent) in clients) {
-            val result = queryInnerTubePlayer(videoId, clientName, clientVersion, userAgent)
-            if (result != null) {
-                streamCache[videoId] = result
-                return result
+        // Prioritize last known fastest working client and race top 2 clients in parallel
+        // so a stalled client never adds a 6-12 second sequential delay.
+        val preferredIdx = lastWinningClientIndex.coerceIn(0, allClients.lastIndex)
+        val orderedIndices = mutableListOf(preferredIdx)
+        for (i in allClients.indices) {
+            if (i != preferredIdx) orderedIndices.add(i)
+        }
+
+        val raceIndices = orderedIndices.take(2)
+        val winner = AtomicReference<CachedStream?>(null)
+        val winnerIdx = AtomicInteger(-1)
+        val remaining = AtomicInteger(raceIndices.size)
+        val doneLatch = CountDownLatch(1)
+
+        for (idx in raceIndices) {
+            val (clientName, clientVersion, userAgent) = allClients[idx]
+            playExecutor.execute {
+                try {
+                    val res = queryInnerTubePlayer(videoId, clientName, clientVersion, userAgent)
+                    if (res != null && winner.compareAndSet(null, res)) {
+                        winnerIdx.set(idx)
+                        doneLatch.countDown()
+                    }
+                } finally {
+                    if (remaining.decrementAndGet() == 0) {
+                        doneLatch.countDown()
+                    }
+                }
             }
         }
+
+        try {
+            doneLatch.await(3_800L, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {}
+
+        val fastResult = winner.get()
+        if (fastResult != null) {
+            val wIdx = winnerIdx.get()
+            if (wIdx in allClients.indices) {
+                lastWinningClientIndex = wIdx
+            }
+            streamCache[videoId] = fastResult
+            return fastResult
+        }
+
+        // Fallback to 3rd client if the top 2 parallel clients didn't return a stream
+        if (orderedIndices.size > 2) {
+            val fallbackIdx = orderedIndices[2]
+            val (clientName, clientVersion, userAgent) = allClients[fallbackIdx]
+            val fallbackRes = queryInnerTubePlayer(videoId, clientName, clientVersion, userAgent)
+            if (fallbackRes != null) {
+                lastWinningClientIndex = fallbackIdx
+                streamCache[videoId] = fallbackRes
+                return fallbackRes
+            }
+        }
+
         return null
     }
 
@@ -669,8 +769,8 @@ object NativeMusicPlayerEngine {
             val url = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 6000
-                readTimeout = 6000
+                connectTimeout = 3200
+                readTimeout = 3500
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("User-Agent", userAgent)
