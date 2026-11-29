@@ -3329,8 +3329,14 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     }
   }, [applyMediaMetadata]);
 
-  // Pre-warm singleton YouTube IFrame Player immediately on mount
+  // Pre-warm singleton YouTube IFrame Player on web browsers only;
+  // in Android APK, native ExoPlayer handles all audio so skip eager YT iframe mount (saves ~100MB RAM & 1-2s startup freeze).
   useEffect(() => {
+    const hasNativeExo =
+      typeof window !== 'undefined' &&
+      typeof window.AndroidApp?.hasNativeExoPlayer === 'function' &&
+      window.AndroidApp.hasNativeExoPlayer();
+    if (hasNativeExo) return;
     ensureYouTubePlayer();
   }, [ensureYouTubePlayer]);
 

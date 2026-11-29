@@ -168,17 +168,32 @@ export class CloudinarySyncManager {
       // Fall through to Native Android bridge / public client list
     }
 
-    // 2. Query Native Android APK bridge (`window.AndroidApp.fetchCloudinaryFolder`)
+    // 2. Query Native Android APK bridge (prefer async bridge so JS thread never stalls)
     if (
       rawResources.length === 0 &&
       typeof window !== 'undefined' &&
-      typeof window.AndroidApp?.fetchCloudinaryFolder === 'function'
+      (typeof window.AndroidApp?.fetchCloudinaryFolderAsync === 'function' ||
+        typeof window.AndroidApp?.fetchCloudinaryFolder === 'function')
     ) {
       try {
-        const rawJson = window.AndroidApp.fetchCloudinaryFolder(
-          cloudName,
-          cleanFolder
-        );
+        const rawJson =
+          typeof window.AndroidApp?.fetchCloudinaryFolderAsync === 'function'
+            ? await new Promise<string>((resolve) => {
+                const reqId = `cld_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+                const prev = (window as any).__kashishResolveNativeReq;
+                const timer = window.setTimeout(() => resolve('{}'), 8000);
+                (window as any).__kashishResolveNativeReq = (id: string, payload: string) => {
+                  if (id === reqId) {
+                    window.clearTimeout(timer);
+                    (window as any).__kashishResolveNativeReq = prev;
+                    resolve(payload || '{}');
+                  } else if (typeof prev === 'function') {
+                    prev(id, payload);
+                  }
+                };
+                window.AndroidApp!.fetchCloudinaryFolderAsync!(reqId, cloudName, cleanFolder);
+              })
+            : window.AndroidApp!.fetchCloudinaryFolder!(cloudName, cleanFolder);
         if (rawJson) {
           const parsed = JSON.parse(rawJson);
           const list = Array.isArray(parsed?.resources) ? parsed.resources : [];

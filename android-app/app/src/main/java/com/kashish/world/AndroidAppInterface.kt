@@ -812,6 +812,20 @@ class AndroidAppInterface(private val context: Context) {
     }
 
     @JavascriptInterface
+    fun fetchCloudinaryFolderAsync(reqId: String, cloudName: String, folder: String) {
+        if (!isTrustedOrigin()) {
+            MainActivity.resolveNativeAsyncCallback(reqId, "{}")
+            return
+        }
+        NativeMediaDataService.fetchCloudinaryPublicListAsync(
+            context = context.applicationContext,
+            reqId = reqId,
+            cloudName = cloudName,
+            folder = folder
+        )
+    }
+
+    @JavascriptInterface
     fun fetchCloudinaryFolder(cloudName: String, _apiKey: String, _apiSecret: String, folder: String): String {
         return fetchCloudinaryFolder(cloudName, folder)
     }

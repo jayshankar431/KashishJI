@@ -536,4 +536,20 @@ object NativeMediaDataService {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
+
+    fun fetchCloudinaryPublicListAsync(
+        context: Context,
+        reqId: String,
+        cloudName: String,
+        folder: String
+    ) {
+        ioExecutor.execute {
+            val out = try {
+                fetchCloudinaryPublicListSync(context.applicationContext, cloudName, folder)
+            } catch (_: Exception) {
+                "{}"
+            }
+            MainActivity.resolveNativeAsyncCallback(reqId, out)
+        }
+    }
 }

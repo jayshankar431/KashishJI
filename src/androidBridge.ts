@@ -82,6 +82,11 @@ export interface AndroidAppBridge {
     cloudName: string,
     folder: string
   ) => string;
+  fetchCloudinaryFolderAsync?: (
+    reqId: string,
+    cloudName: string,
+    folder: string
+  ) => void;
   hasNativeExoPlayer?: () => boolean;
   hasBundledFrontend?: () => boolean;
   nativePlayTrack?: (
@@ -880,17 +885,27 @@ export async function syncCloudinaryFolderToGallery(
     // Fall through to Native Android bridge / public list
   }
 
-  // 2. Try Native Android APK bridge (`window.AndroidApp.fetchCloudinaryFolder`)
+  // 2. Try Native Android APK bridge (prefer async bridge to avoid blocking JS main thread)
   if (
     rawResources.length === 0 &&
     typeof window !== 'undefined' &&
-    typeof window.AndroidApp?.fetchCloudinaryFolder === 'function'
+    (typeof window.AndroidApp?.fetchCloudinaryFolderAsync === 'function' ||
+      typeof window.AndroidApp?.fetchCloudinaryFolder === 'function')
   ) {
     try {
-      const rawJson = window.AndroidApp.fetchCloudinaryFolder(
-        cloudName,
-        cleanFolder
-      );
+      const rawJson =
+        typeof window.AndroidApp?.fetchCloudinaryFolderAsync === 'function'
+          ? await callNativeAsyncRaw(
+              (reqId) =>
+                window.AndroidApp!.fetchCloudinaryFolderAsync!(
+                  reqId,
+                  cloudName,
+                  cleanFolder
+                ),
+              undefined,
+              8000
+            )
+          : window.AndroidApp!.fetchCloudinaryFolder!(cloudName, cleanFolder);
       if (rawJson) {
         const parsed = JSON.parse(rawJson);
         const list = Array.isArray(parsed?.resources) ? parsed.resources : [];
