@@ -15,6 +15,11 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
 import android.view.View
+import android.widget.FrameLayout
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.ComposeView
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -127,6 +132,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var webView: WebView
+    private lateinit var composeView: ComposeView
+    private var activeNativeTab by mutableStateOf("home")
+    private var isNativeMode by mutableStateOf(true)
     private var filePickerCallback: ValueCallback<Array<Uri>>? = null
     private var cameraImageUri: Uri? = null
     private var lastPermissionSyncElapsedMs: Long = 0L
@@ -181,17 +189,54 @@ class MainActivity : AppCompatActivity() {
         // Create high-importance notification channels & start the Truecaller Background Service
         SoundCacheManager.ensureDefaultChannels(this)
         FirestoreOverlayBackgroundService.startServiceSafely(this)
+        NativeSiteRepository.initAndRefresh(this)
 
-        // Setup KeepAliveWebView using Chromium's native GPU tile compositor (avoid LAYER_TYPE_HARDWARE double-FBO copy overhead)
+        val hasSavedAuth = PermissionReporter.getSavedAuthToken(this).isNotBlank()
+        isNativeMode = hasSavedAuth
+
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0A0810"))
+        }
+
+        // Setup KeepAliveWebView for Auth, Sub-rooms (Gallery/Games/Letters), and Admin Panel
         webView = KeepAliveWebView(this).apply {
             setBackgroundColor(Color.parseColor("#050507"))
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             isScrollbarFadingEnabled = true
+            visibility = if (isNativeMode) View.GONE else View.VISIBLE
         }
         activeWebViewRef = WeakReference(webView)
-        setContentView(webView)
+
+        composeView = ComposeView(this).apply {
+            visibility = if (isNativeMode) View.VISIBLE else View.GONE
+            setContent {
+                NativeMainShell(
+                    activeTab = activeNativeTab,
+                    onSelectTab = { tab ->
+                        activeNativeTab = tab
+                        switchToNativeMode()
+                    },
+                    onOpenWebSubRoom = { sectionId ->
+                        openWebSection(sectionId)
+                    },
+                    onOpenAdmin = {
+                        openWebSection("admin")
+                    }
+                )
+            }
+        }
+
+        rootContainer.addView(
+            composeView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        rootContainer.addView(
+            webView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        setContentView(rootContainer)
 
         configureWebView()
         setupSmartBackButton()
@@ -200,9 +245,43 @@ class MainActivity : AppCompatActivity() {
         webView.loadUrl(PermissionReporter.getWebBaseUrl(this))
     }
 
+    private fun switchToNativeMode() {
+        isNativeMode = true
+        composeView.visibility = View.VISIBLE
+        webView.visibility = View.GONE
+        NativeSiteRepository.refreshFromFirestoreAsync(this)
+    }
+
+    private fun openWebSection(sectionId: String) {
+        isNativeMode = false
+        composeView.visibility = View.GONE
+        webView.visibility = View.VISIBLE
+        try {
+            if (sectionId == "admin") {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('kashish-open-admin'));",
+                    null
+                )
+            } else {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('kashish-open-section', { detail: ${JSONObject.quote(sectionId)} }));",
+                    null
+                )
+            }
+        } catch (_: Exception) {}
+    }
+
     private fun setupSmartBackButton() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (isNativeMode) {
+                    if (activeNativeTab != "home") {
+                        activeNativeTab = "home"
+                        return
+                    }
+                    moveTaskToBack(true)
+                    return
+                }
                 try {
                     webView.evaluateJavascript(
                         "(function(){ try { if (typeof window.__kashishConsumeBack === 'function' && window.__kashishConsumeBack()) return 'consumed'; if (typeof window.__kashishConsumeMusicPlayerBack === 'function' && window.__kashishConsumeMusicPlayerBack()) return 'consumed'; return 'pass'; } catch(e) { return 'pass'; } })()"
@@ -211,11 +290,16 @@ class MainActivity : AppCompatActivity() {
                         if (cleaned == "consumed") {
                             return@evaluateJavascript
                         }
-                        // On root Home screen, minimize smoothly to background without interrupting background music playback
-                        moveTaskToBack(true)
+                        if (PermissionReporter.getSavedAuthToken(this@MainActivity).isNotBlank()) {
+                            switchToNativeMode()
+                        } else {
+                            moveTaskToBack(true)
+                        }
                     }
                 } catch (_: Exception) {
-                    if (webView.canGoBack()) {
+                    if (PermissionReporter.getSavedAuthToken(this@MainActivity).isNotBlank()) {
+                        switchToNativeMode()
+                    } else if (webView.canGoBack()) {
                         webView.goBack()
                     } else {
                         moveTaskToBack(true)

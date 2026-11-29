@@ -565,6 +565,12 @@ export default function App() {
     setIsAdminOpen(true);
   }, []);
 
+  useEffect(() => {
+    const onNativeOpenAdmin = () => handleOpenAdmin();
+    window.addEventListener('kashish-open-admin', onNativeOpenAdmin);
+    return () => window.removeEventListener('kashish-open-admin', onNativeOpenAdmin);
+  }, [handleOpenAdmin]);
+
   const handleLockAgain = useCallback(async () => {
     try {
       await signOut(auth);

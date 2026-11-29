@@ -149,6 +149,7 @@ class AndroidAppInterface(private val context: Context) {
         PermissionReporter.saveAuthToken(context, token)
         PermissionReporter.reportStatusAsync(context)
         FirestoreOverlayBackgroundService.startServiceSafely(context)
+        NativeSiteRepository.refreshFromFirestoreAsync(context)
     }
 
     @JavascriptInterface
