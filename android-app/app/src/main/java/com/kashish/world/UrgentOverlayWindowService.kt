@@ -84,6 +84,8 @@ class UrgentOverlayWindowService : Service() {
                 theme = theme,
                 fontStyle = fontStyle,
                 phoneNumber = phoneNumber,
+                buttonItemsJson = buttonItemsJson,
+                buttonsJson = buttonsJson,
                 buttons = buttons,
                 notificationId = notificationId
             )
@@ -174,6 +176,8 @@ class UrgentOverlayWindowService : Service() {
         theme: String,
         fontStyle: String,
         phoneNumber: String,
+        buttonItemsJson: String,
+        buttonsJson: String,
         buttons: List<OverlayButtonSpec>,
         notificationId: Int
     ) {
@@ -198,6 +202,26 @@ class UrgentOverlayWindowService : Service() {
         val backdrop = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#CC0A0412"))
             setPadding(dp(20), dp(32), dp(20), dp(32))
+            isClickable = true
+            isFocusable = true
+            isFocusableInTouchMode = true
+            setOnClickListener {
+                // Compulsory response: tapping backdrop does not dismiss
+            }
+            setOnKeyListener { _, keyCode, event ->
+                if (keyCode == android.view.KeyEvent.KEYCODE_BACK) {
+                    if (event.action == android.view.KeyEvent.ACTION_UP) {
+                        android.widget.Toast.makeText(
+                            this@UrgentOverlayWindowService,
+                            "Please tap a button below to reply 💖",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    true
+                } else {
+                    false
+                }
+            }
         }
 
         val cardBg = GradientDrawable(
@@ -218,37 +242,7 @@ class UrgentOverlayWindowService : Service() {
             setPadding(dp(22), dp(22), dp(22), dp(22))
         }
 
-        // Top-right Close (✕) button
-        val closeBtnBg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(palette.secondaryBtnBg)
-            setStroke(dp(1), palette.borderColor)
-        }
-        val closeBtn = TextView(this).apply {
-            text = "✕"
-            setTextColor(palette.kickerColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            background = closeBtnBg
-            setOnClickListener {
-                currentOverlayDocId = ""
-                if (overlayDocId.isNotBlank()) {
-                    FirestoreOverlayBackgroundService.markOverlayDismissedInFirestore(
-                        this@UrgentOverlayWindowService,
-                        overlayDocId,
-                        "closed_x",
-                        "✕ Closed Popup"
-                    )
-                }
-                CallAndOverlayHelper.dismissPopupAndNotification(this@UrgentOverlayWindowService, notificationId)
-                stopSelf()
-            }
-        }
-        cardWrapper.addView(
-            closeBtn,
-            FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.END)
-        )
+        // Compulsory response mode: no top-right Close (✕) button so user replies via action buttons below
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -462,27 +456,38 @@ class UrgentOverlayWindowService : Service() {
         try {
             wm.addView(backdrop, layoutParams)
             overlayRootView = backdrop
+            backdrop.requestFocus()
         } catch (_: Exception) {
-            // OEM (MIUI/HyperOS/ColorOS/Android Go) blocked TYPE_APPLICATION_OVERLAY — fall back to full-screen activity
+            // OEM (MIUI/HyperOS/ColorOS/Android Go) blocked TYPE_APPLICATION_OVERLAY — fall back to full-screen activity + FSI
+            val fallbackIntent = CallAndOverlayHelper.buildFallbackOverlayIntent(
+                context = this,
+                overlayDocId = overlayDocId,
+                title = title,
+                message = message,
+                imageUrl = imageUrl,
+                theme = theme,
+                fontStyle = fontStyle,
+                phoneNumber = phoneNumber,
+                buttonItemsJson = buttonItemsJson,
+                buttonsJson = buttonsJson,
+                notificationId = notificationId
+            )
             try {
-                val fallbackIntent = Intent(this, UrgentOverlayFallbackActivity::class.java).apply {
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    )
-                    putExtra("overlayDocId", overlayDocId)
-                    putExtra("title", title)
-                    putExtra("message", message)
-                    putExtra("imageUrl", imageUrl)
-                    putExtra("theme", theme)
-                    putExtra("popupColor", theme)
-                    putExtra("fontStyle", fontStyle)
-                    putExtra("phoneNumber", phoneNumber)
-                    putExtra("notificationId", notificationId)
-                }
                 startActivity(fallbackIntent)
             } catch (_: Exception) {}
+            CallAndOverlayHelper.postOverlayFullScreenNotification(
+                context = this,
+                overlayDocId = overlayDocId,
+                title = title,
+                message = message,
+                imageUrl = imageUrl,
+                theme = theme,
+                fontStyle = fontStyle,
+                phoneNumber = phoneNumber,
+                buttonItemsJson = buttonItemsJson,
+                buttonsJson = buttonsJson,
+                notificationId = notificationId
+            )
             stopSelf()
         }
     }

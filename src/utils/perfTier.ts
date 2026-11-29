@@ -36,14 +36,28 @@ export function detectAndApplyPerfTier(): PerfTier {
       ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
       : undefined;
 
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isAndroidWebView =
+    Boolean((window as Window & { AndroidApp?: unknown }).AndroidApp) ||
+    /; wv\)/i.test(ua);
+  const isCoarseMobile =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches &&
+    window.innerWidth <= 900;
+
   const isLow =
     prefersReducedMotion ||
+    isAndroidWebView ||
+    isCoarseMobile ||
     (cores !== undefined && cores > 0 && cores <= 4) ||
     (deviceMemory !== undefined && deviceMemory > 0 && deviceMemory <= 4);
 
   const tier: PerfTier = isLow ? 'low' : 'high';
   cachedPerfTier = tier;
   document.documentElement.dataset.perf = tier;
+  if (isAndroidWebView) {
+    document.documentElement.dataset.native = 'true';
+  }
   return tier;
 }
 

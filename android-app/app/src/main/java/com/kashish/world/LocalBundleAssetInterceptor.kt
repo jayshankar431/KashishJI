@@ -130,6 +130,28 @@ object LocalBundleAssetInterceptor {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
+    private fun detectImageMimeType(file: File): String {
+        return try {
+            val head = ByteArray(12)
+            val read = FileInputStream(file).use { it.read(head) }
+            if (read >= 12 && head[0] == 'R'.code.toByte() && head[1] == 'I'.code.toByte() &&
+                head[2] == 'F'.code.toByte() && head[3] == 'F'.code.toByte() &&
+                head[8] == 'W'.code.toByte() && head[9] == 'E'.code.toByte() &&
+                head[10] == 'B'.code.toByte() && head[11] == 'P'.code.toByte()
+            ) {
+                "image/webp"
+            } else if (read >= 4 && head[0] == 0x89.toByte() && head[1] == 'P'.code.toByte() &&
+                head[2] == 'N'.code.toByte() && head[3] == 'G'.code.toByte()
+            ) {
+                "image/png"
+            } else {
+                "image/jpeg"
+            }
+        } catch (_: Exception) {
+            "image/jpeg"
+        }
+    }
+
     private fun serveOrCacheArtwork(context: Context, imageUrl: String): WebResourceResponse? {
         return try {
             val cacheDir = File(context.cacheDir, "kashish_art_cache").apply { mkdirs() }
@@ -139,8 +161,12 @@ object LocalBundleAssetInterceptor {
                 "Cache-Control" to "public, max-age=2592000"
             )
             if (file.exists() && file.length() > 100L) {
-                file.setLastModified(System.currentTimeMillis())
-                return WebResourceResponse("image/jpeg", null, 200, "OK", headers, FileInputStream(file))
+                val now = System.currentTimeMillis()
+                if (now - file.lastModified() > 21_600_000L) {
+                    file.setLastModified(now)
+                }
+                val detectedMime = detectImageMimeType(file)
+                return WebResourceResponse(detectedMime, null, 200, "OK", headers, FileInputStream(file))
             }
 
             val conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {

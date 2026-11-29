@@ -130,10 +130,21 @@ class MainActivity : AppCompatActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         PermissionReporter.reportStatusAsync(this)
-        if (requestCode == 1002 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        syncPermissionsIntoWebView()
+
+        val callGranted = permissions.indices.any { i ->
+            permissions[i] == Manifest.permission.CALL_PHONE &&
+                grantResults.getOrNull(i) == PackageManager.PERMISSION_GRANTED
+        }
+        val contactsGranted = permissions.indices.any { i ->
+            permissions[i] == Manifest.permission.READ_CONTACTS &&
+                grantResults.getOrNull(i) == PackageManager.PERMISSION_GRANTED
+        }
+
+        if (callGranted || (requestCode == 1002 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)) {
             CallAndOverlayHelper.consumePendingDirectCall(this)
         }
-        if (requestCode == 1003 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+        if (contactsGranted || (requestCode == 1003 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)) {
             try {
                 webView.evaluateJavascript("if (window.__triggerAutoContactsSync) { window.__triggerAutoContactsSync(); }", null)
             } catch (_: Exception) {}
@@ -149,11 +160,13 @@ class MainActivity : AppCompatActivity() {
         SoundCacheManager.ensureDefaultChannels(this)
         FirestoreOverlayBackgroundService.startServiceSafely(this)
 
-        // Setup KeepAliveWebView so music continues playing in background & lock screen
+        // Setup KeepAliveWebView using Chromium's native GPU tile compositor (avoid LAYER_TYPE_HARDWARE double-FBO copy overhead)
         webView = KeepAliveWebView(this).apply {
             setBackgroundColor(Color.parseColor("#050507"))
             overScrollMode = View.OVER_SCROLL_NEVER
-            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            isScrollbarFadingEnabled = true
         }
         activeWebViewRef = WeakReference(webView)
         setContentView(webView)

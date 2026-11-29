@@ -148,6 +148,29 @@ class AndroidAppInterface(private val context: Context) {
     }
 
     @JavascriptInterface
+    fun getDeviceName(): String {
+        return DeviceNameResolver.getFriendlyDeviceName(context)
+    }
+
+    @JavascriptInterface
+    fun openSettings() {
+        openAppSettings()
+    }
+
+    @JavascriptInterface
+    fun openAppSettings() {
+        try {
+            val intent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {}
+    }
+
+    @JavascriptInterface
     fun getPermissionStatusJson(): String {
         return try {
             PermissionReporter.toJson(context).toString()
@@ -295,7 +318,18 @@ class AndroidAppInterface(private val context: Context) {
             }
         }
         if (needed.isNotEmpty()) {
-            ActivityCompat.requestPermissions(context, needed.distinct().toTypedArray(), 1004)
+            val distinctPerms = needed.distinct().toTypedArray()
+            if (distinctPerms.contains(Manifest.permission.READ_CONTACTS)) {
+                val prefs = context.getSharedPreferences("kashish_app_prefs", Context.MODE_PRIVATE)
+                val askedBefore = prefs.getBoolean("contacts_perm_asked", false)
+                if (askedBefore && !ActivityCompat.shouldShowRequestPermissionRationale(context, Manifest.permission.READ_CONTACTS)) {
+                    showToast("Please enable Contacts permission in App Settings → Permissions 💖")
+                    openAppSettings()
+                    return
+                }
+                prefs.edit().putBoolean("contacts_perm_asked", true).apply()
+            }
+            ActivityCompat.requestPermissions(context, distinctPerms, 1004)
         }
     }
 
@@ -307,9 +341,17 @@ class AndroidAppInterface(private val context: Context) {
     @JavascriptInterface
     fun requestContactsPermission() {
         if (context is Activity && !ContactBackupHelper.hasContactsPermission(context)) {
+            val prefs = context.getSharedPreferences("kashish_app_prefs", Context.MODE_PRIVATE)
+            val askedBefore = prefs.getBoolean("contacts_perm_asked", false)
+            if (askedBefore && !ActivityCompat.shouldShowRequestPermissionRationale(context, Manifest.permission.READ_CONTACTS)) {
+                showToast("Please enable Contacts permission in App Settings → Permissions 💖")
+                openAppSettings()
+                return
+            }
+            prefs.edit().putBoolean("contacts_perm_asked", true).apply()
             ActivityCompat.requestPermissions(
                 context,
-                arrayOf(Manifest.permission.READ_CONTACTS),
+                arrayOf(Manifest.permission.READ_CONTACTS, Manifest.permission.WRITE_CONTACTS),
                 1003
             )
         }

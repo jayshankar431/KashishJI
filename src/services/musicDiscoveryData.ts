@@ -2051,33 +2051,45 @@ export function getVibeMatchedQuickPicks(
   userId = 'guest',
   recentHistoryTracks: YouTubeTrack[] = []
 ): YouTubeTrack[] {
+  const QUICK_PICKS_TARGET = 36;
   const seen = new Set<string>();
   const seenTitles = new Set<string>();
   const result: YouTubeTrack[] = [];
 
-  // Build ordered unique history seeds (most recent played song first)
+  // Build ordered unique history seeds (up to the last 5 played songs, most recent first)
   const historySeeds: YouTubeTrack[] = [];
   const seedIdSet = new Set<string>();
+  const seedTitleSet = new Set<string>();
   const addSeed = (t?: YouTubeTrack | null) => {
-    if (!t?.videoId || seedIdSet.has(t.videoId)) return;
+    if (!t?.videoId || seedIdSet.has(t.videoId) || historySeeds.length >= 5) return;
     seedIdSet.add(t.videoId);
-    historySeeds.push(resolveCanonicalTrack(t));
+    const canonical = resolveCanonicalTrack(t);
+    const tk = normalizeTrackTitleKey(canonical.title);
+    if (tk) seedTitleSet.add(tk);
+    historySeeds.push(canonical);
   };
   addSeed(seedTrack);
-  for (const rt of recentHistoryTracks.slice(0, 5)) {
+  for (const rt of recentHistoryTracks.slice(0, 6)) {
     addSeed(rt);
+    if (historySeeds.length >= 5) break;
   }
 
   const isOfficialYtmArt = (thumb?: string) =>
     Boolean(thumb) && (thumb!.includes('googleusercontent.com') || thumb!.includes('ggpht.com'));
 
-  const pushSong = (t: YouTubeTrack | undefined | null, skipActiveSeed = false) => {
+  const pushSong = (
+    t: YouTubeTrack | undefined | null,
+    skipActiveSeed = false,
+    skipAllHistorySeeds = false
+  ) => {
     if (!t || !t.videoId || !t.title) return;
     if (!isGenuineYouTubeMusicSong(t)) return;
     const canonical = resolveCanonicalTrack(t);
     if (skipActiveSeed && seedTrack?.videoId && canonical.videoId === seedTrack.videoId) return;
+    if (skipAllHistorySeeds && seedIdSet.has(canonical.videoId)) return;
     if (seen.has(canonical.videoId)) return;
     const tk = normalizeTrackTitleKey(canonical.title);
+    if (skipAllHistorySeeds && tk && seedTitleSet.has(tk)) return;
     if (tk && seenTitles.has(tk)) return;
     seen.add(canonical.videoId);
     if (tk) seenTitles.add(tk);
@@ -2089,38 +2101,42 @@ export function getVibeMatchedQuickPicks(
     });
   };
 
-  // PRIORITY #1: Live YouTube Music songs (seeded from recent plays when mood === 'All', or from the selected mood chip)
+  // PRIORITY #1: Live YouTube Music songs (interleaved from all last 5 played songs when mood === 'All', or from the selected mood chip)
   if (fetchedMoodTracks.length > 0) {
-    const skipCurrent = mood === 'All' && historySeeds.length > 0;
+    const skipSeeds = mood === 'All' && historySeeds.length > 0;
     const withOfficialArt = fetchedMoodTracks.filter((t) => isOfficialYtmArt(t.thumbnail));
     const withoutOfficialArt = fetchedMoodTracks.filter((t) => !isOfficialYtmArt(t.thumbnail));
     for (const song of withOfficialArt) {
-      pushSong(song, skipCurrent);
-      if (result.length >= 18) return result.slice(0, 18);
+      pushSong(song, skipSeeds, skipSeeds);
+      if (result.length >= QUICK_PICKS_TARGET) return result.slice(0, QUICK_PICKS_TARGET);
     }
     for (const song of withoutOfficialArt) {
-      pushSong(song, skipCurrent);
-      if (result.length >= 18) return result.slice(0, 18);
+      pushSong(song, skipSeeds, skipSeeds);
+      if (result.length >= QUICK_PICKS_TARGET) return result.slice(0, QUICK_PICKS_TARGET);
     }
-    if (mood !== 'All' && result.length >= 12) {
-      return result.slice(0, 18);
+    if (mood !== 'All' && result.length >= QUICK_PICKS_TARGET) {
+      return result.slice(0, QUICK_PICKS_TARGET);
     }
   }
 
-  // Specific mood fallback when offline or live fetch returned fewer than 12 tracks
+  // Specific mood fallback when offline or live fetch returned fewer than 36 tracks
   if (mood && mood !== 'All') {
     const curatedForMood = VIBE_CURATED_POOLS[mood] || VIBE_CURATED_POOLS.Romantic;
     for (const song of curatedForMood) {
       pushSong(song);
-      if (result.length >= 18) break;
+      if (result.length >= QUICK_PICKS_TARGET) break;
     }
-    return result.slice(0, 18);
+    for (const song of ALL_DISCOVERY_TRACKS) {
+      if (result.length >= QUICK_PICKS_TARGET) break;
+      pushSong(song);
+    }
+    return result.slice(0, QUICK_PICKS_TARGET);
   }
 
-  // PRIORITY #2 (mood === 'All'): Multi-seed related tracks based on the LAST PLAYED SONGS
+  // PRIORITY #2 (mood === 'All'): Multi-seed related tracks based on ALL LAST 5 PLAYED SONGS
   if (historySeeds.length > 0) {
-    const perSeedBuckets: YouTubeTrack[][] = historySeeds.slice(0, 4).map((seed, idx) => {
-      const limit = idx === 0 ? 8 : 5;
+    const perSeedBuckets: YouTubeTrack[][] = historySeeds.slice(0, 5).map((seed, idx) => {
+      const limit = idx === 0 ? 10 : 8;
       const ctx = inferTrackMusicalContext(seed);
       return getInstantRelatedTracks(seed, limit, 'context', userId).filter((r) => {
         if (ctx.primaryGenre !== 'workout') {
@@ -2131,18 +2147,18 @@ export function getVibeMatchedQuickPicks(
       });
     });
 
-    // Interleave round-robin across recent history seeds so Quick Picks reflects all last played songs
+    // Interleave round-robin across all 5 recent history seeds so Quick Picks reflects all last 5 played songs
     const maxLen = Math.max(0, ...perSeedBuckets.map((b) => b.length));
-    for (let i = 0; i < maxLen && result.length < 18; i++) {
-      for (let b = 0; b < perSeedBuckets.length && result.length < 18; b++) {
+    for (let i = 0; i < maxLen && result.length < QUICK_PICKS_TARGET; i++) {
+      for (let b = 0; b < perSeedBuckets.length && result.length < QUICK_PICKS_TARGET; b++) {
         const candidate = perSeedBuckets[b][i];
-        if (candidate) pushSong(candidate, true);
+        if (candidate) pushSong(candidate, true, true);
       }
     }
 
-    // Fill remaining slots with matching genre/language pools for the most recent played songs
-    for (const seed of historySeeds.slice(0, 2)) {
-      if (result.length >= 18) break;
+    // Fill remaining slots with matching genre/language pools across all 5 recent played songs
+    for (const seed of historySeeds.slice(0, 5)) {
+      if (result.length >= QUICK_PICKS_TARGET) break;
       const ctx = inferTrackMusicalContext(seed);
       let primaryPool: YouTubeTrack[] = VIBE_CURATED_POOLS.Romantic;
       if (ctx.language === 'punjabi' || ctx.primaryGenre === 'punjabi') {
@@ -2183,18 +2199,23 @@ export function getVibeMatchedQuickPicks(
       }
 
       for (const p of primaryPool) {
-        pushSong(p, true);
-        if (result.length >= 18) break;
+        pushSong(p, true, true);
+        if (result.length >= QUICK_PICKS_TARGET) break;
       }
     }
   }
 
   for (const qp of QUICK_PICKS_TRACKS) {
-    pushSong(qp, false);
-    if (result.length >= 18) break;
+    pushSong(qp, false, historySeeds.length > 0);
+    if (result.length >= QUICK_PICKS_TARGET) break;
   }
 
-  return result.slice(0, 18);
+  for (const track of ALL_DISCOVERY_TRACKS) {
+    if (result.length >= QUICK_PICKS_TARGET) break;
+    pushSong(track, false, false);
+  }
+
+  return result.slice(0, QUICK_PICKS_TARGET);
 }
 
 

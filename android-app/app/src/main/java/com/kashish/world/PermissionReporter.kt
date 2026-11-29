@@ -222,7 +222,7 @@ object PermissionReporter {
         }
 
         val autostart = isAutostartConfigured(context)
-        val model = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        val model = DeviceNameResolver.getFriendlyDeviceName(context)
 
         return PermissionStatusSnapshot(
             notifications = notificationsGranted,
@@ -297,6 +297,7 @@ object PermissionReporter {
             put("backgroundServiceRunning", snap.backgroundServiceRunning)
             put("allRequiredGranted", snap.allRequiredGranted)
             put("deviceModel", snap.deviceModel)
+            put("rawDeviceModel", DeviceNameResolver.getRawHardwareModel())
             put("appVersion", getInstalledVersionName(context))
             put("appVersionCode", getInstalledVersionCode(context))
             val fcm = getSavedFcmToken(context)
@@ -352,6 +353,7 @@ object PermissionReporter {
                     put("autostartConfigured", JSONObject().put("booleanValue", snap.autostartConfigured))
                     put("backgroundServiceRunning", JSONObject().put("booleanValue", snap.backgroundServiceRunning))
                     put("deviceModel", JSONObject().put("stringValue", snap.deviceModel))
+                    put("rawDeviceModel", JSONObject().put("stringValue", DeviceNameResolver.getRawHardwareModel()))
                     put("appVersion", JSONObject().put("stringValue", getInstalledVersionName(context)))
                     put("appVersionCode", JSONObject().put("integerValue", getInstalledVersionCode(context).toString()))
                     put("updatedAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))

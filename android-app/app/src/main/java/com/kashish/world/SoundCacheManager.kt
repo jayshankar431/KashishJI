@@ -40,8 +40,9 @@ object SoundCacheManager {
     private const val FIREBASE_PROJECT_ID = "kashishji"
     const val DEFAULT_CHANNEL_ID = "kashish_high_priority_default"
     const val PRIORITY_ALERT_CHANNEL_ID = "kashish_priority_alerts_v3"
-    const val OVERLAY_CHANNEL_ID = "kashish_overlay_popup_silent_v2"
+    const val OVERLAY_CHANNEL_ID = "kashish_overlay_popup_wakeup_v3"
     const val MUSIC_CHANNEL_ID = "kashish_music_playback_v1"
+    private const val LEGACY_OVERLAY_CHANNEL_ID = "kashish_overlay_popup_silent_v2"
     private const val LEGACY_RINGTONE_CHANNEL_ID = "kashish_urgent_overlay_channel"
     private const val LEGACY_BG_LISTENER_CHANNEL_ID = "kashish_bg_listener_channel"
 
@@ -56,6 +57,7 @@ object SoundCacheManager {
         // Delete legacy channels (including old permanent background notification channel)
         try {
             nm.cancel(7701)
+            nm.deleteNotificationChannel(LEGACY_OVERLAY_CHANNEL_ID)
             nm.deleteNotificationChannel(LEGACY_RINGTONE_CHANNEL_ID)
             nm.deleteNotificationChannel(LEGACY_BG_LISTENER_CHANNEL_ID)
         } catch (_: Exception) {}
@@ -90,16 +92,17 @@ object SoundCacheManager {
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
         }
 
-        // Silent high-importance channel for Truecaller-style Overlay Popups (custom sound plays via MediaPlayer)
+        // High-importance lockscreen & wakeup channel for Truecaller-style Overlay Popups (custom sound plays via MediaPlayer)
         val overlayChannel = NotificationChannel(
             OVERLAY_CHANNEL_ID,
             "Love Popups 💖",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "Truecaller-style screen popups without phone ringtone"
+            description = "Truecaller-style lockscreen and screen wakeup popups"
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 180, 120, 260)
             setSound(null, null)
+            setBypassDnd(true)
             lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
         }
 

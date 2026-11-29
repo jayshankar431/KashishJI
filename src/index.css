@@ -278,13 +278,11 @@ html {
   -webkit-touch-callout: none;
   user-select: none;
   -webkit-user-select: none;
-  scroll-behavior: smooth;
-  text-rendering: optimizeLegibility;
+  scroll-behavior: auto;
+  text-rendering: optimizeSpeed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  transition:
-    background-color var(--theme-duration) var(--theme-ease),
-    color var(--theme-duration) var(--theme-ease);
+  overscroll-behavior-x: none;
   height: auto;
 }
 
@@ -298,7 +296,8 @@ body {
   color: var(--text);
   overflow-wrap: break-word;
   word-break: normal;
-  overflow-x: hidden;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
   height: auto;
   min-height: 100vh;
   min-height: 100dvh;
@@ -306,9 +305,6 @@ body {
   -webkit-touch-callout: none;
   user-select: none;
   -webkit-user-select: none;
-  transition:
-    background-color var(--theme-duration) var(--theme-ease),
-    color var(--theme-duration) var(--theme-ease);
 }
 
 /* ==========================================================================
@@ -338,32 +334,23 @@ html[data-theme-vt="active"] *::after {
   transition: none !important;
 }
 
-/* Consistent, layout-safe color transitions across all theme-dependent UI elements */
-header,
-main,
-section,
-footer,
-nav,
-aside,
-.theme-card,
-.theme-card-solid,
-.theme-subtle,
-.glass-surface,
-.glass-card,
-[style*="var(--bg)"],
-[style*="var(--card)"],
-[style*="var(--card-solid)"],
-[style*="var(--card-subtle)"],
-[style*="var(--card-border)"],
-[style*="var(--nav-bg)"],
-[style*="var(--text)"],
-[style*="var(--text-soft)"],
-[style*="var(--accent)"],
-button,
-input:not([type="range"]),
-select,
-textarea {
-  transition-property: background-color, border-color, color, box-shadow, fill, stroke, opacity, transform;
+/* Apply color crossfade transitions ONLY during explicit theme switching so scrolling & mounting stay 120fps */
+html[data-theme-transition="smooth"] header,
+html[data-theme-transition="smooth"] main,
+html[data-theme-transition="smooth"] section,
+html[data-theme-transition="smooth"] footer,
+html[data-theme-transition="smooth"] nav,
+html[data-theme-transition="smooth"] aside,
+html[data-theme-transition="smooth"] .theme-card,
+html[data-theme-transition="smooth"] .theme-card-solid,
+html[data-theme-transition="smooth"] .theme-subtle,
+html[data-theme-transition="smooth"] .glass-surface,
+html[data-theme-transition="smooth"] .glass-card,
+html[data-theme-transition="smooth"] button,
+html[data-theme-transition="smooth"] input:not([type="range"]),
+html[data-theme-transition="smooth"] select,
+html[data-theme-transition="smooth"] textarea {
+  transition-property: background-color, border-color, color;
   transition-duration: var(--theme-duration);
   transition-timing-function: var(--theme-ease);
 }
@@ -523,12 +510,11 @@ nav a {
   word-break: normal;
 }
 
-/* Hide visible scrollbar tracks in horizontal carousels while preserving touch scrolling & momentum physics */
+/* Hide visible scrollbar tracks in horizontal carousels while preserving native touch momentum physics */
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  scroll-behavior: smooth;
   overscroll-behavior-x: contain;
 }
 
@@ -574,8 +560,8 @@ html[data-theme="default"] input.ytm-search-input::placeholder {
   background-color: var(--card);
   border: 1px solid var(--card-border);
   color: var(--text);
-  box-shadow: 0 4px 20px var(--shadow-color);
-  backdrop-filter: blur(12px);
+  box-shadow: 0 4px 16px var(--shadow-color);
+  backdrop-filter: var(--glass-blur, none);
 }
 
 .theme-card-solid {
@@ -635,7 +621,6 @@ html[data-theme="default"] input.ytm-search-input::placeholder {
 
 .animate-heartbeat {
   animation: heartPulse 1.8s ease-in-out infinite;
-  will-change: transform;
 }
 
 @keyframes floatGentle {
@@ -649,7 +634,6 @@ html[data-theme="default"] input.ytm-search-input::placeholder {
 
 .animate-float {
   animation: floatGentle 4s ease-in-out infinite;
-  will-change: transform;
 }
 
 @keyframes sparkleTwinkle {
@@ -665,7 +649,6 @@ html[data-theme="default"] input.ytm-search-input::placeholder {
 
 .animate-sparkle {
   animation: sparkleTwinkle 2.5s ease-in-out infinite;
-  will-change: transform, opacity;
 }
 
 @keyframes planeFly {
@@ -728,13 +711,11 @@ html[data-theme="default"] input.ytm-search-input::placeholder {
 .animate-sway {
   transform-origin: top center;
   animation: swayGentle 4.5s ease-in-out infinite;
-  will-change: transform;
 }
 
 .animate-sway-alt {
   transform-origin: top center;
   animation: swayGentleAlt 5.2s ease-in-out infinite;
-  will-change: transform;
 }
 
 /* Dynamic Viewport Unit Helpers */
@@ -788,19 +769,22 @@ html[data-theme="default"] input.ytm-search-input::placeholder {
   }
 }
 
-/* Smooth 60fps performance on small mobile screens */
+/* Smooth 60/120fps performance on small mobile screens & touch devices */
 @media (max-width: 640px) {
-  /* Reduce heavy backdrop-blur filters on phone GPUs to prevent frame drops */
+  .backdrop-blur,
+  .backdrop-blur-xs,
+  .backdrop-blur-sm,
   .backdrop-blur-md,
   .backdrop-blur-lg,
-  .backdrop-blur-xl {
-    backdrop-filter: blur(5px) !important;
-    -webkit-backdrop-filter: blur(5px) !important;
+  .backdrop-blur-xl,
+  .backdrop-blur-2xl {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
   }
 
   .animate-sparkle,
   .animate-float {
-    animation-duration: 4s;
+    animation-duration: 4.5s;
   }
 }
 
@@ -842,21 +826,15 @@ html[data-theme="default"] input.ytm-search-input::placeholder {
 
 .cinematic-line-wrapper {
   position: relative;
-  will-change: transform, opacity;
-  transform: translateZ(0);
 }
 
 .cinematic-line {
-  transition: opacity 0.35s cubic-bezier(0.16, 1, 0.3, 1), transform 0.35s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: opacity, transform;
-  transform: translateZ(0);
+  transition: opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1), transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
   text-wrap: balance;
 }
 
 .cinematic-thought-card {
-  transition: opacity 0.45s cubic-bezier(0.16, 1, 0.3, 1), transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: opacity, transform;
-  transform: translateZ(0);
+  transition: opacity 0.32s cubic-bezier(0.16, 1, 0.3, 1), transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 /* Golden Love Letter Typography */
@@ -1084,7 +1062,7 @@ html[data-theme="glass"] .animate-fade-in {
   filter: none !important;
 }
 
-/* Persistent ambient aurora layers on body::before & body::after so switching to/from Glassmorphism crossfades smoothly */
+/* Pure zero-blur radial aurora layers on body::before & body::after (instant GPU paint, zero blur pass) */
 body::before,
 body::after {
   content: "";
@@ -1092,37 +1070,35 @@ body::after {
   pointer-events: none;
   z-index: 0;
   border-radius: 9999px;
-  filter: blur(48px);
   opacity: 0;
-  transform: translateZ(0);
-  transition: opacity var(--theme-duration) var(--theme-ease);
+  transform: translate3d(0, 0, 0);
 }
 
 body::before {
-  width: 340px;
-  height: 340px;
-  top: 10%;
+  width: 380px;
+  height: 380px;
+  top: 8%;
   left: 50%;
-  margin-left: -260px;
+  margin-left: -270px;
   background: radial-gradient(
     circle,
-    rgba(244, 63, 94, 0.68) 0%,
-    rgba(168, 85, 247, 0.52) 52%,
-    transparent 100%
+    rgba(244, 63, 94, 0.38) 0%,
+    rgba(168, 85, 247, 0.24) 42%,
+    transparent 72%
   );
 }
 
 body::after {
-  width: 360px;
-  height: 360px;
-  bottom: 12%;
+  width: 400px;
+  height: 400px;
+  bottom: 10%;
   left: 50%;
-  margin-left: -40px;
+  margin-left: -60px;
   background: radial-gradient(
     circle,
-    rgba(59, 130, 246, 0.62) 0%,
-    rgba(217, 70, 239, 0.5) 55%,
-    transparent 100%
+    rgba(59, 130, 246, 0.34) 0%,
+    rgba(217, 70, 239, 0.22) 45%,
+    transparent 72%
   );
 }
 
@@ -1301,7 +1277,6 @@ html[data-theme="default"] .text-amber-600 {
     top: 12%;
     left: -30px;
     margin-left: 0;
-    filter: blur(42px);
   }
 
   html[data-theme="glass"] body::after {
@@ -1311,7 +1286,6 @@ html[data-theme="default"] .text-amber-600 {
     right: -30px;
     left: auto;
     margin-left: 0;
-    filter: blur(42px);
   }
 
   html[data-theme="glass"] header,
@@ -1372,29 +1346,26 @@ html[data-theme="liquid-glass"] body {
   position: relative;
 }
 
-/* Fluid caustic ambient orbs in liquid-glass theme */
 html[data-theme="liquid-glass"] body::before {
   opacity: 0.78;
   background: radial-gradient(
     circle,
-    rgba(6, 182, 212, 0.75) 0%,
-    rgba(14, 116, 144, 0.58) 45%,
-    rgba(59, 130, 246, 0.35) 75%,
-    transparent 100%
+    rgba(6, 182, 212, 0.44) 0%,
+    rgba(14, 116, 144, 0.28) 42%,
+    rgba(59, 130, 246, 0.14) 65%,
+    transparent 76%
   );
-  filter: blur(52px);
 }
 
 html[data-theme="liquid-glass"] body::after {
   opacity: 0.76;
   background: radial-gradient(
     circle,
-    rgba(99, 102, 241, 0.68) 0%,
-    rgba(6, 182, 212, 0.52) 50%,
-    rgba(20, 184, 166, 0.32) 80%,
-    transparent 100%
+    rgba(99, 102, 241, 0.42) 0%,
+    rgba(6, 182, 212, 0.26) 44%,
+    rgba(20, 184, 166, 0.14) 68%,
+    transparent 76%
   );
-  filter: blur(54px);
 }
 
 /* 2. Fluid Refractive Glass Surfaces: Cards, Navbar, Modals */
@@ -1586,37 +1557,33 @@ html[data-theme="liquid-glass"] .text-amber-600 {
 
 /* Hardware acceleration promotion for smooth 60/120fps transforms without repaints */
 .gpu-layer {
-  transform: translateZ(0);
+  transform: translate3d(0, 0, 0);
   backface-visibility: hidden;
-  perspective: 1000px;
 }
 
-/* Fluid interactive transitions on buttons and cards */
+/* Fluid GPU-only interactive feedback on buttons and links (no software box-shadow repaints) */
 button,
 a,
 [role="button"] {
-  transition-property: transform, opacity, background-color, border-color, box-shadow, color;
-  transition-duration: 180ms;
+  transition-property: transform, opacity;
+  transition-duration: 130ms;
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 button:active:not(:disabled),
 a:active,
 [role="button"]:active {
-  transform: scale(0.97) translateZ(0);
+  transform: scale(0.97) translate3d(0, 0, 0);
 }
 
 /* Smooth modal pop and backdrop reveal */
 .modal-smooth-backdrop {
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .modal-smooth-panel {
-  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 260ms cubic-bezier(0.16, 1, 0.3, 1);
-  will-change: transform, opacity;
-  transform: translateZ(0);
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform: translate3d(0, 0, 0);
 }
 
 /* Ensure smooth image and thumbnail rendering */
@@ -1629,8 +1596,8 @@ img {
    ========================================================================== */
 @keyframes liquidSwipeEnterForward {
   0% {
-    opacity: 0.25;
-    transform: translate3d(28px, 0, 0);
+    opacity: 0.35;
+    transform: translate3d(16px, 0, 0);
   }
   100% {
     opacity: 1;
@@ -1640,8 +1607,8 @@ img {
 
 @keyframes liquidSwipeEnterBack {
   0% {
-    opacity: 0.25;
-    transform: translate3d(-32px, 0, 0);
+    opacity: 0.35;
+    transform: translate3d(-16px, 0, 0);
   }
   100% {
     opacity: 1;
@@ -1652,7 +1619,7 @@ img {
 @keyframes liquidOverlayReveal {
   0% {
     opacity: 0;
-    transform: translate3d(0, 18px, 0) scale(0.985);
+    transform: translate3d(0, 14px, 0) scale(0.99);
   }
   100% {
     opacity: 1;
@@ -1663,7 +1630,7 @@ img {
 @keyframes liquidSheetSlideUp {
   0% {
     opacity: 0.4;
-    transform: translate3d(0, 42px, 0);
+    transform: translate3d(0, 28px, 0);
   }
   100% {
     opacity: 1;
@@ -1671,24 +1638,21 @@ img {
   }
 }
 
+/* Use backwards (not both) so transform & GPU layer release cleanly when transition ends, preventing fixed-nav/modal trapping */
 .swipe-enter-forward {
-  animation: liquidSwipeEnterForward 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+  animation: liquidSwipeEnterForward 190ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .swipe-enter-back {
-  animation: liquidSwipeEnterBack 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+  animation: liquidSwipeEnterBack 190ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .liquid-overlay-in {
-  animation: liquidOverlayReveal 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+  animation: liquidOverlayReveal 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 .liquid-sheet-in {
-  animation: liquidSheetSlideUp 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: transform, opacity;
+  animation: liquidSheetSlideUp 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
 }
 
 /* Music player surface helpers using semantic theme variables */
@@ -1824,6 +1788,22 @@ html[data-perf="low"] .shadow-xl {
 
 html[data-perf="low"] .shadow-lg {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22) !important;
+}
+
+/* On low-end phones & APK WebView: use pure fast opacity fade on tab switches (zero full-page translate jitter) and skip costly shadow transitions */
+html[data-perf="low"] .swipe-enter-forward,
+html[data-perf="low"] .swipe-enter-back,
+html[data-perf="low"] .section-fade-slide {
+  animation: sectionSlideFade 120ms ease-out backwards !important;
+}
+
+html[data-perf="low"]:not([data-theme-transition="smooth"]) button,
+html[data-perf="low"]:not([data-theme-transition="smooth"]) header,
+html[data-perf="low"]:not([data-theme-transition="smooth"]) nav,
+html[data-perf="low"]:not([data-theme-transition="smooth"]) .glass-surface,
+html[data-perf="low"]:not([data-theme-transition="smooth"]) .glass-card {
+  transition-property: transform, opacity !important;
+  transition-duration: 110ms !important;
 }
 
 /* ==========================================================================

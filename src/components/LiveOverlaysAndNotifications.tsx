@@ -10,7 +10,7 @@ import {
   resolveFirestoreMediaUrl,
   triggerNativeSystemOverlay,
   syncNativeAuthToken,
-  canDrawOverlays,
+  isNativeApp,
   isDocTargetedToCurrentUser,
   hasCurrentUserRespondedToDoc,
   mergeUserResponseIntoClickedAction,
@@ -165,6 +165,14 @@ export const LiveOverlaysAndNotifications: React.FC<LiveOverlaysAndNotifications
   const activeOverlayIdRef = React.useRef<string | null>(null);
   useEffect(() => {
     activeOverlayIdRef.current = activeOverlay?.id || null;
+    if (typeof window !== 'undefined') {
+      (window as any).__kashishCompulsoryOverlayOpen = Boolean(activeOverlay);
+    }
+    return () => {
+      if (typeof window !== 'undefined') {
+        (window as any).__kashishCompulsoryOverlayOpen = false;
+      }
+    };
   }, [activeOverlay]);
 
   useEffect(() => {
@@ -344,14 +352,13 @@ export const LiveOverlaysAndNotifications: React.FC<LiveOverlaysAndNotifications
           // Stop any previous overlay audio before playing the new overlay
           stopOverlayAudio();
 
-          // Only delegate to the native system overlay when the app is hidden in the background.
-          // When the app is visible in the foreground, render the interactive React overlay popup directly
-          // so button responses are captured immediately via the authenticated Firebase SDK.
+          // Delegate to native overlay/lockscreen activity whenever app is backgrounded in APK
+          // (supports both SYSTEM_ALERT_WINDOW and FullScreenIntent wakeup when screen is off/Android Go)
           let nativeOverlayDispatched = false;
           const isAppInBg =
             (typeof document !== 'undefined' && document.hidden) ||
             (typeof window !== 'undefined' && Boolean((window as any).__kashishAppInBackground));
-          if (isAppInBg && canDrawOverlays()) {
+          if (isAppInBg && isNativeApp()) {
             nativeOverlayDispatched = triggerNativeSystemOverlay(fullOverlay);
           }
 
@@ -619,36 +626,7 @@ export const LiveOverlaysAndNotifications: React.FC<LiveOverlaysAndNotifications
             }}
             className="relative w-full max-w-sm rounded-[28px] border overflow-hidden p-6 text-center space-y-4"
           >
-            {/* Dismiss button in top-right */}
-            <button
-              onClick={() => {
-                stopOverlayAudio();
-                const isTargetedSingle = Boolean(
-                  activeOverlay.targetUser && String(activeOverlay.targetUser).toUpperCase() !== 'ALL'
-                );
-                const encodedAction = mergeUserResponseIntoClickedAction(
-                  activeOverlay.clickedAction,
-                  'Closed Popup (✕)',
-                  'closed_x'
-                );
-                updateDoc(doc(db, 'overlays', activeOverlay.id), {
-                  dismissed: isTargetedSingle,
-                  clickedAction: encodedAction,
-                  seenAt: Date.now(),
-                }).catch(() => {});
-                setActiveOverlay(null);
-              }}
-              aria-label="Close message"
-              style={{
-                background: currentTheme.closeBtn,
-                color: currentTheme.kickerText,
-              }}
-              className="absolute top-4 right-4 w-8 h-8 rounded-full flex items-center justify-center hover:opacity-80 cursor-pointer transition-opacity"
-            >
-              <X className="w-4 h-4" />
-            </button>
-
-            {/* Top Romantic Kicker */}
+            {/* Top Romantic Kicker (Compulsory action-button response — no close X button) */}
             <div
               style={{ color: currentTheme.kickerText, fontFamily: "'Poppins', system-ui, sans-serif" }}
               className="flex items-center justify-center gap-1.5 text-[11px] font-medium tracking-widest uppercase pt-1"

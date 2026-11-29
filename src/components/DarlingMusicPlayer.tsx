@@ -1951,7 +1951,7 @@ const MemoQuickPicksGrid = memo(
   }: MemoQuickPicksGridProps) => (
     <div className="grid grid-cols-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3">
       {isLoadingSkeleton ? (
-        Array.from({ length: 9 }).map((_, idx) => (
+        Array.from({ length: 12 }).map((_, idx) => (
           <div
             key={`qp-skel-${idx}`}
             style={{
@@ -2118,7 +2118,7 @@ interface DarlingMusicPlayerProps {
   currentTheme?: string;
 }
 
-export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
+export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
   activeTab,
   recipientName = 'Darling',
   userId = 'guest',
@@ -2213,21 +2213,13 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
   const [sleepRemainingSec, setSleepRemainingSec] = useState<number | null>(null);
   const [isSleepMenuOpen, setIsSleepMenuOpen] = useState<boolean>(false);
   const [isEqMenuOpen, setIsEqMenuOpen] = useState<boolean>(false);
-  const [activeEqPreset, setActiveEqPreset] = useState<string>(() => {
-    if (typeof window === 'undefined') return 'Flat';
+  const loadSavedEqSettings = useCallback((uid: string): { preset: string; bands: EqBandSettings } => {
+    const fallback = { preset: 'Flat', bands: { ...EQ_PRESETS['Flat'] } };
+    if (typeof window === 'undefined') return fallback;
     try {
-      const raw = window.localStorage.getItem(`kashish_music_eq_v2_${userId || 'guest'}`);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed.preset === 'string') return parsed.preset;
-      }
-    } catch {}
-    return 'Flat';
-  });
-  const [eqBands, setEqBands] = useState<EqBandSettings>(() => {
-    if (typeof window === 'undefined') return EQ_PRESETS['Flat'];
-    try {
-      const raw = window.localStorage.getItem(`kashish_music_eq_v2_${userId || 'guest'}`);
+      const raw =
+        window.localStorage.getItem(`kashish_music_eq_v3_${uid || 'guest'}`) ??
+        window.localStorage.getItem('kashish_music_eq_v3_active');
       if (raw) {
         const parsed = JSON.parse(raw);
         if (
@@ -2236,16 +2228,30 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
           typeof parsed.bands.mid === 'number' &&
           typeof parsed.bands.treble === 'number'
         ) {
-          return {
-            bass: Math.max(-12, Math.min(12, parsed.bands.bass)),
-            mid: Math.max(-12, Math.min(12, parsed.bands.mid)),
-            treble: Math.max(-12, Math.min(12, parsed.bands.treble)),
+          const bands: EqBandSettings = {
+            bass: Math.max(-12, Math.min(12, Math.round(parsed.bands.bass))),
+            mid: Math.max(-12, Math.min(12, Math.round(parsed.bands.mid))),
+            treble: Math.max(-12, Math.min(12, Math.round(parsed.bands.treble))),
           };
+          const isAllZero = bands.bass === 0 && bands.mid === 0 && bands.treble === 0;
+          const preset = isAllZero
+            ? 'Flat'
+            : typeof parsed.preset === 'string' && parsed.preset.trim()
+              ? parsed.preset.trim()
+              : 'Custom';
+          return { preset, bands };
         }
       }
     } catch {}
-    return EQ_PRESETS['Flat'];
-  });
+    return fallback;
+  }, []);
+  const [activeEqPreset, setActiveEqPreset] = useState<string>(
+    () => loadSavedEqSettings(userId).preset
+  );
+  const [eqBands, setEqBands] = useState<EqBandSettings>(
+    () => loadSavedEqSettings(userId).bands
+  );
+  const activeEqPresetRef = useRef<string>(activeEqPreset);
   const eqBandsRef = useRef<EqBandSettings>(eqBands);
 
   // Quality Toggle Button State (Default OFF = Low Quality / Data Saver; ON = High Quality with glow)
@@ -2432,8 +2438,11 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
 
   // Apply 3-Band Equalizer to Android Hardware DSP, Web Audio API graph, and YouTube IFrame preamp contour immediately
   useEffect(() => {
+    const isAllZero = eqBands.bass === 0 && eqBands.mid === 0 && eqBands.treble === 0;
+    const effectivePreset = isAllZero ? 'Flat' : activeEqPreset;
+    activeEqPresetRef.current = effectivePreset;
     eqBandsRef.current = eqBands;
-    applyEqualizerToWebAudio(eqBands, activeEqPreset);
+    applyEqualizerToWebAudio(eqBands, effectivePreset);
     if (playerRef.current && isPlayerReadyRef.current && !isMutedRef.current) {
       try {
         const eqMult = computeEqLoudnessMultiplier(eqBands);
@@ -2443,10 +2452,12 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
     }
     if (typeof window !== 'undefined') {
       try {
+        const serialized = JSON.stringify({ preset: effectivePreset, bands: eqBands });
         window.localStorage.setItem(
-          `kashish_music_eq_v2_${userIdRef.current || 'guest'}`,
-          JSON.stringify({ preset: activeEqPreset, bands: eqBands })
+          `kashish_music_eq_v3_${userIdRef.current || 'guest'}`,
+          serialized
         );
+        window.localStorage.setItem('kashish_music_eq_v3_active', serialized);
       } catch {}
     }
   }, [eqBands, activeEqPreset]);
@@ -2457,25 +2468,35 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
     triggerHaptic(15);
     ensureWebAudioEqGraph();
     const presetBands = EQ_PRESETS[presetName] || EQ_PRESETS.Flat;
-    setActiveEqPreset(presetName);
+    const isFlatPreset = presetName === 'Flat' || (presetBands.bass === 0 && presetBands.mid === 0 && presetBands.treble === 0);
+    const resolvedPreset = isFlatPreset ? 'Flat' : presetName;
+    activeEqPresetRef.current = resolvedPreset;
+    eqBandsRef.current = { ...presetBands };
+    setActiveEqPreset(resolvedPreset);
     setEqBands({ ...presetBands });
-    applyEqualizerToWebAudio(presetBands, presetName);
-    if (presetName !== 'Flat') {
+    applyEqualizerToWebAudio(presetBands, resolvedPreset);
+    if (!isFlatPreset) {
       switchActiveTrackToWebAudioEqRef.current();
     }
-    showNativeToast(`Equalizer: ${presetName} active 🎚️`);
+    showNativeToast(`Equalizer: ${resolvedPreset} active 🎚️`);
   }, []);
 
   const handleEqBandChange = useCallback((band: keyof EqBandSettings, dbValue: number) => {
     ensureWebAudioEqGraph();
     const clamped = Math.max(-12, Math.min(12, Math.round(dbValue)));
-    setActiveEqPreset('Custom');
     setEqBands((prev) => {
       const next = { ...prev, [band]: clamped };
-      applyEqualizerToWebAudio(next, 'Custom');
+      const isAllZero = next.bass === 0 && next.mid === 0 && next.treble === 0;
+      const nextPreset = isAllZero ? 'Flat' : 'Custom';
+      activeEqPresetRef.current = nextPreset;
+      eqBandsRef.current = next;
+      setActiveEqPreset(nextPreset);
+      applyEqualizerToWebAudio(next, nextPreset);
+      if (!isAllZero) {
+        switchActiveTrackToWebAudioEqRef.current();
+      }
       return next;
     });
-    switchActiveTrackToWebAudioEqRef.current();
   }, []);
 
   // Toggle Low Quality (Data Saver, glow OFF) vs High Quality (HD Audio/Video, glow ON)
@@ -2629,7 +2650,12 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
         setRepeatMode('off');
       }
     }
-  }, [userId]);
+    const savedEq = loadSavedEqSettings(userId);
+    activeEqPresetRef.current = savedEq.preset;
+    eqBandsRef.current = savedEq.bands;
+    setActiveEqPreset(savedEq.preset);
+    setEqBands(savedEq.bands);
+  }, [loadSavedEqSettings, userId]);
 
   // Locate #darling-player-slot whenever Melodies (or inline slot) mounts
   useEffect(() => {
@@ -3440,7 +3466,12 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
         try {
           const targetVol = isMutedRef.current ? 0 : Math.max(0, Math.min(1, volumeRef.current / 100));
           window.AndroidApp?.nativeSetVolume?.(targetVol);
-          window.AndroidApp?.setEqualizerBands?.(bands.bass, bands.mid, bands.treble, 'Custom');
+          window.AndroidApp?.setEqualizerBands?.(
+            bands.bass,
+            bands.mid,
+            bands.treble,
+            activeEqPresetRef.current || 'Flat'
+          );
           const thumbUrl = normalizeSquareThumbnail(track.thumbnail, track.videoId);
           window.AndroidApp?.nativePlayTrack?.(
             playableVideoId,
@@ -3496,7 +3527,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
       }
 
       ensureWebAudioEqGraph();
-      applyEqualizerToWebAudio(bands);
+      applyEqualizerToWebAudio(bands, activeEqPresetRef.current || 'Flat');
 
       if (playerRef.current && isPlayerReadyRef.current) {
         try {
@@ -3934,7 +3965,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
           loadedNativeVideoIdRef.current === playableId)
       ) {
         ensureWebAudioEqGraph();
-        applyEqualizerToWebAudio(eqBandsRef.current);
+        applyEqualizerToWebAudio(eqBandsRef.current, activeEqPresetRef.current || 'Flat');
         nativeAudio.play().catch(() => {
           startYouTubeIframePlayback(cur, nativeAudio.currentTime || 0);
         });
@@ -5045,19 +5076,20 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
     { id: 'Focus', label: 'Focus', query: 'Peaceful sufi acoustic hindi focus songs' },
   ];
 
-  // Build a dynamic fingerprint of the user's most recently played tracks so Quick Picks
-  // automatically refreshes whenever the user plays new songs.
+  // Build a dynamic fingerprint of the user's last 5 played songs so Quick Picks
+  // automatically refreshes and pulls related tracks across all 5 recent plays.
   const recentHistorySeeds = React.useMemo(() => {
     const out: YouTubeTrack[] = [];
     const seen = new Set<string>();
     const add = (t?: YouTubeTrack | null) => {
-      if (!t?.videoId || seen.has(t.videoId)) return;
+      if (!t?.videoId || seen.has(t.videoId) || out.length >= 5) return;
       seen.add(t.videoId);
       out.push(t);
     };
     add(currentTrack);
-    for (const r of recentPlayedTracks.slice(0, 4)) {
+    for (const r of recentPlayedTracks.slice(0, 6)) {
       add(r);
+      if (out.length >= 5) break;
     }
     return out;
   }, [currentTrack, recentPlayedTracks]);
@@ -5065,45 +5097,91 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
   const recentHistoryCacheKey = React.useMemo(() => {
     if (recentHistorySeeds.length === 0) return 'All';
     return `All::${recentHistorySeeds
-      .slice(0, 3)
+      .slice(0, 5)
       .map((t) => t.videoId)
       .join('_')}`;
   }, [recentHistorySeeds]);
 
   useEffect(() => {
     const cacheKey = homeMood === 'All' ? recentHistoryCacheKey : homeMood;
-    if (moodTracksCache[cacheKey] && moodTracksCache[cacheKey].length > 0) {
+    if (moodTracksCache[cacheKey] && moodTracksCache[cacheKey].length >= 30) {
       setIsLoadingMood(false);
       return;
     }
     const chip = HOME_MOOD_CHIPS.find((c) => c.id === homeMood);
     if (!chip || !chip.query) return;
 
-    // For 'All', dynamically build search query from the user's last played songs (artist + title vibe)
-    let effectiveQuery = chip.query;
-    if (homeMood === 'All' && recentHistorySeeds.length > 0) {
-      const latest = recentHistorySeeds[0];
-      const second = recentHistorySeeds[1];
-      const primaryArtist = (latest.artist || '').split(/[,&•|]/)[0]?.trim() || '';
-      const secondArtist = (second?.artist || '').split(/[,&•|]/)[0]?.trim() || '';
-      const isValidArtist = (a: string) =>
-        a.length >= 3 && !/youtube|music artist|official|topic/i.test(a);
-
-      if (isValidArtist(primaryArtist) && isValidArtist(secondArtist) && primaryArtist.toLowerCase() !== secondArtist.toLowerCase()) {
-        effectiveQuery = `${primaryArtist} ${secondArtist} hit songs`;
-      } else if (isValidArtist(primaryArtist)) {
-        effectiveQuery = `${primaryArtist} best songs similar to ${latest.title}`;
-      } else if (latest.title) {
-        effectiveQuery = `${latest.title} similar songs`;
-      }
-    }
-
     const controller = new AbortController();
     setIsLoadingMood(true);
-    void searchYouTubeSongs(effectiveQuery, controller.signal)
-      .then((res) => {
-        if (!controller.signal.aborted && res.length > 0) {
-          setMoodTracksCache((prev) => ({ ...prev, [cacheKey]: res }));
+
+    // Build parallel queries: for 'All' with play history, query related songs for EACH of the last 5 played songs
+    const queries: string[] = [];
+    const seenQueries = new Set<string>();
+    const pushQuery = (q: string) => {
+      const clean = q.replace(/\s+/g, ' ').trim();
+      if (!clean) return;
+      const lower = clean.toLowerCase();
+      if (seenQueries.has(lower)) return;
+      seenQueries.add(lower);
+      queries.push(clean);
+    };
+
+    if (homeMood === 'All' && recentHistorySeeds.length > 0) {
+      recentHistorySeeds.slice(0, 5).forEach((seed, idx) => {
+        const cleanTitle = (seed.title || '')
+          .replace(/\(.*?\)|\[.*?\]/g, '')
+          .replace(/official\s*(music\s*)?video|full\s*video|lyric\s*video/gi, '')
+          .trim();
+        const primaryArtist = (seed.artist || '').split(/[,&•|]/)[0]?.trim() || '';
+        const isValidArtist =
+          primaryArtist.length >= 3 && !/youtube|music artist|official|topic/i.test(primaryArtist);
+
+        if (isValidArtist && cleanTitle) {
+          if (idx % 2 === 0) {
+            pushQuery(`${cleanTitle} ${primaryArtist} similar songs`);
+          } else {
+            pushQuery(`${primaryArtist} top hit songs ${cleanTitle}`);
+          }
+        } else if (isValidArtist) {
+          pushQuery(`${primaryArtist} hit melody songs`);
+        } else if (cleanTitle) {
+          pushQuery(`${cleanTitle} similar songs`);
+        }
+      });
+    } else {
+      pushQuery(chip.query);
+      pushQuery(`${chip.label} latest superhit hindi punjabi songs`);
+    }
+
+    if (queries.length === 0) {
+      pushQuery(chip.query);
+    }
+
+    void Promise.allSettled(queries.map((q) => searchYouTubeSongs(q, controller.signal)))
+      .then((outcomes) => {
+        if (controller.signal.aborted) return;
+        const buckets: YouTubeTrack[][] = [];
+        for (const outcome of outcomes) {
+          if (outcome.status === 'fulfilled' && outcome.value.length > 0) {
+            buckets.push(outcome.value);
+          }
+        }
+        if (buckets.length === 0) return;
+
+        // Round-robin interleave across all 5 seed buckets so every one of the last 5 played songs is represented
+        const merged: YouTubeTrack[] = [];
+        const seenIds = new Set<string>();
+        const maxBucketLen = Math.max(...buckets.map((b) => b.length));
+        for (let i = 0; i < maxBucketLen && merged.length < 48; i++) {
+          for (let b = 0; b < buckets.length && merged.length < 48; b++) {
+            const candidate = buckets[b][i];
+            if (!candidate?.videoId || seenIds.has(candidate.videoId)) continue;
+            seenIds.add(candidate.videoId);
+            merged.push(candidate);
+          }
+        }
+        if (merged.length > 0) {
+          setMoodTracksCache((prev) => ({ ...prev, [cacheKey]: merged }));
         }
       })
       .catch(() => {})
@@ -5754,10 +5832,10 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
       className={
         isMelodiesPage
           ? isTopPinnedSheet
-            ? 'ytm-opaque-dark fixed inset-0 top-0 z-[130] w-screen h-[100dvh] pb-0 flex flex-col overflow-hidden select-none transition-[background-image] duration-500'
+            ? 'ytm-opaque-dark fixed inset-0 top-0 z-[130] w-screen h-[100dvh] pb-0 flex flex-col overflow-hidden select-none'
             : isElevatedModalOpen
-              ? 'ytm-opaque-dark fixed inset-0 top-14 z-[130] w-full h-[calc(var(--stable-vh,100dvh)-3.5rem)] pb-[calc(3rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none transition-[background-image] duration-500'
-              : 'ytm-opaque-dark fixed inset-0 top-14 z-30 w-full h-[calc(var(--stable-vh,100dvh)-3.5rem)] pb-[calc(3rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none transition-[background-image] duration-500'
+              ? 'ytm-opaque-dark fixed inset-0 top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-[130] w-full h-[calc(var(--stable-vh,100dvh)-3.5rem-env(safe-area-inset-top,0px))] pb-[calc(3rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none'
+              : 'ytm-opaque-dark fixed inset-0 top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-30 w-full h-[calc(var(--stable-vh,100dvh)-3.5rem-env(safe-area-inset-top,0px))] pb-[calc(3rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none'
           : 'fixed -top-[9999px] -left-[9999px] w-px h-px overflow-hidden opacity-0 pointer-events-none'
       }
     >
@@ -5770,7 +5848,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
             backgroundImage: dynamicTopBarDarkGradient,
             borderColor: 'var(--ytm-border)',
           }}
-          className="shrink-0 z-40 border-b transition-colors duration-300"
+          className="shrink-0 z-40 border-b"
         >
           <header className="ytm-header-bare h-14 sm:h-16 px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
             {/* Full-Width Search Trigger Bar -> Opens Full-Screen 3-Stage Search Overlay */}
@@ -5970,7 +6048,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
         {isMelodiesPage && (
           <main
             style={{ backgroundColor: 'transparent', color: 'var(--ytm-text)' }}
-            className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden px-3 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-4 sm:pb-6 space-y-6"
+            className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-4 sm:pb-6 space-y-6"
           >
             {/* ==================== VIEW A: HOME PAGE ==================== */}
             {ytmView !== 'search' && (
@@ -6126,7 +6204,9 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                         className="text-[11px] font-semibold uppercase tracking-wider truncate"
                       >
                         {homeMood === 'All' && recentHistorySeeds.length > 0
-                          ? `Based on "${recentHistorySeeds[0].title}" & recent plays`
+                          ? recentHistorySeeds.length > 1
+                            ? `Based on your last ${recentHistorySeeds.length} played songs`
+                            : `Based on "${recentHistorySeeds[0].title}" & recent plays`
                           : 'Start radio from a song'}
                       </p>
                       <h2
@@ -6393,8 +6473,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
           }
           className={
             isMelodiesPage && isNowPlayingOpen
-              ? 'ytm-opaque-dark fixed inset-0 z-[130] w-screen h-[var(--stable-vh,100dvh)] pt-[max(0.5rem,env(safe-area-inset-top,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden transition-[opacity,transform,background-image] duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] opacity-100 translate-y-0 pointer-events-auto will-change-[opacity,transform]'
-              : 'fixed -top-[9999px] -left-[9999px] w-px h-px opacity-0 translate-y-6 pointer-events-none overflow-hidden z-[-1] transition-all duration-300 ease-[cubic-bezier(0.32,0.72,0,1)]'
+              ? 'ytm-opaque-dark fixed inset-0 z-[130] w-screen h-[var(--stable-vh,100dvh)] pt-[max(0.5rem,env(safe-area-inset-top,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden opacity-100 pointer-events-auto liquid-sheet-in'
+              : 'fixed -top-[9999px] -left-[9999px] w-px h-px opacity-0 pointer-events-none overflow-hidden z-[-1]'
           }
         >
           {/* Single Continuous Full-Screen Player Container */}
@@ -6438,7 +6518,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                         backgroundColor: 'var(--ytm-surface)',
                         borderColor: 'var(--ytm-border)',
                       }}
-                      className="flex items-center backdrop-blur-md border rounded-full p-1 shadow-lg"
+                      className="flex items-center border rounded-full p-1 shadow-lg"
                     >
                       <button
                         type="button"
@@ -6720,7 +6800,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                         borderColor: 'var(--ytm-border)',
                         color: 'var(--ytm-text)',
                       }}
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer active:scale-90 transition-all"
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
                       title="Favorite song"
                       aria-label="Favorite song"
                     >
@@ -6740,7 +6820,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
                         borderColor: 'var(--ytm-border)',
                         color: 'var(--ytm-text)',
                       }}
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border backdrop-blur-md flex items-center justify-center cursor-pointer active:scale-90 transition-all"
+                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
                       title="Add to playlist"
                       aria-label="Add to playlist"
                     >
@@ -8296,4 +8376,4 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = ({
       />
     </div>
   );
-};
+});

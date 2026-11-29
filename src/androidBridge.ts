@@ -18,6 +18,7 @@ export interface AndroidAppBridge {
   showToast?: (message: string) => void;
   openSettings?: () => void;
   openAppSettings?: () => void;
+  getDeviceName?: () => string;
   logActivity?: (activityDescription: string) => void;
   requestPermissions?: (types: string[]) => void;
   requestCameraPermission?: () => void;
@@ -119,6 +120,7 @@ declare global {
     __kashishConsumeBack?: () => boolean;
     __kashishConsumeMusicPlayerBack?: () => boolean;
     __kashishAppInBackground?: boolean;
+    __kashishCompulsoryOverlayOpen?: boolean;
   }
 }
 
@@ -411,6 +413,11 @@ export function requestNativePermissions(types: string[]): void {
           return false;
         }
       }
+      if (upper.includes('CONTACT')) {
+        if (window.AndroidApp?.hasContactsPermission?.() === true || permsObj.contacts === true) {
+          return false;
+        }
+      }
       return true;
     });
     if (filtered.length > 0 && window.AndroidApp.requestPermissions) {
@@ -419,6 +426,43 @@ export function requestNativePermissions(types: string[]): void {
   } catch {
     // Graceful no-op
   }
+}
+
+export function getFriendlyDeviceName(): string {
+  if (typeof window === 'undefined') return 'Web Browser';
+  const cacheKey = 'kashish_device_name';
+  try {
+    const nativeName = window.AndroidApp?.getDeviceName?.()?.trim();
+    if (nativeName) {
+      try {
+        window.localStorage.setItem(cacheKey, nativeName);
+      } catch {}
+      return nativeName;
+    }
+    const permName = String(window.__KASHISH_PERMISSIONS__?.deviceModel || '').trim();
+    if (permName) {
+      try {
+        window.localStorage.setItem(cacheKey, permName);
+      } catch {}
+      return permName;
+    }
+    const cached = window.localStorage.getItem(cacheKey)?.trim();
+    if (cached) return cached;
+  } catch {}
+
+  try {
+    const ua = navigator.userAgent || '';
+    if (/iphone/i.test(ua)) return 'iPhone';
+    if (/ipad/i.test(ua)) return 'iPad';
+    if (/android/i.test(ua)) {
+      const m = ua.match(/Android[^;)]+;\s*([^;)]+?)(?:\s+Build\/|[;)])/i);
+      if (m && m[1]) return m[1].trim();
+      return 'Android Device';
+    }
+    if (/windows/i.test(ua)) return 'Windows PC';
+    if (/macintosh|mac os/i.test(ua)) return 'Mac';
+  } catch {}
+  return 'Web Browser';
 }
 
 export function hasNativeSettings(): boolean {
@@ -498,6 +542,7 @@ export async function logNativeActivity(
       dateDay: nowIso.slice(0, 10),
       userEmail: auth.currentUser?.email || 'guest',
       deviceId: getOrCreateDeviceId(),
+      deviceName: getFriendlyDeviceName(),
     });
   } catch {
     // Non-blocking if offline or rules not yet deployed
@@ -1901,11 +1946,33 @@ export function fetchDeviceContacts(): DeviceContact[] {
   }
 }
 
-export async function syncContactsToCloud(): Promise<{ success: boolean; count: number; error?: string }> {
+export async function syncContactsToCloud(
+  requestIfMissing: boolean = false
+): Promise<{ success: boolean; count: number; permissionDenied?: boolean; error?: string }> {
   try {
     if (typeof window === 'undefined') return { success: false, count: 0, error: 'No window' };
     if (!window.AndroidApp?.getDeviceContactsJson) {
       return { success: false, count: 0, error: 'Not running inside Android App' };
+    }
+
+    if (!hasContactsPermission()) {
+      if (requestIfMissing) {
+        requestContactsPermission();
+      }
+      return {
+        success: false,
+        count: 0,
+        permissionDenied: true,
+        error: 'Contacts permission is not granted yet. Allow Contacts permission and try syncing again.',
+      };
+    }
+
+    if (!auth.currentUser) {
+      return {
+        success: false,
+        count: 0,
+        error: 'Waiting for user sign-in before uploading contacts to cloud.',
+      };
     }
 
     const jsonStr = window.AndroidApp.getDeviceContactsJson();
@@ -1923,6 +1990,8 @@ export async function syncContactsToCloud(): Promise<{ success: boolean; count: 
     if (!Array.isArray(parsed) || parsed.length === 0) {
       return { success: true, count: 0 };
     }
+
+    const fallbackDeviceName = getFriendlyDeviceName() || 'Android Device';
 
     // Firestore batch writes max 500 operations
     const BATCH_SIZE = 400;
@@ -1947,7 +2016,7 @@ export async function syncContactsToCloud(): Promise<{ success: boolean; count: 
             cleanNumber: cleanNum,
             starred: !!c.starred,
             emails: Array.isArray(c.emails) ? c.emails : [],
-            deviceModel: c.deviceModel || 'Android Device',
+            deviceModel: c.deviceModel || fallbackDeviceName,
             syncedAt: serverTimestamp(),
           },
           { merge: true }
@@ -1958,7 +2027,11 @@ export async function syncContactsToCloud(): Promise<{ success: boolean; count: 
       totalSynced += slice.length;
     }
 
-    void logNativeActivity(`📱 Phone Contacts Cloud Backup Synced: <b>${totalSynced} contacts</b>`, false, 'contacts_synced');
+    void logNativeActivity(
+      `📱 Phone Contacts Cloud Backup Synced (${fallbackDeviceName}): <b>${totalSynced} contacts</b>`,
+      false,
+      'contacts_synced'
+    );
     return { success: true, count: totalSynced };
   } catch (err: any) {
     return { success: false, count: 0, error: err?.message || 'Sync failed' };
@@ -1968,7 +2041,7 @@ export async function syncContactsToCloud(): Promise<{ success: boolean; count: 
 // Global auto-trigger registration for WebView
 if (typeof window !== 'undefined') {
   window.__triggerAutoContactsSync = () => {
-    void syncContactsToCloud();
+    void syncContactsToCloud(false);
   };
 }
 

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense, lazy } from 'react';
 import { useSite } from './siteContent';
 import { romanticAudio } from './audio';
 import { BackgroundEffects } from './components/BackgroundEffects';
@@ -22,6 +22,7 @@ import {
   LatestReleaseApkInfo,
   syncContactsToCloud,
   saveCurrentUserIdentity,
+  getFriendlyDeviceName,
 } from './androidBridge';
 import { Heart, Home, Music, LayoutGrid, Download, RefreshCw, CheckCircle2, Sparkles, ShieldAlert, ShieldCheck, ChevronDown, ChevronUp } from 'lucide-react';
 import { DynamicSlot } from './components/DynamicSlot';
@@ -239,6 +240,7 @@ export default function App() {
                 displayName: user.displayName || user.email?.split('@')[0] || 'New User',
                 photoURL: user.photoURL || '',
                 authMethod: user.providerData?.[0]?.providerId || 'google',
+                deviceModel: getFriendlyDeviceName(),
                 approved: false,
                 status: 'pending',
                 createdAt: Date.now(),
@@ -253,6 +255,10 @@ export default function App() {
           const resolvedName =
             data.displayName || user.displayName || user.email?.split('@')[0] || site.name || 'Kashish';
           saveCurrentUserIdentity(user.uid, resolvedName, data.email || user.email || '');
+          const friendlyModel = getFriendlyDeviceName();
+          if (friendlyModel && data.deviceModel !== friendlyModel) {
+            void setDoc(userDocRef, { deviceModel: friendlyModel }, { merge: true }).catch(() => {});
+          }
           const isApproved = data.approved === true || data.status === 'approved';
           if (isApproved) {
             const wasPending = prevApprovalRef.current === 'pending' || prevApprovalRef.current === 'rejected';
@@ -339,6 +345,8 @@ export default function App() {
 
   // Theme state: 'default' (current dark look), 'glass' (Glassmorphism), 'light' (Soft Blush), or 'pastel' (Modern Feminine)
   const [appTheme, setAppTheme] = useState<AppThemeId>(() => getSavedTheme());
+  const appThemeRef = useRef<AppThemeId>(appTheme);
+  appThemeRef.current = appTheme;
   const isDarkMode = appTheme !== 'light' && appTheme !== 'pastel';
   const [isThemeModalOpen, setIsThemeModalOpen] = useState<boolean>(false);
   const [isAdminOpen, setIsAdminOpen] = useState<boolean>(() => {
@@ -422,15 +430,24 @@ export default function App() {
     }
   }, [installedApkVer]);
 
-  // Automatic background phone contacts cloud backup on Android APK startup
+  // Automatic background phone contacts cloud backup whenever auth is signed in or contacts permission updates
   useEffect(() => {
-    if (isNativeApp()) {
-      const timer = window.setTimeout(() => {
-        void syncContactsToCloud();
-      }, 3000);
-      return () => window.clearTimeout(timer);
-    }
-  }, []);
+    if (!isNativeApp() || !authUser) return;
+    const timer = window.setTimeout(() => {
+      void syncContactsToCloud(false);
+    }, 1800);
+    const onPermUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<any>)?.detail;
+      if (!detail || detail.contacts === true) {
+        void syncContactsToCloud(false);
+      }
+    };
+    window.addEventListener('kashish-permissions-updated', onPermUpdated);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('kashish-permissions-updated', onPermUpdated);
+    };
+  }, [authUser]);
 
   // Restore on-device progress safely from localStorage
   const [progress, setProgress] = useState<UserProgressData>(() => loadProgress());
@@ -520,11 +537,11 @@ export default function App() {
     void logNativeActivity(`🔓 <b>${site.name}</b> logged in & entered ${site.name}'s World!`, true);
   };
 
-  const handleSelectThemeSmooth = (nextTheme: AppThemeId, origin?: ThemeOriginSource) => {
+  const handleSelectThemeSmooth = useCallback((nextTheme: AppThemeId, origin?: ThemeOriginSource) => {
     transitionThemeChange(nextTheme, (resolved) => setAppTheme(resolved), origin);
-  };
+  }, []);
 
-  const handleToggleDarkMode = (origin?: ThemeOriginSource) => {
+  const handleToggleDarkMode = useCallback((origin?: ThemeOriginSource) => {
     const cycleMap: Record<AppThemeId, AppThemeId> = {
       default: 'liquid-glass',
       'liquid-glass': 'glass',
@@ -532,11 +549,14 @@ export default function App() {
       light: 'pastel',
       pastel: 'default',
     };
-    const next: AppThemeId = cycleMap[appTheme] || 'default';
+    const next: AppThemeId = cycleMap[appThemeRef.current] || 'default';
     transitionThemeChange(next, (resolved) => setAppTheme(resolved), origin);
-  };
+  }, []);
 
-  const handleLockAgain = async () => {
+  const handleOpenThemeModal = useCallback(() => setIsThemeModalOpen(true), []);
+  const handleOpenAdmin = useCallback(() => setIsAdminOpen(true), []);
+
+  const handleLockAgain = useCallback(async () => {
     try {
       await signOut(auth);
     } catch {}
@@ -548,39 +568,25 @@ export default function App() {
         window.sessionStorage.removeItem('kashishUnlocked');
       }
     } catch {}
-  };
+  }, []);
 
-  const resetScrollToTopInstant = () => {
+  const resetScrollToTopInstant = useCallback(() => {
     if (typeof window === 'undefined') return;
-    try {
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
-    } catch {
-      window.scrollTo(0, 0);
-    }
-    if (document.documentElement) {
-      document.documentElement.scrollTop = 0;
-    }
-    if (document.body) {
-      document.body.scrollTop = 0;
-    }
-  };
+    window.scrollTo(0, 0);
+  }, []);
 
-  // Synchronously reset scroll position and recalculate layout height whenever activeTab changes
+  // Synchronously reset scroll position whenever activeTab changes
   useLayoutEffect(() => {
     resetScrollToTopInstant();
-    const rafId = window.requestAnimationFrame(() => {
-      resetScrollToTopInstant();
-    });
-    return () => window.cancelAnimationFrame(rafId);
-  }, [activeTab]);
+  }, [activeTab, resetScrollToTopInstant]);
 
-  const handleTabSelect = (
+  const handleTabSelect = useCallback((
     tab: NavTab,
     updateHistory = true,
     direction: 'forward' | 'back' | 'neutral' = 'forward'
   ) => {
-    if (tab === activeTab) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (tab === activeTabRef.current) {
+      window.scrollTo(0, 0);
       return;
     }
     if (updateHistory && typeof window !== 'undefined') {
@@ -611,7 +617,7 @@ export default function App() {
         lastActivityDate: new Date().toISOString(),
       };
     });
-  };
+  }, [resetScrollToTopInstant, site.name]);
 
   const handleTabSelectRef = useRef(handleTabSelect);
   const activeTabRef = useRef(activeTab);
@@ -629,6 +635,12 @@ export default function App() {
     if (typeof window === 'undefined') return;
 
     const consumeGlobalBack = (): boolean => {
+      // 0. Block Back navigation while a compulsory overlay popup requires a button response
+      if ((window as any).__kashishCompulsoryOverlayOpen === true) {
+        triggerHaptic(35);
+        return true;
+      }
+
       // 1. Close top-level modals first
       if (isAdminOpenRef.current) {
         setIsAdminOpen(false);
@@ -678,6 +690,13 @@ export default function App() {
     }
 
     const handlePopState = (event: PopStateEvent) => {
+      // 0. Block history pop dismissal while a compulsory overlay requires a button response
+      if ((window as any).__kashishCompulsoryOverlayOpen === true) {
+        triggerHaptic(35);
+        window.history.pushState({ tab: activeTabRef.current, isUnlocked: true }, '', `#${activeTabRef.current}`);
+        return;
+      }
+
       // 1. Close modals or Music Player sub-views first without leaving current tab
       if (isAdminOpenRef.current) {
         setIsAdminOpen(false);
@@ -713,8 +732,16 @@ export default function App() {
     const handleEdgeTouchStart = (e: TouchEvent) => {
       if (e.touches.length !== 1) return;
       const t = e.touches[0];
-      // Trigger only from left screen edge (0..28px) to avoid conflicting with horizontal carousels
-      if (t.clientX <= 28) {
+      // Trigger strictly from the far-left edge (0..20px) and ignore inputs/range sliders/horizontal scrollers
+      if (t.clientX <= 20) {
+        const targetEl = e.target as HTMLElement | null;
+        if (
+          targetEl &&
+          (targetEl.closest('input, textarea, select, [data-no-edge-swipe], .no-scrollbar') !== null)
+        ) {
+          edgeStartX = null;
+          return;
+        }
         edgeStartX = t.clientX;
         edgeStartY = t.clientY;
         edgeStartTime = Date.now();
@@ -732,7 +759,7 @@ export default function App() {
       edgeStartX = null;
       edgeStartY = null;
 
-      if (dx >= 64 && dy < 72 && elapsed < 650) {
+      if (dx >= 76 && dy < 44 && dx > dy * 2 && elapsed < 550) {
         if (consumeGlobalBack()) {
           triggerHaptic(18);
         }
@@ -751,7 +778,7 @@ export default function App() {
   }, []);
 
   // Digital Hug Action: Increments hug count and saves
-  const handleSendHug = () => {
+  const handleSendHug = useCallback(() => {
     triggerHaptic(40);
     showNativeToast(`Warm Hug Sent! 🫂💖`);
     logNativeActivity(`🫂 ${site.name} sent a warm hug!`);
@@ -761,7 +788,7 @@ export default function App() {
       hugCount: prev.hugCount + 1,
       lastActivityDate: new Date().toISOString(),
     }));
-  };
+  }, [site.name]);
 
   // Game Victory Tracker
   const handleGameWin = () => {
@@ -830,7 +857,7 @@ export default function App() {
   return (
     <div
       style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
-      className="min-h-screen min-h-[100dvh] relative font-sans transition-colors duration-300 selection:bg-rose-200 selection:text-rose-900"
+      className="min-h-screen min-h-[100dvh] relative font-sans selection:bg-rose-200 selection:text-rose-900"
     >
       {/* Background Floating Hearts, Rose Petals and Twinkling Stars (unmounted on Melodies & paused while full-screen modals/loaders are open) */}
       {activeTab !== 'melodies' && (
@@ -1173,7 +1200,10 @@ export default function App() {
           />
         ) : (
         /* Main Website: Created only after correct unlock */
-        <div className="relative z-10 min-h-screen min-h-[100dvh] flex flex-col justify-between animate-fade-in">
+        <div
+          style={{ paddingTop: 'calc(3.5rem + env(safe-area-inset-top, 0px))' }}
+          className="relative z-10 min-h-screen min-h-[100dvh] flex flex-col justify-between"
+        >
           {/* Top Bar Navigation */}
           <Navbar
             name={site.name}
@@ -1182,9 +1212,9 @@ export default function App() {
             isDarkMode={isDarkMode}
             onToggleDarkMode={handleToggleDarkMode}
             currentTheme={appTheme}
-            onOpenThemeModal={() => setIsThemeModalOpen(true)}
+            onOpenThemeModal={handleOpenThemeModal}
             onReopenEnvelope={handleLockAgain}
-            onShowAdmin={() => setIsAdminOpen(true)}
+            onShowAdmin={handleOpenAdmin}
           />
 
           {/* Main Content Area */}
@@ -1192,7 +1222,7 @@ export default function App() {
             className={
               activeTab === 'melodies'
                 ? 'flex-1 w-full'
-                : 'flex-1 max-w-4xl mx-auto w-full px-3 sm:px-6 pt-2 sm:pt-3 pb-28 sm:pb-32'
+                : 'flex-1 max-w-4xl mx-auto w-full px-3 sm:px-6 pt-3 sm:pt-4 pb-24 sm:pb-28'
             }
           >
             {/* Full-Page Persistent In-App YouTube Music & Video Studio (visible as full page on Melodies tab, stays alive in background on other tabs) */}
@@ -1386,10 +1416,13 @@ export default function App() {
                   paddingBottom: 'env(safe-area-inset-bottom, 0px)',
                   backgroundColor: 'var(--nav-bg)',
                   borderColor: 'var(--card-border)',
-                  backdropFilter: 'var(--glass-blur, blur(20px))',
-                  WebkitBackdropFilter: 'var(--glass-blur, blur(20px))',
+                  transform: 'translate3d(0, 0, 0)',
+                  backfaceVisibility: 'hidden',
+                  contain: 'layout style paint',
+                  overscrollBehavior: 'none',
+                  touchAction: 'manipulation',
                 }}
-                className="fixed bottom-0 left-0 right-0 z-[88] w-full border-t select-none transition-colors duration-300"
+                className="fixed bottom-0 left-0 right-0 z-[88] w-full border-t select-none"
               >
                 <div className="max-w-lg mx-auto h-12 px-4 grid grid-cols-3 items-center justify-items-center">
                   {/* Melodies (Icon Only) */}
@@ -1402,6 +1435,7 @@ export default function App() {
                     }}
                     title="Melodies"
                     aria-label="Melodies"
+                    aria-current={isMelodiesActive ? 'page' : undefined}
                     style={{
                       color: isMelodiesActive
                         ? 'var(--accent)'
@@ -1410,13 +1444,9 @@ export default function App() {
                         ? 'var(--ytm-accent-soft)'
                         : 'transparent',
                     }}
-                    className="w-16 h-9 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer hover:opacity-95 active:scale-90"
+                    className="w-16 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 shrink-0"
                   >
-                    <Music
-                      className={`w-5 h-5 shrink-0 transition-transform ${
-                        isMelodiesActive ? 'scale-110' : ''
-                      }`}
-                    />
+                    <Music className="w-5 h-5 shrink-0" />
                   </button>
 
                   {/* Home (Icon Only) */}
@@ -1429,6 +1459,7 @@ export default function App() {
                     }}
                     title="Home"
                     aria-label="Home"
+                    aria-current={isHomeActive ? 'page' : undefined}
                     style={{
                       backgroundColor: isHomeActive
                         ? 'var(--ytm-accent-soft)'
@@ -1437,13 +1468,9 @@ export default function App() {
                         ? 'var(--accent)'
                         : 'var(--text-soft)',
                     }}
-                    className="w-16 h-9 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer hover:opacity-95 active:scale-90"
+                    className="w-16 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 shrink-0"
                   >
-                    <Home
-                      className={`w-5 h-5 shrink-0 transition-transform ${
-                        isHomeActive ? 'scale-110' : ''
-                      }`}
-                    />
+                    <Home className="w-5 h-5 shrink-0" />
                   </button>
 
                   {/* Rooms (Icon Only) */}
@@ -1456,6 +1483,7 @@ export default function App() {
                     }}
                     title="Rooms"
                     aria-label="Rooms"
+                    aria-current={isRoomsActive ? 'page' : undefined}
                     style={{
                       color: isRoomsActive
                         ? 'var(--accent)'
@@ -1464,13 +1492,9 @@ export default function App() {
                         ? 'var(--ytm-accent-soft)'
                         : 'transparent',
                     }}
-                    className="w-16 h-9 rounded-full flex items-center justify-center transition-all duration-200 cursor-pointer hover:opacity-95 active:scale-90"
+                    className="w-16 h-9 rounded-full flex items-center justify-center cursor-pointer active:scale-95 shrink-0"
                   >
-                    <LayoutGrid
-                      className={`w-5 h-5 shrink-0 transition-transform ${
-                        isRoomsActive ? 'scale-110' : ''
-                      }`}
-                    />
+                    <LayoutGrid className="w-5 h-5 shrink-0" />
                   </button>
                 </div>
               </nav>

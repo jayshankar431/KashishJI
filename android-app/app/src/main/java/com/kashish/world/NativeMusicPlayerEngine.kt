@@ -260,12 +260,12 @@ object NativeMusicPlayerEngine {
                     if (!isAppInBackground) {
                         emitStateToWebView("playing")
                     }
-                    mainHandler.postDelayed(this, 600L)
+                    mainHandler.postDelayed(this, 1000L)
                 }
             }
         }
         positionSyncRunnable = runnable
-        mainHandler.postDelayed(runnable, 600L)
+        mainHandler.postDelayed(runnable, 1000L)
     }
 
     private fun stopForegroundPositionTicker() {
@@ -548,16 +548,19 @@ object NativeMusicPlayerEngine {
         eqBassDb = bassDb.coerceIn(-12, 12)
         eqMidDb = midDb.coerceIn(-12, 12)
         eqTrebleDb = trebleDb.coerceIn(-12, 12)
-        eqPresetName = presetName.ifBlank { "Custom" }
+        val isFlat = eqBassDb == 0 && eqMidDb == 0 && eqTrebleDb == 0
+        eqPresetName = if (isFlat) "Flat" else presetName.ifBlank { "Custom" }
 
-        // Apply to global output mix for YouTube IFrame / Video mode
-        CallAndOverlayHelper.applyEqualizerSettings(context, eqBassDb, eqMidDb, eqTrebleDb, eqPresetName)
-
-        // Apply directly to ExoPlayer's real hardware audioSessionId for maximum audible DSP quality
         mainHandler.post {
-            val sessionId = exoPlayer?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
+            val player = exoPlayer
+            val sessionId = player?.audioSessionId ?: C.AUDIO_SESSION_ID_UNSET
             if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0) {
+                // Release global session-0 DSP so ExoPlayer per-session EQ never stacks double BassBoost
+                CallAndOverlayHelper.releaseGlobalEqualizer()
                 attachEqualizerToSession(sessionId)
+            } else {
+                // WebView / YouTube IFrame mode: use global session-0 DSP (and release if Flat)
+                CallAndOverlayHelper.applyEqualizerSettings(context, eqBassDb, eqMidDb, eqTrebleDb, eqPresetName)
             }
         }
     }
@@ -567,6 +570,11 @@ object NativeMusicPlayerEngine {
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
 
         val isFlat = eqBassDb == 0 && eqMidDb == 0 && eqTrebleDb == 0
+        if (isFlat) {
+            releaseSessionEffects()
+            CallAndOverlayHelper.releaseGlobalEqualizer()
+            return
+        }
 
         if (attachedAudioSessionId != sessionId) {
             releaseSessionEffects()
@@ -576,21 +584,11 @@ object NativeMusicPlayerEngine {
             } catch (e: Exception) {
                 Log.w(TAG, "Session Equalizer init note: ${e.message}")
             }
-            try {
-                sessionBassBoost = BassBoost(100, sessionId)
-            } catch (e: Exception) {
-                Log.w(TAG, "Session BassBoost init note: ${e.message}")
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                try {
-                    sessionLoudness = LoudnessEnhancer(sessionId)
-                } catch (_: Exception) {}
-            }
         }
 
         try {
             sessionEqualizer?.let { eq ->
-                eq.enabled = !isFlat
+                eq.enabled = true
                 val numBands = eq.numberOfBands.toInt()
                 val range = eq.bandLevelRange
                 val minMb = if (range != null && range.size >= 2) range[0].toInt() else -1200
@@ -612,31 +610,43 @@ object NativeMusicPlayerEngine {
         }
 
         try {
-            sessionBassBoost?.let { bb ->
-                if (bb.strengthSupported) {
-                    if (eqBassDb > 0) {
+            if (eqBassDb > 0) {
+                if (sessionBassBoost == null) {
+                    sessionBassBoost = BassBoost(100, sessionId)
+                }
+                sessionBassBoost?.let { bb ->
+                    if (bb.strengthSupported) {
                         bb.enabled = true
                         val strength = ((eqBassDb.toFloat() / 12f) * 1000f).toInt().coerceIn(0, 1000).toShort()
                         bb.setStrength(strength)
-                    } else {
-                        bb.setStrength(0.toShort())
-                        bb.enabled = false
                     }
                 }
+            } else {
+                try {
+                    sessionBassBoost?.setStrength(0.toShort())
+                    sessionBassBoost?.enabled = false
+                    sessionBassBoost?.release()
+                } catch (_: Exception) {}
+                sessionBassBoost = null
             }
         } catch (_: Exception) {}
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                sessionLoudness?.let { le ->
-                    val boostMb = (maxOf(eqBassDb, eqMidDb, eqTrebleDb).coerceAtLeast(0) * 45).coerceIn(0, 600)
-                    if (boostMb > 0 && !isFlat) {
-                        le.setTargetGain(boostMb)
-                        le.enabled = true
-                    } else {
-                        le.setTargetGain(0)
-                        le.enabled = false
+                val boostMb = (maxOf(eqBassDb, eqMidDb, eqTrebleDb).coerceAtLeast(0) * 45).coerceIn(0, 600)
+                if (boostMb > 0) {
+                    if (sessionLoudness == null) {
+                        sessionLoudness = LoudnessEnhancer(sessionId)
                     }
+                    sessionLoudness?.setTargetGain(boostMb)
+                    sessionLoudness?.enabled = true
+                } else {
+                    try {
+                        sessionLoudness?.setTargetGain(0)
+                        sessionLoudness?.enabled = false
+                        sessionLoudness?.release()
+                    } catch (_: Exception) {}
+                    sessionLoudness = null
                 }
             }
         } catch (_: Exception) {}
@@ -644,9 +654,22 @@ object NativeMusicPlayerEngine {
 
     @Synchronized
     private fun releaseSessionEffects() {
-        try { sessionEqualizer?.release() } catch (_: Exception) {}
-        try { sessionBassBoost?.release() } catch (_: Exception) {}
-        try { sessionLoudness?.release() } catch (_: Exception) {}
+        try {
+            sessionEqualizer?.enabled = false
+            sessionEqualizer?.release()
+        } catch (_: Exception) {}
+        try {
+            sessionBassBoost?.setStrength(0.toShort())
+            sessionBassBoost?.enabled = false
+            sessionBassBoost?.release()
+        } catch (_: Exception) {}
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                sessionLoudness?.setTargetGain(0)
+                sessionLoudness?.enabled = false
+                sessionLoudness?.release()
+            }
+        } catch (_: Exception) {}
         sessionEqualizer = null
         sessionBassBoost = null
         sessionLoudness = null

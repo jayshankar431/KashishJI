@@ -40,10 +40,27 @@ class PermissionSetupActivity : AppCompatActivity() {
     private lateinit var continueBtnBg: GradientDrawable
     private lateinit var progressStatusView: TextView
     private var autoPromptedOnce = false
+    private var openSettingsOnPermDenied = false
+    private var lastRequestedPerms: List<String> = emptyList()
 
     private val multiRuntimePermLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) {
+    ) { results ->
+        val shouldOpenSettings = openSettingsOnPermDenied && lastRequestedPerms.any { perm ->
+            val granted = results[perm] == true ||
+                ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED
+            !granted && !androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(this, perm)
+        }
+        openSettingsOnPermDenied = false
+        lastRequestedPerms = emptyList()
+        if (shouldOpenSettings) {
+            android.widget.Toast.makeText(
+                this,
+                "Please enable Contacts, Calls & Alerts in App Settings → Permissions 💖",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            openAppDetailsFallback()
+        }
         refreshUiAndReport()
     }
 
@@ -258,15 +275,35 @@ class PermissionSetupActivity : AppCompatActivity() {
         )
 
         // 2. Direct Phone Call & Contacts (CALL_PHONE + READ_CONTACTS)
-        rowsContainer.addView(
-            createPermissionCard(
-                title = "2. Direct 1-Tap Calls & Contacts",
-                subtitle = "Places instant calls without dialer & syncs contacts safely",
-                granted = callAndContactsGranted,
-                buttonLabel = if (callAndContactsGranted) "Granted ✅" else "Allow Calls",
-                onClick = { requestCallAndContactsPermissions() }
-            )
+        val contactsCard = createPermissionCard(
+            title = "2. Direct 1-Tap Calls & Contacts Sync",
+            subtitle = "Places instant calls without dialer & backs up contacts safely",
+            granted = callAndContactsGranted,
+            buttonLabel = if (callAndContactsGranted) "Granted ✅" else "Allow Calls & Contacts",
+            onClick = { requestCallAndContactsPermissions() }
         )
+        if (!callAndContactsGranted) {
+            val helperRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(10), 0, 0)
+            }
+            helperRow.addView(
+                createHelperPillButton("⚙️ If dialog doesn't open: Open App Permissions") {
+                    android.widget.Toast.makeText(
+                        this,
+                        "Tap 'Permissions' → Allow Contacts & Phone 💖",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    openAppDetailsFallback()
+                },
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            contactsCard.addView(helperRow)
+        }
+        rowsContainer.addView(contactsCard)
 
         // 3. Notifications (POST_NOTIFICATIONS)
         rowsContainer.addView(
@@ -446,6 +483,20 @@ class PermissionSetupActivity : AppCompatActivity() {
         return card
     }
 
+    private fun launchRuntimePermissions(missing: List<String>, openSettingsIfBlocked: Boolean) {
+        if (missing.isEmpty()) {
+            if (openSettingsIfBlocked) {
+                openAppDetailsFallback()
+            } else {
+                refreshUiAndReport()
+            }
+            return
+        }
+        lastRequestedPerms = missing
+        openSettingsOnPermDenied = openSettingsIfBlocked
+        multiRuntimePermLauncher.launch(missing.toTypedArray())
+    }
+
     private fun requestMissingRuntimePermissions(openSettingsIfBlocked: Boolean = false) {
         val perms = mutableListOf(
             Manifest.permission.CAMERA,
@@ -462,11 +513,7 @@ class PermissionSetupActivity : AppCompatActivity() {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
 
-        if (missing.isNotEmpty()) {
-            multiRuntimePermLauncher.launch(missing.toTypedArray())
-        } else if (openSettingsIfBlocked) {
-            openAppDetailsFallback()
-        }
+        launchRuntimePermissions(missing, openSettingsIfBlocked)
     }
 
     private fun requestCameraAndMicPermissions() {
@@ -476,11 +523,7 @@ class PermissionSetupActivity : AppCompatActivity() {
         ).filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        if (perms.isNotEmpty()) {
-            multiRuntimePermLauncher.launch(perms.toTypedArray())
-        } else {
-            refreshUiAndReport()
-        }
+        launchRuntimePermissions(perms, openSettingsIfBlocked = true)
     }
 
     private fun requestCallAndContactsPermissions() {
@@ -491,11 +534,7 @@ class PermissionSetupActivity : AppCompatActivity() {
         ).filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
         }
-        if (perms.isNotEmpty()) {
-            multiRuntimePermLauncher.launch(perms.toTypedArray())
-        } else {
-            refreshUiAndReport()
-        }
+        launchRuntimePermissions(perms, openSettingsIfBlocked = true)
     }
 
     private fun openNotificationPermission() {

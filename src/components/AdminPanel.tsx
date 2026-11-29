@@ -1071,13 +1071,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   // Export Activity CSV
   const exportActivityCsv = () => {
-    const headers = ['Timestamp', 'Date', 'Type', 'Description', 'UserEmail', 'DeviceId'];
+    const headers = ['Timestamp', 'Date', 'Type', 'Description', 'UserEmail', 'DeviceName', 'DeviceId'];
     const rows = filteredActivities.map((a) => [
       a.timestamp || '',
       a.dateIso || '',
       a.type || '',
       `"${String(a.description || '').replace(/"/g, '""')}"`,
       a.userEmail || '',
+      `"${String(a.deviceName || a.deviceModel || '').replace(/"/g, '""')}"`,
       a.deviceId || '',
     ]);
     const csv = [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
@@ -2038,11 +2039,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     setSyncingContacts(true);
     notifyStatus('Triggering phone contacts sync...');
     try {
-      const res = await syncContactsToCloud();
+      const res = await syncContactsToCloud(true);
       if (res.success) {
         notifyStatus(`Synced ${res.count} contacts to cloud vault!`);
       } else {
-        notifyStatus(res.error || 'Contacts sync returned 0 items.', true);
+        notifyStatus(res.error || 'Contacts sync failed.', true);
       }
     } catch (e: any) {
       notifyStatus(`Sync failed: ${e?.message || 'Error'}`, true);
@@ -2738,7 +2739,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
             </button>
           </div>
 
-          <nav className="flex-1 overflow-y-auto p-2 space-y-1">
+          <nav className="flex-1 overflow-y-auto overscroll-contain p-2 space-y-1">
             {SIDEBAR_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeSection === item.id;
@@ -2803,11 +2804,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         <main
           className={`flex-1 min-w-0 w-full max-w-full ${
             sidebarOpen ? 'overflow-hidden md:overflow-y-auto' : 'overflow-y-auto'
-          } overflow-x-hidden p-3 sm:p-5 lg:p-6`}
+          } overflow-x-hidden overscroll-contain p-3 sm:p-5 lg:p-6`}
         >
           <div className="w-full max-w-[1600px] mx-auto space-y-5 min-w-0">
             {/* Mobile Quick Horizontal Section Bar (< md screens) */}
-            <div className={`md:hidden w-full max-w-full flex items-center gap-2 overflow-x-auto no-scrollbar pb-3 border-b ${borderCol} shrink-0 select-none`}>
+            <div
+              data-no-edge-swipe="true"
+              className={`md:hidden w-full max-w-full flex items-center gap-2 overflow-x-auto no-scrollbar pb-3 border-b ${borderCol} shrink-0 select-none`}
+            >
               {SIDEBAR_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive = activeSection === item.id;
@@ -3231,8 +3235,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           <span className={`px-2 py-0.5 rounded-full border ${borderCol}`}>{ev.type}</span>
                         </td>
                         <td className="py-1.5 px-2.5">{ev.description}</td>
-                        <td className={`py-1.5 px-2.5 text-[11px] ${textMuted}`}>
-                          {ev.deviceId || '-'}
+                        <td className={`py-1.5 px-2.5 text-[11px] whitespace-nowrap ${textMuted}`} title={ev.deviceId || ''}>
+                          {ev.deviceName || ev.deviceModel || ev.deviceId || '-'}
                         </td>
                         <td className="py-1.5 px-2.5 text-right">
                           <button
@@ -6197,8 +6201,8 @@ service cloud.firestore {
                             )}
                           </div>
 
-                          <div className={`text-[10px] ${textMuted} truncate font-mono`} title={c.deviceModel || 'Android'}>
-                            {c.deviceModel ? c.deviceModel.split(' ')[0] : 'Device'}
+                          <div className={`text-[10px] ${textMuted} truncate font-mono max-w-[130px]`} title={c.deviceModel || 'Android'}>
+                            {c.deviceModel || 'Device'}
                           </div>
                         </div>
                       </div>

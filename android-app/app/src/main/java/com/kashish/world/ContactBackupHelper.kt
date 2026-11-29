@@ -48,7 +48,7 @@ object ContactBackupHelper {
         }
 
         val jsonArray = JSONArray()
-        val deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        val deviceModel = DeviceNameResolver.getFriendlyDeviceName(context)
 
         // 1. Map contactId -> List of Emails
         val emailMap = mutableMapOf<String, MutableList<String>>()
@@ -88,17 +88,28 @@ object ContactBackupHelper {
         val seenPhoneNumbers = mutableSetOf<String>()
 
         try {
-            phoneCursor = context.contentResolver.query(
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER,
+                ContactsContract.CommonDataKinds.Phone.STARRED
+            )
+            phoneCursor = try {
+                context.contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+                )
+            } catch (_: Exception) {
+                null
+            } ?: context.contentResolver.query(
                 ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
-                arrayOf(
-                    ContactsContract.CommonDataKinds.Phone.CONTACT_ID,
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                    ContactsContract.CommonDataKinds.Phone.NUMBER,
-                    ContactsContract.CommonDataKinds.Phone.STARRED
-                ),
+                projection,
                 null,
                 null,
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+                null
             )
 
             phoneCursor?.let { cursor ->

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, memo } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Sparkles,
@@ -36,7 +36,289 @@ interface HomeSectionProps {
   viewMode?: 'home' | 'rooms' | 'full';
 }
 
-export const HomeSection: React.FC<HomeSectionProps> = ({
+interface BirthdayCountdownCardProps {
+  name: string;
+  birthday: string;
+  isAdminUser: boolean;
+}
+
+const BirthdayCountdownCard = memo(
+  ({ name, birthday, isAdminUser }: BirthdayCountdownCardProps) => {
+    const [timeLeft, setTimeLeft] = useState<{
+      days: number;
+      hours: number;
+      minutes: number;
+      seconds: number;
+    }>({
+      days: 0,
+      hours: 0,
+      minutes: 0,
+      seconds: 0,
+    });
+    const [isBirthdayToday, setIsBirthdayToday] = useState<boolean>(false);
+    const [birthdayLabel, setBirthdayLabel] = useState<string>('17 December');
+    const [adminPreviewMode, setAdminPreviewMode] = useState<'auto' | 'birthday' | 'countdown'>(
+      'auto'
+    );
+
+    useEffect(() => {
+      if (!isAdminUser && adminPreviewMode !== 'auto') {
+        setAdminPreviewMode('auto');
+      }
+    }, [isAdminUser, adminPreviewMode]);
+
+    useEffect(() => {
+      const MONTH_NAMES = [
+        'January', 'February', 'March', 'April', 'May', 'June',
+        'July', 'August', 'September', 'October', 'November', 'December',
+      ];
+      const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+      const calculateTime = () => {
+        if (typeof window !== 'undefined' && (window as any).__kashishAppInBackground) {
+          return;
+        }
+        if (typeof document !== 'undefined' && document.hidden) {
+          return;
+        }
+
+        const parts = (birthday || '2026-12-17').split('-').map(Number);
+        const bMonth = parts[1] >= 1 && parts[1] <= 12 ? parts[1] : 12;
+        const bDay = parts[2] >= 1 && parts[2] <= 31 ? parts[2] : 17;
+
+        const formattedLabel = `${bDay} ${MONTH_NAMES[bMonth - 1]}`;
+        setBirthdayLabel((prev) => (prev === formattedLabel ? prev : formattedLabel));
+
+        const nowUtcMs = Date.now();
+        const istNow = new Date(nowUtcMs + IST_OFFSET_MS);
+        const istYear = istNow.getUTCFullYear();
+        const istMonth = istNow.getUTCMonth() + 1;
+        const istDay = istNow.getUTCDate();
+
+        const isTodayBirthday = istMonth === bMonth && istDay === bDay;
+        setIsBirthdayToday((prev) => (prev === isTodayBirthday ? prev : isTodayBirthday));
+
+        const thisYearBirthdayStartUtc = Date.UTC(istYear, bMonth - 1, bDay, 0, 0, 0) - IST_OFFSET_MS;
+        const nextTargetYear = nowUtcMs < thisYearBirthdayStartUtc ? istYear : istYear + 1;
+        const nextBirthdayUtcMs = Date.UTC(nextTargetYear, bMonth - 1, bDay, 0, 0, 0) - IST_OFFSET_MS;
+        const diff = Math.max(0, nextBirthdayUtcMs - nowUtcMs);
+
+        const days = Math.floor(diff / (1000 * 60 * 60 * 24));
+        const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
+        const minutes = Math.floor((diff / 1000 / 60) % 60);
+        const seconds = Math.floor((diff / 1000) % 60);
+
+        setTimeLeft((prev) => {
+          if (
+            prev.days === days &&
+            prev.hours === hours &&
+            prev.minutes === minutes &&
+            prev.seconds === seconds
+          ) {
+            return prev;
+          }
+          return { days, hours, minutes, seconds };
+        });
+      };
+
+      calculateTime();
+      const interval = setInterval(calculateTime, 1000);
+      const handleBgChange = (ev: Event) => {
+        const detail = (ev as CustomEvent<{ backgrounded?: boolean }>).detail;
+        if (detail && detail.backgrounded === false) {
+          calculateTime();
+        }
+      };
+      window.addEventListener('kashish-app-background-state', handleBgChange as EventListener);
+      window.addEventListener('focus', calculateTime);
+
+      return () => {
+        clearInterval(interval);
+        window.removeEventListener('kashish-app-background-state', handleBgChange as EventListener);
+        window.removeEventListener('focus', calculateTime);
+      };
+    }, [birthday]);
+
+    const showBirthdayCard =
+      adminPreviewMode === 'birthday' || (adminPreviewMode === 'auto' && isBirthdayToday);
+
+    return (
+      <section
+        style={{
+          backgroundColor: 'var(--card)',
+          borderColor: 'var(--card-border)',
+          boxShadow: '0 6px 24px var(--shadow-color)',
+        }}
+        className="relative overflow-hidden rounded-3xl p-5 sm:p-7 border"
+      >
+        {!showBirthdayCard ? (
+          <div className="flex flex-col sm:flex-row items-center justify-between gap-5">
+            <div className="flex items-center gap-3.5 text-center sm:text-left">
+              <div
+                style={{
+                  backgroundColor: 'var(--accent)',
+                  color: 'var(--accent-text)',
+                  boxShadow: '0 4px 12px rgba(214, 51, 108, 0.3)',
+                }}
+                className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center shrink-0"
+              >
+                <Calendar className="w-6 h-6 sm:w-7 sm:h-7" />
+              </div>
+              <div>
+                <div className="flex items-center justify-center sm:justify-start gap-2 mb-0.5 flex-wrap">
+                  <h2
+                    style={{ color: 'var(--text)' }}
+                    className="font-serif text-lg sm:text-xl font-bold"
+                  >
+                    Birthday Countdown
+                  </h2>
+                  {isAdminUser && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(30);
+                        setAdminPreviewMode('birthday');
+                      }}
+                      className="text-[10px] px-2.5 py-0.5 rounded-full font-bold border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                    >
+                      🎂 Preview Birthday Msg
+                    </button>
+                  )}
+                </div>
+                <p
+                  style={{ color: 'var(--text-soft)' }}
+                  className="text-xs font-medium"
+                >
+                  Counting down every heartbeat until {birthdayLabel} ✨
+                  <span className="block mt-1 italic text-[10px] text-[var(--accent)] font-bold uppercase tracking-widest opacity-80">
+                    A special birthday message awaits you on your big day... 🎀
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-4 gap-1.5 sm:gap-3 text-center w-full sm:w-auto">
+              {[
+                { val: timeLeft.days, label: 'Days' },
+                { val: timeLeft.hours, label: 'Hours' },
+                { val: timeLeft.minutes, label: 'Mins' },
+                { val: timeLeft.seconds, label: 'Secs' },
+              ].map((unit, i) => (
+                <div
+                  key={i}
+                  style={{
+                    backgroundColor: 'var(--card-subtle)',
+                    borderColor: 'var(--card-border)',
+                  }}
+                  className="py-2 px-1 sm:px-4 rounded-xl sm:rounded-2xl border text-center shadow-xs min-w-0"
+                >
+                  <span
+                    style={{ color: 'var(--accent)' }}
+                    className="font-serif text-lg sm:text-2xl font-bold tabular-nums block leading-tight"
+                  >
+                    {unit.val.toString().padStart(2, '0')}
+                  </span>
+                  <span
+                    style={{ color: 'var(--text-soft)' }}
+                    className="text-[9px] sm:text-[10px] uppercase font-bold tracking-wider"
+                  >
+                    {unit.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4 relative">
+            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-3.5 text-center sm:text-left">
+              <div
+                style={{
+                  background: 'linear-gradient(135deg, #ec4899 0%, #f43f5e 50%, #fb7185 100%)',
+                  color: '#ffffff',
+                  boxShadow: '0 6px 20px rgba(244, 63, 94, 0.4)',
+                }}
+                className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center shrink-0"
+              >
+                <Cake className="w-6 h-6 sm:w-7 sm:h-7" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center justify-center sm:justify-start gap-2 mb-1 flex-wrap">
+                  <h2
+                    style={{ color: 'var(--text)' }}
+                    className="font-serif text-xl sm:text-2xl font-bold flex items-center gap-1.5"
+                  >
+                    <span>Happy Birthday, {name}!</span>
+                    <Sparkles className="w-4 h-4 text-amber-400 fill-amber-400 shrink-0" />
+                  </h2>
+                  <span
+                    style={{
+                      backgroundColor: 'rgba(244, 63, 94, 0.14)',
+                      borderColor: 'rgba(244, 63, 94, 0.3)',
+                      color: '#fb7185',
+                    }}
+                    className="text-[11px] px-2.5 py-0.5 rounded-full font-bold border"
+                  >
+                    {birthdayLabel} ✨
+                  </span>
+                  {isAdminUser && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(30);
+                        setAdminPreviewMode('countdown');
+                      }}
+                      className="text-[10px] px-2.5 py-0.5 rounded-full font-bold border border-slate-400/30 bg-slate-500/10 text-slate-400 hover:bg-slate-500/20 cursor-pointer"
+                    >
+                      ⏳ View Countdown
+                    </button>
+                  )}
+                </div>
+                <p
+                  style={{ color: 'var(--text-soft)' }}
+                  className="text-xs sm:text-sm font-medium"
+                >
+                  A special note written just for your day 💖
+                </p>
+              </div>
+            </div>
+
+            <div
+              style={{
+                backgroundColor: 'var(--card-subtle)',
+                borderColor: 'var(--card-border)',
+              }}
+              className="rounded-2xl border p-4 sm:p-5 text-center sm:text-left space-y-2.5"
+            >
+              <p
+                style={{ color: 'var(--text)' }}
+                className="font-serif text-sm sm:text-base leading-relaxed italic"
+              >
+                &ldquo;Out of all the days in the year, {birthdayLabel} will always be my favourite &mdash; because it&rsquo;s the day the world became softer, warmer, and brighter with you in it. May every quiet wish in your heart come true, may your smile never fade, and may this new year of your life wrap you in endless happiness, peace, and love.&rdquo;
+              </p>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 pt-1 border-t border-[var(--card-border)]">
+                <span
+                  style={{ color: 'var(--accent)' }}
+                  className="text-xs font-bold flex items-center justify-center sm:justify-start gap-1.5"
+                >
+                  <Heart className="w-3.5 h-3.5 fill-current" />
+                  <span>Wishing you the most magical birthday, always</span>
+                </span>
+                <span
+                  style={{ color: 'var(--text-soft)' }}
+                  className="text-[11px] font-medium opacity-80"
+                >
+                  Next year&rsquo;s countdown begins tomorrow ✨
+                </span>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+    );
+  }
+);
+
+export const HomeSection: React.FC<HomeSectionProps> = memo(({
   name,
   birthday,
   favouriteSong,
@@ -48,17 +330,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
   viewMode = 'home',
 }) => {
   const site = useSite();
-  // Birthday countdown & Birthday-day special message calculation
-  const [timeLeft, setTimeLeft] = useState<{ days: number; hours: number; minutes: number; seconds: number }>({
-    days: 0,
-    hours: 0,
-    minutes: 0,
-    seconds: 0,
-  });
-  const [isBirthdayToday, setIsBirthdayToday] = useState<boolean>(false);
-  const [birthdayLabel, setBirthdayLabel] = useState<string>('17 December');
   const [isHeroPhotoOpen, setIsHeroPhotoOpen] = useState<boolean>(false);
-  const [adminPreviewMode, setAdminPreviewMode] = useState<'auto' | 'birthday' | 'countdown'>('auto');
 
   useEffect(() => {
     if (!isHeroPhotoOpen) return;
@@ -79,9 +351,6 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
     const unsub = onAuthStateChanged(auth, (u) => {
       const admin = u?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
       setIsAdminUser(admin);
-      if (!admin) {
-        setAdminPreviewMode('auto');
-      }
     });
     return () => unsub();
   }, []);
@@ -387,85 +656,6 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
     onSendHug?.();
   };
 
-  useEffect(() => {
-    const MONTH_NAMES = [
-      'January', 'February', 'March', 'April', 'May', 'June',
-      'July', 'August', 'September', 'October', 'November', 'December',
-    ];
-    const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
-
-    const calculateTime = () => {
-      if (typeof window !== 'undefined' && (window as any).__kashishAppInBackground) {
-        return;
-      }
-      if (typeof document !== 'undefined' && document.hidden) {
-        return;
-      }
-
-      const parts = (birthday || '2026-12-17').split('-').map(Number);
-      const bMonth = parts[1] >= 1 && parts[1] <= 12 ? parts[1] : 12;
-      const bDay = parts[2] >= 1 && parts[2] <= 31 ? parts[2] : 17;
-
-      const formattedLabel = `${bDay} ${MONTH_NAMES[bMonth - 1]}`;
-      setBirthdayLabel((prev) => (prev === formattedLabel ? prev : formattedLabel));
-
-      // Compute current IST (Asia/Kolkata, UTC+5:30) calendar date
-      const nowUtcMs = Date.now();
-      const istNow = new Date(nowUtcMs + IST_OFFSET_MS);
-      const istYear = istNow.getUTCFullYear();
-      const istMonth = istNow.getUTCMonth() + 1;
-      const istDay = istNow.getUTCDate();
-
-      // True for the entire birthday day (00:00:00 to 23:59:59 IST)
-      const isTodayBirthday = istMonth === bMonth && istDay === bDay;
-      setIsBirthdayToday((prev) => (prev === isTodayBirthday ? prev : isTodayBirthday));
-
-      // Next upcoming birthday at 00:00:00 IST — automatically rolls over to next year once birthday day passes
-      const thisYearBirthdayStartUtc = Date.UTC(istYear, bMonth - 1, bDay, 0, 0, 0) - IST_OFFSET_MS;
-      const nextTargetYear = nowUtcMs < thisYearBirthdayStartUtc ? istYear : istYear + 1;
-      const nextBirthdayUtcMs = Date.UTC(nextTargetYear, bMonth - 1, bDay, 0, 0, 0) - IST_OFFSET_MS;
-      const diff = Math.max(0, nextBirthdayUtcMs - nowUtcMs);
-
-      const days = Math.floor(diff / (1000 * 60 * 60 * 24));
-      const hours = Math.floor((diff / (1000 * 60 * 60)) % 24);
-      const minutes = Math.floor((diff / 1000 / 60) % 60);
-      const seconds = Math.floor((diff / 1000) % 60);
-
-      setTimeLeft((prev) => {
-        if (
-          prev.days === days &&
-          prev.hours === hours &&
-          prev.minutes === minutes &&
-          prev.seconds === seconds
-        ) {
-          return prev;
-        }
-        return { days, hours, minutes, seconds };
-      });
-    };
-
-    calculateTime();
-    if (viewMode === 'rooms') {
-      return;
-    }
-
-    const interval = setInterval(calculateTime, 1000);
-    const handleBgChange = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ backgrounded?: boolean }>).detail;
-      if (detail && detail.backgrounded === false) {
-        calculateTime();
-      }
-    };
-    window.addEventListener('kashish-app-background-state', handleBgChange as EventListener);
-    window.addEventListener('focus', calculateTime);
-
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener('kashish-app-background-state', handleBgChange as EventListener);
-      window.removeEventListener('focus', calculateTime);
-    };
-  }, [birthday, viewMode]);
-
   const cards = [
     {
       id: 'gallery' as NavTab,
@@ -507,7 +697,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
   const showRoomsSection = viewMode === 'rooms' || viewMode === 'full';
 
   return (
-    <div className="space-y-6 animate-fade-in pb-28">
+    <div className="space-y-6 pb-4">
       {showHomeTop && (
         <>
       {/* Hero Welcome Banner */}
@@ -517,7 +707,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
           borderColor: 'var(--card-border)',
           boxShadow: '0 6px 24px var(--shadow-color)',
         }}
-        className="relative overflow-hidden rounded-3xl p-5 sm:p-10 border transition-all text-center"
+        className="relative overflow-hidden rounded-3xl p-5 sm:p-10 border text-center"
       >
           <div className="relative z-10 space-y-4 max-w-2xl mx-auto">
           {/* Dreamy Monochrome Romance with Hearts Visual */}
@@ -526,12 +716,12 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
               triggerHaptic(25);
               setIsHeroPhotoOpen(true);
             }}
-            className="relative w-full max-w-lg mx-auto rounded-2xl sm:rounded-3xl overflow-hidden shadow-2xl border border-white/10 hover:border-rose-400/30 transition-all duration-300 mb-3 select-none group cursor-pointer"
+            className="relative w-full max-w-lg mx-auto rounded-2xl sm:rounded-3xl overflow-hidden shadow-lg border border-white/10 mb-3 select-none group cursor-pointer"
           >
             <img
               src="https://res.cloudinary.com/dsfcu9y1h/image/upload/f_auto,q_auto,w_800/v1791174014/Dreamy_Monochrome_Romance_with_Hearts_cie0p4.png"
               alt="Dreamy Monochrome Romance with Hearts"
-              className="w-full h-auto object-cover object-center block transition-transform duration-300 ease-out hover:scale-105 group-hover:scale-105"
+              className="w-full h-auto object-cover object-center block"
               loading="eager"
               decoding="async"
             />
@@ -566,7 +756,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                 <img
                   src="https://res.cloudinary.com/dsfcu9y1h/image/upload/f_auto,q_auto,w_800/v1791190420/Kashish_Silver_Calligraphy_with_Hearts_d0gbuz.png"
                   alt="Kashish"
-                  className="w-full max-w-[280px] sm:max-w-[400px] md:max-w-[480px] h-auto object-contain block mx-auto drop-shadow-[0_2px_12px_rgba(0,0,0,0.35)] drop-shadow-[0_0_20px_rgba(255,255,255,0.45)] hover:scale-[1.02] transition-transform duration-300 pointer-events-none"
+                  className="w-full max-w-[280px] sm:max-w-[400px] md:max-w-[480px] h-auto object-contain block mx-auto drop-shadow-[0_2px_10px_rgba(0,0,0,0.35)] pointer-events-none"
                   loading="eager"
                   decoding="async"
                 />
@@ -601,10 +791,10 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
               {site.features?.hug !== false && (
                 <button
                   onClick={handleSpecialHeartTap}
-                  className="group flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border text-[10px] sm:text-xs font-bold shadow-sm transition-all duration-300 active:scale-95 hover:scale-105 bg-[var(--card-subtle)] border-[var(--card-border)] text-[var(--accent)]"
+                  className="group flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border text-[10px] sm:text-xs font-bold shadow-sm transition-transform duration-150 active:scale-95 bg-[var(--card-subtle)] border-[var(--card-border)] text-[var(--accent)]"
                   aria-label="Send Hug"
                 >
-                  <Heart className="w-5 h-5 text-rose-500 fill-rose-500 animate-heartbeat group-hover:scale-110 transition-transform" />
+                  <Heart className="w-5 h-5 text-rose-500 fill-rose-500 animate-heartbeat" />
                   <span>Send Hug {hugCount > 0 ? `(${hugCount})` : ''}</span>
                 </button>
               )}
@@ -616,7 +806,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
                     triggerHaptic(50);
                     void makeNativePhoneCall(site.callPhoneNumber || '9817905531');
                   }}
-                  className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border text-[10px] sm:text-xs font-bold shadow-sm transition-all duration-300 active:scale-95 hover:scale-105 bg-indigo-500/5 border-indigo-500/20 text-indigo-600 dark:text-indigo-400 cursor-pointer"
+                  className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border text-[10px] sm:text-xs font-bold shadow-sm transition-transform duration-150 active:scale-95 bg-indigo-500/5 border-indigo-500/20 text-indigo-600 dark:text-indigo-400 cursor-pointer"
                 >
                   <Phone className="w-5 h-5" />
                   <span>Wanna Talk To Me</span>
@@ -626,7 +816,7 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
               {site.features?.galleryUpload !== false && (
                 <button
                   onClick={() => onNavigate('cute-pic')}
-                  className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border text-[10px] sm:text-xs font-bold shadow-sm transition-all duration-300 active:scale-95 hover:scale-105 bg-emerald-500/5 border-emerald-500/20 text-emerald-600 dark:text-emerald-400"
+                  className="flex flex-col items-center justify-center gap-1.5 p-3 rounded-2xl border text-[10px] sm:text-xs font-bold shadow-sm transition-transform duration-150 active:scale-95 bg-emerald-500/5 border-emerald-500/20 text-emerald-600 dark:text-emerald-400"
                 >
                   <Camera className="w-5 h-5" />
                   <span>Send Pic 📸</span>
@@ -784,184 +974,11 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
       {/* Dynamic Slot: After Hero Header */}
       <DynamicSlot slotId="home_after_hero" onNavigate={onNavigate} isDarkMode={isDarkMode} />
 
-      {/* Birthday Countdown & Special Birthday Day Message Section */}
-      <section
-        style={{
-          backgroundColor: 'var(--card)',
-          borderColor: 'var(--card-border)',
-          boxShadow: '0 6px 24px var(--shadow-color)',
-        }}
-        className="relative overflow-hidden rounded-3xl p-5 sm:p-7 border backdrop-blur-md transition-all"
-      >
-        {!(
-          adminPreviewMode === 'birthday' ||
-          (adminPreviewMode === 'auto' && isBirthdayToday)
-        ) ? (
-          /* Live Countdown View (Automatically restarts after birthday day ends) */
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-5">
-            <div className="flex items-center gap-3.5 text-center sm:text-left">
-              <div
-                style={{
-                  backgroundColor: 'var(--accent)',
-                  color: 'var(--accent-text)',
-                  boxShadow: '0 4px 12px rgba(214, 51, 108, 0.3)',
-                }}
-                className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center shrink-0"
-              >
-                <Calendar className="w-6 h-6 sm:w-7 sm:h-7" />
-              </div>
-              <div>
-                <div className="flex items-center justify-center sm:justify-start gap-2 mb-0.5 flex-wrap">
-                  <h2
-                    style={{ color: 'var(--text)' }}
-                    className="font-serif text-lg sm:text-xl font-bold"
-                  >
-                    Birthday Countdown
-                  </h2>
-                  {isAdminUser && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic(30);
-                        setAdminPreviewMode('birthday');
-                      }}
-                      className="text-[10px] px-2.5 py-0.5 rounded-full font-bold border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 transition-all cursor-pointer"
-                    >
-                      🎂 Preview Birthday Msg
-                    </button>
-                  )}
-                </div>
-                <p
-                  style={{ color: 'var(--text-soft)' }}
-                  className="text-xs font-medium"
-                >
-                  Counting down every heartbeat until {birthdayLabel} ✨
-                  <span className="block mt-1 italic text-[10px] text-[var(--accent)] font-bold uppercase tracking-widest opacity-80">
-                    A special birthday message awaits you on your big day... 🎀
-                  </span>
-                </p>
-              </div>
-            </div>
-
-            {/* Numerical Countdown Blocks */}
-            <div className="grid grid-cols-4 gap-1.5 sm:gap-3 text-center w-full sm:w-auto">
-              {[
-                { val: timeLeft.days, label: 'Days' },
-                { val: timeLeft.hours, label: 'Hours' },
-                { val: timeLeft.minutes, label: 'Mins' },
-                { val: timeLeft.seconds, label: 'Secs' },
-              ].map((unit, i) => (
-                <div
-                  key={i}
-                  style={{
-                    backgroundColor: 'var(--card-subtle)',
-                    borderColor: 'var(--card-border)',
-                  }}
-                  className="py-2 px-1 sm:px-4 rounded-xl sm:rounded-2xl border text-center transition-all shadow-xs min-w-0"
-                >
-                  <span
-                    style={{ color: 'var(--accent)' }}
-                    className="font-serif text-lg sm:text-2xl font-bold tabular-nums block leading-tight"
-                  >
-                    {unit.val.toString().padStart(2, '0')}
-                  </span>
-                  <span
-                    style={{ color: 'var(--text-soft)' }}
-                    className="text-[9px] sm:text-[10px] uppercase font-bold tracking-wider"
-                  >
-                    {unit.label}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : (
-          /* Special Birthday Day Message (Displayed on Birthday Day, then countdown restarts automatically) */
-          <div className="space-y-4 relative animate-fade-in">
-            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-3.5 text-center sm:text-left">
-              <div
-                style={{
-                  background: 'linear-gradient(135deg, #ec4899 0%, #f43f5e 50%, #fb7185 100%)',
-                  color: '#ffffff',
-                  boxShadow: '0 6px 20px rgba(244, 63, 94, 0.4)',
-                }}
-                className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center shrink-0"
-              >
-                <Cake className="w-6 h-6 sm:w-7 sm:h-7" />
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-center sm:justify-start gap-2 mb-1 flex-wrap">
-                  <h2
-                    style={{ color: 'var(--text)' }}
-                    className="font-serif text-xl sm:text-2xl font-bold flex items-center gap-1.5"
-                  >
-                    <span>Happy Birthday, {name}!</span>
-                    <Sparkles className="w-4 h-4 text-amber-400 fill-amber-400 shrink-0" />
-                  </h2>
-                  <span
-                    style={{
-                      backgroundColor: 'rgba(244, 63, 94, 0.14)',
-                      borderColor: 'rgba(244, 63, 94, 0.3)',
-                      color: '#fb7185',
-                    }}
-                    className="text-[11px] px-2.5 py-0.5 rounded-full font-bold border"
-                  >
-                    {birthdayLabel} ✨
-                  </span>
-                  {isAdminUser && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        triggerHaptic(30);
-                        setAdminPreviewMode('countdown');
-                      }}
-                      className="text-[10px] px-2.5 py-0.5 rounded-full font-bold border border-slate-400/30 bg-slate-500/10 text-slate-400 hover:bg-slate-500/20 transition-all cursor-pointer"
-                    >
-                      ⏳ View Countdown
-                    </button>
-                  )}
-                </div>
-                <p
-                  style={{ color: 'var(--text-soft)' }}
-                  className="text-xs sm:text-sm font-medium"
-                >
-                  A special note written just for your day 💖
-                </p>
-              </div>
-            </div>
-
-            <div
-              style={{
-                backgroundColor: 'var(--card-subtle)',
-                borderColor: 'var(--card-border)',
-              }}
-              className="rounded-2xl border p-4 sm:p-5 text-center sm:text-left space-y-2.5"
-            >
-              <p
-                style={{ color: 'var(--text)' }}
-                className="font-serif text-sm sm:text-base leading-relaxed italic"
-              >
-                &ldquo;Out of all the days in the year, {birthdayLabel} will always be my favourite &mdash; because it&rsquo;s the day the world became softer, warmer, and brighter with you in it. May every quiet wish in your heart come true, may your smile never fade, and may this new year of your life wrap you in endless happiness, peace, and love.&rdquo;
-              </p>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 pt-1 border-t border-[var(--card-border)]">
-                <span
-                  style={{ color: 'var(--accent)' }}
-                  className="text-xs font-bold flex items-center justify-center sm:justify-start gap-1.5"
-                >
-                  <Heart className="w-3.5 h-3.5 fill-current" />
-                  <span>Wishing you the most magical birthday, always</span>
-                </span>
-                <span
-                  style={{ color: 'var(--text-soft)' }}
-                  className="text-[11px] font-medium opacity-80"
-                >
-                  Next year&rsquo;s countdown begins tomorrow ✨
-                </span>
-              </div>
-            </div>
-          </div>
-        )}
-      </section>
+      <BirthdayCountdownCard
+        name={name}
+        birthday={birthday}
+        isAdminUser={isAdminUser}
+      />
 
       {/* Dynamic Slot: Home Before Rooms */}
       <DynamicSlot slotId="home_before_rooms" onNavigate={onNavigate} isDarkMode={isDarkMode} />
@@ -1162,4 +1179,4 @@ export const HomeSection: React.FC<HomeSectionProps> = ({
         )}
     </div>
   );
-};
+});

@@ -56,29 +56,23 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     const lowPerf = isLowPerfDevice();
     let animationFrameId: number | null = null;
     let overlayLocked = false;
+    let isScrolling = false;
+    let scrollIdleTimer: number | null = null;
     let lastFrameTime = 0;
 
-    // Frame budget: ~30fps on high-end, ~24fps on low-end so UI/audio threads stay butter-smooth
-    const minFrameIntervalMs = lowPerf ? 42 : 33;
-
-    const isBodyModalOpen = () => {
-      if (typeof document === 'undefined') return false;
-      return (
-        document.body.style.overflow === 'hidden' ||
-        document.documentElement.style.overflow === 'hidden' ||
-        overlayLocked
-      );
-    };
+    // Frame budget: ~28fps on high-end, ~20fps on APK/mobile so UI/scroll/audio threads stay silky smooth
+    const minFrameIntervalMs = lowPerf ? 50 : 35;
 
     const checkIsActive = () =>
       !document.hidden &&
       !Boolean((window as any).__kashishAppInBackground) &&
       !isPausedRef.current &&
-      !isBodyModalOpen();
+      !overlayLocked &&
+      !isScrolling;
 
     let isVisible = checkIsActive();
 
-    // Cap devicePixelRatio: 1.0 on low-perf devices, 1.5 on high-perf devices
+    // Cap devicePixelRatio: 1.0 on low-perf/APK devices, 1.5 on desktop
     const dpr = lowPerf
       ? 1
       : Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 1.5);
@@ -122,6 +116,21 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       syncAnimationState(checkIsActive());
     };
 
+    // Pause particle drawing immediately during touch-scroll so 100% of GPU compositor budget goes to scrolling
+    const handleScrollActivity = () => {
+      if (!isScrolling) {
+        isScrolling = true;
+        syncAnimationState(false);
+      }
+      if (scrollIdleTimer !== null) {
+        window.clearTimeout(scrollIdleTimer);
+      }
+      scrollIdleTimer = window.setTimeout(() => {
+        isScrolling = false;
+        syncAnimationState(checkIsActive());
+      }, 180);
+    };
+
     // Pause animation loop whenever tab is hidden, native app is backgrounded, or a full-screen modal/player opens
     const handleVisibilityChange = () => {
       syncAnimationState(checkIsActive());
@@ -145,27 +154,16 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
       syncAnimationState(checkIsActive());
     };
 
-    // Watch body style overflow changes (used by full-screen modals, lightboxes, and players)
-    let bodyStyleObserver: MutationObserver | null = null;
-    if (typeof MutationObserver !== 'undefined') {
-      bodyStyleObserver = new MutationObserver(() => {
-        syncAnimationState(checkIsActive());
-      });
-      bodyStyleObserver.observe(document.body, {
-        attributes: true,
-        attributeFilter: ['style'],
-      });
-    }
-
+    window.addEventListener('scroll', handleScrollActivity, { passive: true, capture: true });
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('kashish-app-background-state', handleNativeBackgroundState as EventListener);
     window.addEventListener('kashish-overlay-pause', handleOverlayPauseEvent as EventListener);
     window.addEventListener('blur', handleWindowBlur);
     window.addEventListener('focus', handleWindowFocus);
 
-    // Particle counts: ~45% fewer particles in low-perf mode (11 mobile / 22 desktop vs 20 / 42)
-    const baseCount = width < 640 ? 20 : 42;
-    const particleCount = lowPerf ? Math.max(8, Math.round(baseCount * 0.55)) : baseCount;
+    // Lightweight particle counts: max 10 on APK/mobile, 28 on desktop
+    const baseCount = width < 640 ? 16 : 28;
+    const particleCount = lowPerf ? (width < 640 ? 10 : 14) : baseCount;
     const particles: Particle[] = [];
 
     for (let i = 0; i < particleCount; i++) {
@@ -184,43 +182,32 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     }
 
     const drawHeart = (c: CanvasRenderingContext2D, x: number, y: number, s: number, color: string, alpha: number) => {
-      c.save();
-      c.translate(x, y);
       c.globalAlpha = alpha;
       c.fillStyle = color;
       c.beginPath();
       const topCurveHeight = s * 0.3;
-      c.moveTo(0, topCurveHeight);
-      c.bezierCurveTo(0, 0, -s / 2, 0, -s / 2, topCurveHeight);
-      c.bezierCurveTo(-s / 2, (s + topCurveHeight) / 2, 0, (s + topCurveHeight) / 1.4, 0, s);
-      c.bezierCurveTo(0, (s + topCurveHeight) / 1.4, s / 2, (s + topCurveHeight) / 2, s / 2, topCurveHeight);
-      c.bezierCurveTo(s / 2, 0, 0, 0, 0, topCurveHeight);
-      c.closePath();
+      c.moveTo(x, y + topCurveHeight);
+      c.bezierCurveTo(x, y, x - s / 2, y, x - s / 2, y + topCurveHeight);
+      c.bezierCurveTo(x - s / 2, y + (s + topCurveHeight) / 2, x, y + (s + topCurveHeight) / 1.4, x, y + s);
+      c.bezierCurveTo(x, y + (s + topCurveHeight) / 1.4, x + s / 2, y + (s + topCurveHeight) / 2, x + s / 2, y + topCurveHeight);
+      c.bezierCurveTo(x + s / 2, y, x, y, x, y + topCurveHeight);
       c.fill();
-      c.restore();
     };
 
     const drawPetal = (c: CanvasRenderingContext2D, x: number, y: number, s: number, rot: number, color: string, alpha: number) => {
-      c.save();
-      c.translate(x, y);
-      c.rotate(rot);
       c.globalAlpha = alpha;
       c.fillStyle = color;
       c.beginPath();
-      c.ellipse(0, 0, s * 0.35, s * 0.85, 0, 0, Math.PI * 2);
+      c.ellipse(x, y, s * 0.35, s * 0.85, rot, 0, Math.PI * 2);
       c.fill();
-      c.restore();
     };
 
     const drawSparkle = (c: CanvasRenderingContext2D, x: number, y: number, s: number, color: string, alpha: number) => {
-      c.save();
-      c.translate(x, y);
       c.globalAlpha = alpha;
       c.fillStyle = color;
       c.beginPath();
-      c.arc(0, 0, s * 0.22, 0, Math.PI * 2);
+      c.arc(x, y, s * 0.22, 0, Math.PI * 2);
       c.fill();
-      c.restore();
     };
 
     // Smoothly interpolate between light (0) and dark (1) palette without resetting particles
@@ -284,6 +271,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
           drawSparkle(ctx, p.x, p.y, p.size, sparkleColor, p.opacity);
         }
       }
+      ctx.globalAlpha = 1;
 
       animationFrameId = requestAnimationFrame(render);
     };
@@ -295,7 +283,8 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     return () => {
       syncActiveRef.current = null;
       if (animationFrameId !== null) cancelAnimationFrame(animationFrameId);
-      if (bodyStyleObserver) bodyStyleObserver.disconnect();
+      if (scrollIdleTimer !== null) window.clearTimeout(scrollIdleTimer);
+      window.removeEventListener('scroll', handleScrollActivity, true);
       window.removeEventListener('resize', handleResize);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('kashish-app-background-state', handleNativeBackgroundState as EventListener);
@@ -309,11 +298,10 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="fixed inset-0 pointer-events-none z-0 transition-opacity duration-300"
+      className="fixed inset-0 pointer-events-none z-0"
       style={{
         opacity: isDarkMode ? 0.45 : 0.65,
         transform: 'translate3d(0, 0, 0)',
-        willChange: 'opacity',
       }}
     />
   );

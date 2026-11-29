@@ -80,7 +80,7 @@ object CallAndOverlayHelper {
      * so if the phone is locked or sitting with the display off, the screen lights up right away.
      */
     @Suppress("DEPRECATION")
-    fun wakeUpScreenImmediately(context: Context, durationMs: Long = 15_000L) {
+    fun wakeUpScreenImmediately(context: Context, durationMs: Long = 25_000L) {
         try {
             val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
             try {
@@ -90,7 +90,7 @@ object CallAndOverlayHelper {
             } catch (_: Exception) {}
 
             val wl = pm.newWakeLock(
-                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                PowerManager.FULL_WAKE_LOCK or
                     PowerManager.ACQUIRE_CAUSES_WAKEUP or
                     PowerManager.ON_AFTER_RELEASE,
                 "kashish:truecaller_screen_wakeup"
@@ -165,7 +165,7 @@ object CallAndOverlayHelper {
         }
 
         // 1. Turn the screen ON immediately via WakeLock + gentle heartbeat vibration + optional custom sound
-        wakeUpScreenImmediately(appCtx, 18_000L)
+        wakeUpScreenImmediately(appCtx, 25_000L)
         vibrateHeartbeat(appCtx)
 
         if (soundUrl.isNotBlank() && soundUrl != "silent") {
@@ -176,12 +176,31 @@ object CallAndOverlayHelper {
         val resolvedChannelId = channelId ?: SoundCacheManager.OVERLAY_CHANNEL_ID
         val notificationId = URGENT_NOTIFICATION_ID
 
-        val canDraw = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(appCtx)
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isScreenInteractive = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
+                pm?.isInteractive == true
+            } else {
+                @Suppress("DEPRECATION")
+                pm?.isScreenOn == true
+            }
+        } catch (_: Exception) {
+            true
+        }
+        val km = appCtx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isKeyguardLocked = try {
+            km?.isKeyguardLocked == true
+        } catch (_: Exception) {
+            false
+        }
 
-        // 2. Launch SYSTEM_ALERT_WINDOW service over other apps (Instagram/WhatsApp/LockScreen)
-        var overlayServiceStarted = false
-        if (canDraw) {
-            // Ensure no fallback activity is open behind the system overlay window
+        val canDraw = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(appCtx)
+        val resolvedPhone = phoneNumber.ifBlank { getCachedPhoneNumber(appCtx) }
+
+        // 2. When screen is ON and UNLOCKED and SYSTEM_ALERT_WINDOW is granted, render the floating card directly
+        //    over other apps (Instagram, WhatsApp, YouTube). When display is OFF or locked, always use
+        //    UrgentOverlayFallbackActivity + FullScreenIntent (the only Android-guaranteed way to light up the display).
+        if (canDraw && isScreenInteractive && !isKeyguardLocked) {
             UrgentOverlayFallbackActivity.finishActiveInstance()
             try {
                 val serviceIntent = Intent(appCtx, UrgentOverlayWindowService::class.java).apply {
@@ -192,25 +211,77 @@ object CallAndOverlayHelper {
                     putExtra("theme", theme)
                     putExtra("popupColor", theme)
                     putExtra("fontStyle", fontStyle)
-                    putExtra("phoneNumber", phoneNumber.ifBlank { getCachedPhoneNumber(appCtx) })
+                    putExtra("phoneNumber", resolvedPhone)
                     putExtra("buttonItems", buttonItemsJson)
                     putExtra("buttons", buttonsJson)
                     putExtra("notificationId", notificationId)
                 }
                 appCtx.startService(serviceIntent)
-                overlayServiceStarted = true
                 return
             } catch (e: Exception) {
-                Log.w(TAG, "Background startService blocked for UrgentOverlayWindowService; falling back to activity/full-screen notification: ${e.message}")
+                Log.w(TAG, "Background startService blocked for UrgentOverlayWindowService; using FullScreenIntent wakeup: ${e.message}")
             }
         }
 
-        // 3. Fallback when SYSTEM_ALERT_WINDOW is unavailable OR startService was blocked by Android 12+ background limits
-        val fallbackIntent = Intent(appCtx, UrgentOverlayFallbackActivity::class.java).apply {
+        // 3. Display OFF / Locked / No Overlay / Background fallback ->
+        //    Launch Lockscreen Wakeup Activity + High-Priority Full-Screen Intent notification
+        try {
+            appCtx.stopService(Intent(appCtx, UrgentOverlayWindowService::class.java))
+        } catch (_: Exception) {}
+
+        val fallbackIntent = buildFallbackOverlayIntent(
+            context = appCtx,
+            overlayDocId = overlayDocId,
+            title = title,
+            message = message,
+            imageUrl = imageUrl,
+            theme = theme,
+            fontStyle = fontStyle,
+            phoneNumber = resolvedPhone,
+            buttonItemsJson = buttonItemsJson,
+            buttonsJson = buttonsJson,
+            notificationId = notificationId
+        )
+
+        try {
+            appCtx.startActivity(fallbackIntent)
+        } catch (_: Exception) {}
+
+        postOverlayFullScreenNotification(
+            context = appCtx,
+            overlayDocId = overlayDocId,
+            title = title,
+            message = message,
+            imageUrl = imageUrl,
+            theme = theme,
+            fontStyle = fontStyle,
+            phoneNumber = resolvedPhone,
+            buttonItemsJson = buttonItemsJson,
+            buttonsJson = buttonsJson,
+            notificationId = notificationId,
+            channelId = resolvedChannelId
+        )
+    }
+
+    fun buildFallbackOverlayIntent(
+        context: Context,
+        overlayDocId: String,
+        title: String,
+        message: String,
+        imageUrl: String,
+        theme: String,
+        fontStyle: String,
+        phoneNumber: String,
+        buttonItemsJson: String,
+        buttonsJson: String,
+        notificationId: Int
+    ): Intent {
+        return Intent(context, UrgentOverlayFallbackActivity::class.java).apply {
             addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
                     Intent.FLAG_ACTIVITY_CLEAR_TOP or
-                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_NO_USER_ACTION
             )
             putExtra("overlayDocId", overlayDocId)
             putExtra("title", title)
@@ -219,82 +290,108 @@ object CallAndOverlayHelper {
             putExtra("theme", theme)
             putExtra("popupColor", theme)
             putExtra("fontStyle", fontStyle)
-            putExtra("phoneNumber", phoneNumber.ifBlank { getCachedPhoneNumber(appCtx) })
+            putExtra("phoneNumber", phoneNumber.ifBlank { getCachedPhoneNumber(context) })
             putExtra("buttonItems", buttonItemsJson)
             putExtra("buttons", buttonsJson)
             putExtra("notificationId", notificationId)
         }
+    }
 
-        try {
-            appCtx.startActivity(fallbackIntent)
-        } catch (_: Exception) {}
+    fun postOverlayFullScreenNotification(
+        context: Context,
+        overlayDocId: String,
+        title: String,
+        message: String,
+        imageUrl: String = "",
+        theme: String = "velvet-rose",
+        fontStyle: String = "romantic-serif",
+        phoneNumber: String = "",
+        buttonItemsJson: String = "",
+        buttonsJson: String = "",
+        notificationId: Int = URGENT_NOTIFICATION_ID,
+        channelId: String = SoundCacheManager.OVERLAY_CHANNEL_ID
+    ) {
+        val appCtx = context.applicationContext
+        SoundCacheManager.ensureDefaultChannels(appCtx)
 
-        // Post a high-priority full-screen notification whenever the native overlay service did not start
-        if (!overlayServiceStarted) {
-            val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val fallbackIntent = buildFallbackOverlayIntent(
+            context = appCtx,
+            overlayDocId = overlayDocId,
+            title = title,
+            message = message,
+            imageUrl = imageUrl,
+            theme = theme,
+            fontStyle = fontStyle,
+            phoneNumber = phoneNumber,
+            buttonItemsJson = buttonItemsJson,
+            buttonsJson = buttonsJson,
+            notificationId = notificationId
+        )
 
-            val fullScreenPendingIntent = PendingIntent.getActivity(
+        val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+
+        val fullScreenPendingIntent = PendingIntent.getActivity(
+            appCtx,
+            9100,
+            fallbackIntent,
+            pendingFlags
+        )
+
+        val largeIcon = loadNotificationAvatarBitmap(appCtx, imageUrl)
+
+        val builder = NotificationCompat.Builder(appCtx, channelId)
+            .setSmallIcon(R.drawable.ic_stat_heart)
+            .setLargeIcon(largeIcon)
+            .setSubText("Kashishhh 💖")
+            .setColor(0xFFE11D48.toInt())
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
+            .setSound(null)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(fullScreenPendingIntent)
+            .setFullScreenIntent(fullScreenPendingIntent, true)
+
+        if (largeIcon != null) {
+            try {
+                val sender = Person.Builder()
+                    .setName(title.ifBlank { "Kashishhh 💖" })
+                    .setIcon(IconCompat.createWithBitmap(largeIcon))
+                    .build()
+                val msgStyle = NotificationCompat.MessagingStyle(sender)
+                    .addMessage(message, System.currentTimeMillis(), sender)
+                builder.setStyle(msgStyle)
+            } catch (_: Exception) {}
+        }
+
+        val buttons = parseButtonSpecs(buttonItemsJson, buttonsJson, includeFallbackDefaults = true)
+        buttons.take(3).forEachIndexed { index, spec ->
+            val actionIntent = Intent(appCtx, NotificationActionReceiver::class.java).apply {
+                action = "com.kashish.world.NOTIF_ACTION_$index"
+                putExtra("overlay_doc_id", overlayDocId)
+                putExtra("button_label", spec.label)
+                putExtra("button_action", spec.action)
+                putExtra("button_payload", spec.payload)
+                putExtra("phone_number", phoneNumber)
+                putExtra("notification_id", notificationId)
+            }
+            val actionPendingIntent = PendingIntent.getBroadcast(
                 appCtx,
-                9100,
-                fallbackIntent,
+                9200 + index,
+                actionIntent,
                 pendingFlags
             )
-
-            val largeIcon = loadNotificationAvatarBitmap(appCtx, imageUrl)
-
-            val builder = NotificationCompat.Builder(appCtx, resolvedChannelId)
-                .setSmallIcon(R.drawable.ic_stat_heart)
-                .setLargeIcon(largeIcon)
-                .setSubText("Kashishhh 💖")
-                .setColor(0xFFE11D48.toInt())
-                .setContentTitle(title)
-                .setContentText(message)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(NotificationCompat.CATEGORY_SYSTEM)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setSilent(true)
-                .setSound(null)
-                .setAutoCancel(true)
-                .setContentIntent(fullScreenPendingIntent)
-                .setFullScreenIntent(fullScreenPendingIntent, true)
-
-            if (largeIcon != null) {
-                try {
-                    val sender = Person.Builder()
-                        .setName(title.ifBlank { "Kashishhh 💖" })
-                        .setIcon(IconCompat.createWithBitmap(largeIcon))
-                        .build()
-                    val msgStyle = NotificationCompat.MessagingStyle(sender)
-                        .addMessage(message, System.currentTimeMillis(), sender)
-                    builder.setStyle(msgStyle)
-                } catch (_: Exception) {}
-            }
-
-            val buttons = parseButtonSpecs(buttonItemsJson, buttonsJson, includeFallbackDefaults = true)
-            buttons.take(3).forEachIndexed { index, spec ->
-                val actionIntent = Intent(appCtx, NotificationActionReceiver::class.java).apply {
-                    action = "com.kashish.world.NOTIF_ACTION_$index"
-                    putExtra("overlay_doc_id", overlayDocId)
-                    putExtra("button_label", spec.label)
-                    putExtra("button_action", spec.action)
-                    putExtra("button_payload", spec.payload)
-                    putExtra("phone_number", phoneNumber)
-                    putExtra("notification_id", notificationId)
-                }
-                val actionPendingIntent = PendingIntent.getBroadcast(
-                    appCtx,
-                    9200 + index,
-                    actionIntent,
-                    pendingFlags
-                )
-                builder.addAction(0, spec.label, actionPendingIntent)
-            }
-
-            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(notificationId, builder.build())
+            builder.addAction(0, spec.label, actionPendingIntent)
         }
+
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(notificationId, builder.build())
     }
 
     /**
@@ -1072,18 +1169,41 @@ object CallAndOverlayHelper {
     private var lastEqTrebleDb: Int = 0
 
     @Volatile
-    private var lastEqPreset: String = "flat"
+    private var lastEqPreset: String = "Flat"
+
+    @Synchronized
+    fun releaseGlobalEqualizer() {
+        try {
+            globalEqualizer?.enabled = false
+            globalEqualizer?.release()
+        } catch (_: Exception) {}
+        try {
+            globalBassBoost?.setStrength(0)
+            globalBassBoost?.enabled = false
+            globalBassBoost?.release()
+        } catch (_: Exception) {}
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
+                globalLoudnessEnhancer?.setTargetGain(0)
+                globalLoudnessEnhancer?.enabled = false
+                globalLoudnessEnhancer?.release()
+            }
+        } catch (_: Exception) {}
+        globalEqualizer = null
+        globalBassBoost = null
+        globalLoudnessEnhancer = null
+    }
 
     private fun reapplySavedEqualizerIfNeeded(context: Context) {
-        if (lastEqBassDb != 0 || lastEqMidDb != 0 || lastEqTrebleDb != 0 || lastEqPreset != "flat") {
+        if (lastEqBassDb != 0 || lastEqMidDb != 0 || lastEqTrebleDb != 0) {
             applyEqualizerSettings(context, lastEqBassDb, lastEqMidDb, lastEqTrebleDb, lastEqPreset)
         }
     }
 
     /**
      * Applies 3-band EQ (Bass, Mid, Treble in dB: -12..+12) + BassBoost + LoudnessEnhancer
-     * to Android's output mix (session 0) so both WebView <audio> and embedded YouTube playback
-     * receive audible hardware DSP equalization.
+     * to Android's output mix (session 0) only when non-Flat and WebView playback is active.
+     * Releases all hardware AudioEffects cleanly whenever EQ is Flat so OEM BassBoost never sticks.
      */
     @Synchronized
     fun applyEqualizerSettings(
@@ -1091,17 +1211,21 @@ object CallAndOverlayHelper {
         bassDb: Int,
         midDb: Int,
         trebleDb: Int,
-        presetName: String = "custom"
+        presetName: String = "Flat"
     ) {
         val clampedBass = bassDb.coerceIn(-12, 12)
         val clampedMid = midDb.coerceIn(-12, 12)
         val clampedTreble = trebleDb.coerceIn(-12, 12)
+        val isFlat = clampedBass == 0 && clampedMid == 0 && clampedTreble == 0
         lastEqBassDb = clampedBass
         lastEqMidDb = clampedMid
         lastEqTrebleDb = clampedTreble
-        lastEqPreset = presetName.ifBlank { "custom" }
+        lastEqPreset = if (isFlat) "Flat" else presetName.ifBlank { "Custom" }
 
-        val isFlat = clampedBass == 0 && clampedMid == 0 && clampedTreble == 0
+        if (isFlat) {
+            releaseGlobalEqualizer()
+            return
+        }
 
         try {
             var eq = globalEqualizer
@@ -1109,7 +1233,7 @@ object CallAndOverlayHelper {
                 eq = android.media.audiofx.Equalizer(100, 0)
                 globalEqualizer = eq
             }
-            eq.enabled = !isFlat
+            eq.enabled = true
             val numBands = eq.numberOfBands.toInt()
             val range = eq.bandLevelRange
             val minMb = if (range != null && range.size >= 2) range[0].toInt() else -1200
@@ -1132,20 +1256,24 @@ object CallAndOverlayHelper {
         }
 
         try {
-            var bb = globalBassBoost
-            if (bb == null) {
-                bb = android.media.audiofx.BassBoost(100, 0)
-                globalBassBoost = bb
-            }
-            if (bb.strengthSupported) {
-                if (clampedBass > 0) {
+            if (clampedBass > 0) {
+                var bb = globalBassBoost
+                if (bb == null) {
+                    bb = android.media.audiofx.BassBoost(100, 0)
+                    globalBassBoost = bb
+                }
+                if (bb.strengthSupported) {
                     bb.enabled = true
                     val strength = ((clampedBass.toFloat() / 12f) * 1000f).toInt().coerceIn(0, 1000).toShort()
                     bb.setStrength(strength)
-                } else {
-                    bb.setStrength(0)
-                    bb.enabled = false
                 }
+            } else {
+                try {
+                    globalBassBoost?.setStrength(0)
+                    globalBassBoost?.enabled = false
+                    globalBassBoost?.release()
+                } catch (_: Exception) {}
+                globalBassBoost = null
             }
         } catch (e: Exception) {
             Log.w(TAG, "Hardware BassBoost note: ${e.message}")
@@ -1153,18 +1281,22 @@ object CallAndOverlayHelper {
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                var le = globalLoudnessEnhancer
-                if (le == null) {
-                    le = android.media.audiofx.LoudnessEnhancer(0)
-                    globalLoudnessEnhancer = le
-                }
                 val boostMb = ((maxOf(clampedBass, clampedMid, clampedTreble).coerceAtLeast(0)) * 45).coerceIn(0, 600)
-                if (boostMb > 0 && !isFlat) {
+                if (boostMb > 0) {
+                    var le = globalLoudnessEnhancer
+                    if (le == null) {
+                        le = android.media.audiofx.LoudnessEnhancer(0)
+                        globalLoudnessEnhancer = le
+                    }
                     le.setTargetGain(boostMb)
                     le.enabled = true
                 } else {
-                    le.setTargetGain(0)
-                    le.enabled = false
+                    try {
+                        globalLoudnessEnhancer?.setTargetGain(0)
+                        globalLoudnessEnhancer?.enabled = false
+                        globalLoudnessEnhancer?.release()
+                    } catch (_: Exception) {}
+                    globalLoudnessEnhancer = null
                 }
             }
         } catch (_: Exception) {}

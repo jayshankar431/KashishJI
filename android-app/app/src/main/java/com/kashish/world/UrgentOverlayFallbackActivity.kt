@@ -20,6 +20,8 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.content.Intent
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
@@ -49,12 +51,29 @@ class UrgentOverlayFallbackActivity : AppCompatActivity() {
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        renderOverlayFromIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         activeRef = WeakReference(this)
+        setFinishOnTouchOutside(false)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                android.widget.Toast.makeText(
+                    this@UrgentOverlayFallbackActivity,
+                    "Please tap a button below to reply 💖",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        })
 
         // Acquire screen-bright WakeLock + turn screen on over lockscreen
-        CallAndOverlayHelper.wakeUpScreenImmediately(this, 18_000L)
+        CallAndOverlayHelper.wakeUpScreenImmediately(this, 25_000L)
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
@@ -67,21 +86,26 @@ class UrgentOverlayFallbackActivity : AppCompatActivity() {
             WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_ALLOW_LOCK_WHILE_SCREEN_ON or
                 WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
         )
 
-        val overlayDocId = intent?.getStringExtra("overlayDocId") ?: ""
-        val title = intent?.getStringExtra("title") ?: "Thinking of You 💖"
-        val message = intent?.getStringExtra("message") ?: "Jay sent you a special note right now!"
-        val imageUrl = intent?.getStringExtra("imageUrl") ?: ""
-        val theme = intent?.getStringExtra("theme")
-            ?: intent?.getStringExtra("popupColor")
+        renderOverlayFromIntent(intent)
+    }
+
+    private fun renderOverlayFromIntent(incoming: Intent?) {
+        val overlayDocId = incoming?.getStringExtra("overlayDocId") ?: ""
+        val title = incoming?.getStringExtra("title") ?: "Thinking of You 💖"
+        val message = incoming?.getStringExtra("message") ?: "Jay sent you a special note right now!"
+        val imageUrl = incoming?.getStringExtra("imageUrl") ?: ""
+        val theme = incoming?.getStringExtra("theme")
+            ?: incoming?.getStringExtra("popupColor")
             ?: "velvet-rose"
-        val fontStyle = intent?.getStringExtra("fontStyle") ?: "romantic-serif"
-        val phoneNumber = intent?.getStringExtra("phoneNumber") ?: ""
-        val buttonItemsJson = intent?.getStringExtra("buttonItems") ?: ""
-        val buttonsJson = intent?.getStringExtra("buttons") ?: ""
-        val notificationId = intent?.getIntExtra("notificationId", CallAndOverlayHelper.URGENT_NOTIFICATION_ID)
+        val fontStyle = incoming?.getStringExtra("fontStyle") ?: "romantic-serif"
+        val phoneNumber = incoming?.getStringExtra("phoneNumber") ?: ""
+        val buttonItemsJson = incoming?.getStringExtra("buttonItems") ?: ""
+        val buttonsJson = incoming?.getStringExtra("buttons") ?: ""
+        val notificationId = incoming?.getIntExtra("notificationId", CallAndOverlayHelper.URGENT_NOTIFICATION_ID)
             ?: CallAndOverlayHelper.URGENT_NOTIFICATION_ID
 
         if (phoneNumber.isNotBlank()) {
@@ -124,36 +148,7 @@ class UrgentOverlayFallbackActivity : AppCompatActivity() {
             setPadding(dp(22), dp(22), dp(22), dp(22))
         }
 
-        // Close button
-        val closeBtnBg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#1FFFFFFF"))
-            setStroke(dp(1), borderColor)
-        }
-        val closeBtn = TextView(this).apply {
-            text = "✕"
-            setTextColor(kickerColor)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            background = closeBtnBg
-            setOnClickListener {
-                if (overlayDocId.isNotBlank()) {
-                    FirestoreOverlayBackgroundService.markOverlayDismissedInFirestore(
-                        this@UrgentOverlayFallbackActivity,
-                        overlayDocId,
-                        "closed_x",
-                        "✕ Closed Popup"
-                    )
-                }
-                CallAndOverlayHelper.dismissPopupAndNotification(this@UrgentOverlayFallbackActivity, notificationId)
-                finish()
-            }
-        }
-        cardWrapper.addView(
-            closeBtn,
-            FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.END)
-        )
+        // Compulsory response mode: no close (✕) button so user responds using the bottom action buttons
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
