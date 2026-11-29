@@ -44,6 +44,7 @@ import {
   Moon,
   RotateCcw,
   Repeat1,
+  RefreshCw,
 } from 'lucide-react';
 import { MusicSearchOverlay } from './MusicSearchOverlay';
 import {
@@ -1605,6 +1606,7 @@ const MemoSongRow = memo(
   }: MemoSongRowProps) => (
     <div
       onMouseEnter={() => onPreCue(song)}
+      onPointerDown={() => onPreCue(song)}
       onTouchStart={() => onPreCue(song)}
       onClick={() => onSelect(song, queueContext, queueLabel, Boolean(showQueueControls))}
       style={{
@@ -1797,6 +1799,7 @@ const MemoTrackCard = memo(
     return (
       <div
         onMouseEnter={() => onPreCue(song)}
+        onPointerDown={() => onPreCue(song)}
         onTouchStart={() => onPreCue(song)}
         onClick={() =>
           onSelect(
@@ -4471,7 +4474,16 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
 
   // Home Mood Chips state (Relax, Workout, Focus, Party + All, Romantic, Lo-Fi, Punjabi)
   const [homeMood, setHomeMood] = useState<string>('All');
-  const [moodTracksCache, setMoodTracksCache] = useState<Record<string, YouTubeTrack[]>>({});
+  const [moodTracksCache, setMoodTracksCache] = useState<Record<string, YouTubeTrack[]>>(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? window.sessionStorage?.getItem('kashish_mood_cache_v1') : null;
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {}
+    return {};
+  });
   const moodTracksCacheRef = useRef<Record<string, YouTubeTrack[]>>(moodTracksCache);
   moodTracksCacheRef.current = moodTracksCache;
   const attemptedMoodKeysRef = useRef<Set<string>>(new Set());
@@ -5118,6 +5130,98 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       .join('_')}`;
   }, [recentHistorySeeds]);
 
+  // Pull-to-Refresh state & handlers for Music Player main scroll container
+  const mainScrollRef = useRef<HTMLElement | null>(null);
+  const pullStartYRef = useRef<number | null>(null);
+  const isPullingRef = useRef<boolean>(false);
+  const pullResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [pullDistance, setPullDistance] = useState<number>(0);
+  const [isPullRefreshing, setIsPullRefreshing] = useState<boolean>(false);
+  const [pullRefreshNonce, setPullRefreshNonce] = useState<number>(0);
+
+  useEffect(() => {
+    return () => {
+      if (pullResetTimerRef.current) {
+        clearTimeout(pullResetTimerRef.current);
+        pullResetTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handlePullToRefresh = useCallback(() => {
+    if (isPullRefreshing) return;
+    triggerHaptic(25);
+    setIsPullRefreshing(true);
+    setPullDistance(52);
+
+    const cacheKey = homeMood === 'All' ? recentHistoryCacheKey : homeMood;
+    attemptedMoodKeysRef.current.delete(cacheKey);
+    const nextCache = { ...moodTracksCacheRef.current };
+    delete nextCache[cacheKey];
+    moodTracksCacheRef.current = nextCache;
+    setMoodTracksCache(nextCache);
+    setPullRefreshNonce((n) => n + 1);
+
+    if (pullResetTimerRef.current) {
+      clearTimeout(pullResetTimerRef.current);
+    }
+    pullResetTimerRef.current = setTimeout(() => {
+      setIsPullRefreshing(false);
+      setPullDistance(0);
+      pullResetTimerRef.current = null;
+    }, 3500);
+  }, [homeMood, isPullRefreshing, recentHistoryCacheKey]);
+
+  const handleMainTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      if (isPullRefreshing || e.touches.length !== 1) return;
+      const scrollTop = mainScrollRef.current?.scrollTop ?? 0;
+      if (scrollTop <= 2) {
+        pullStartYRef.current = e.touches[0].clientY;
+        isPullingRef.current = false;
+      } else {
+        pullStartYRef.current = null;
+      }
+    },
+    [isPullRefreshing]
+  );
+
+  const handleMainTouchMove = useCallback(
+    (e: React.TouchEvent<HTMLElement>) => {
+      if (pullStartYRef.current === null || isPullRefreshing || e.touches.length !== 1) return;
+      const scrollTop = mainScrollRef.current?.scrollTop ?? 0;
+      if (scrollTop > 2) {
+        pullStartYRef.current = null;
+        isPullingRef.current = false;
+        setPullDistance(0);
+        return;
+      }
+      const dy = e.touches[0].clientY - pullStartYRef.current;
+      if (dy > 8) {
+        isPullingRef.current = true;
+        setPullDistance(Math.min(84, Math.round((dy - 8) * 0.45)));
+      } else if (isPullingRef.current) {
+        setPullDistance(0);
+      }
+    },
+    [isPullRefreshing]
+  );
+
+  const handleMainTouchEnd = useCallback(() => {
+    if (isPullRefreshing) {
+      pullStartYRef.current = null;
+      isPullingRef.current = false;
+      return;
+    }
+    if (isPullingRef.current && pullDistance >= 50) {
+      handlePullToRefresh();
+    } else {
+      setPullDistance(0);
+    }
+    pullStartYRef.current = null;
+    isPullingRef.current = false;
+  }, [handlePullToRefresh, isPullRefreshing, pullDistance]);
+
   useEffect(() => {
     const cacheKey = homeMood === 'All' ? recentHistoryCacheKey : homeMood;
     const existing = moodTracksCacheRef.current[cacheKey];
@@ -5208,7 +5312,17 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             }
           }
           if (merged.length > 0) {
-            setMoodTracksCache((prev) => ({ ...prev, [cacheKey]: merged }));
+            setMoodTracksCache((prev) => {
+              const updated = { ...prev, [cacheKey]: merged };
+              try {
+                const keys = Object.keys(updated);
+                const trimmed = keys.length > 6
+                  ? Object.fromEntries(keys.slice(-6).map((k) => [k, updated[k]]))
+                  : updated;
+                window.sessionStorage?.setItem('kashish_mood_cache_v1', JSON.stringify(trimmed));
+              } catch {}
+              return updated;
+            });
           }
         })
         .catch(() => {})
@@ -5216,9 +5330,15 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
           fetchCompleted = true;
           if (!controller.signal.aborted) {
             setIsLoadingMood(false);
+            setIsPullRefreshing(false);
+            setPullDistance(0);
+            if (pullResetTimerRef.current) {
+              clearTimeout(pullResetTimerRef.current);
+              pullResetTimerRef.current = null;
+            }
           }
         });
-    }, 180);
+    }, 1500);
 
     return () => {
       window.clearTimeout(timerId);
@@ -5227,7 +5347,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
         attemptedMoodKeysRef.current.delete(cacheKey);
       }
     };
-  }, [homeMood, recentHistoryCacheKey]);
+  }, [homeMood, recentHistoryCacheKey, pullRefreshNonce]);
 
   const getFilteredHomePools = useCallback((): {
     listenAgain: YouTubeTrack[];
@@ -6082,9 +6202,48 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
         {/* MAIN SCROLLABLE CONTENT AREA */}
         {isMelodiesPage && (
           <main
+            ref={mainScrollRef}
+            onTouchStart={handleMainTouchStart}
+            onTouchMove={handleMainTouchMove}
+            onTouchEnd={handleMainTouchEnd}
+            onTouchCancel={handleMainTouchEnd}
             style={{ backgroundColor: 'transparent', color: 'var(--ytm-text)' }}
             className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-4 sm:pb-6 space-y-6"
           >
+            {/* Pull-to-Refresh Indicator */}
+            {(pullDistance > 0 || isPullRefreshing) && (
+              <div
+                style={{
+                  height: `${isPullRefreshing ? 48 : Math.max(24, pullDistance)}px`,
+                  transition: isPullingRef.current ? 'none' : 'height 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }}
+                className="w-full flex items-center justify-center overflow-hidden select-none pointer-events-none"
+              >
+                <div
+                  style={{
+                    backgroundColor: 'var(--ytm-surface-elevated)',
+                    borderColor: 'var(--ytm-border)',
+                    color: 'var(--ytm-text)',
+                  }}
+                  className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-semibold shadow-sm"
+                >
+                  <RefreshCw
+                    style={{
+                      color: 'var(--ytm-accent)',
+                      transform: isPullRefreshing ? undefined : `rotate(${Math.min(360, pullDistance * 4)}deg)`,
+                    }}
+                    className={`w-3.5 h-3.5 ${isPullRefreshing ? 'animate-spin' : ''}`}
+                  />
+                  <span>
+                    {isPullRefreshing
+                      ? 'Refreshing songs...'
+                      : pullDistance >= 50
+                        ? 'Release to refresh'
+                        : 'Pull down to refresh'}
+                  </span>
+                </div>
+              </div>
+            )}
             {/* ==================== VIEW A: HOME PAGE ==================== */}
             {ytmView !== 'search' && (
               <div className="max-w-6xl mx-auto space-y-6 pb-2">

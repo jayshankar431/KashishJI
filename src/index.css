@@ -332,6 +332,7 @@ body {
 
 ::view-transition-new(root) {
   z-index: 9999;
+  will-change: clip-path;
 }
 
 /* Suppress element CSS transitions while View Transition captures the new state snapshot */
@@ -363,7 +364,7 @@ html[data-theme-transition="smooth"] textarea {
   transition-timing-function: var(--theme-ease);
 }
 
-/* When fallback crossfade theme transition is active, smoothly interpolate all text & dividers */
+/* When fallback crossfade theme transition is active, smoothly interpolate GPU-friendly color properties */
 html[data-theme-transition="smooth"] h1,
 html[data-theme-transition="smooth"] h2,
 html[data-theme-transition="smooth"] h3,
@@ -377,10 +378,8 @@ html[data-theme-transition="smooth"] svg {
     background-color var(--theme-duration) var(--theme-ease),
     border-color var(--theme-duration) var(--theme-ease),
     color var(--theme-duration) var(--theme-ease),
-    box-shadow var(--theme-duration) var(--theme-ease),
     fill var(--theme-duration) var(--theme-ease),
-    stroke var(--theme-duration) var(--theme-ease),
-    text-shadow var(--theme-duration) var(--theme-ease);
+    stroke var(--theme-duration) var(--theme-ease);
 }
 
 /* Allow text selection inside editable inputs, textareas, and code containers */

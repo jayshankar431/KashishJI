@@ -613,9 +613,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const isAdminAuthenticated =
     !!currentUser && currentUser.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase();
 
+  // Auto-check email verification status once when AdminPanel opens so verified tokens sync immediately
+  useEffect(() => {
+    if (!isOpen || !isAdminAuthenticated || !currentUser || currentUser.emailVerified) return;
+    let cancelled = false;
+    void currentUser
+      .reload()
+      .then(() => currentUser.getIdToken(true))
+      .then(() => {
+        if (!cancelled && auth.currentUser?.emailVerified) {
+          setEmailVerifiedState(true);
+          setAuthRefreshKey((k) => k + 1);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, isAdminAuthenticated, currentUser]);
+
   // Attach real-time Firestore listeners when admin panel is open & authenticated
   useEffect(() => {
     if (!isOpen || !isAdminAuthenticated) return;
+    if (!emailVerifiedState) {
+      setDataLoading(false);
+      return;
+    }
     setDataLoading(true);
 
     const unsubStats = onSnapshot(
@@ -722,7 +745,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     );
 
     const unsubContacts = onSnapshot(
-      collection(db, 'contacts'),
+      query(collection(db, 'contacts'), limit(500)),
       (snap) => {
         const list: any[] = [];
         snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
@@ -730,7 +753,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       },
       (err) => {
         console.error('[AdminPanel] contacts sync error:', err?.message || err);
-        setErrorText(`Contacts sync error: ${err.message}`);
+        if (err?.code === 'permission-denied') {
+          setErrorText(
+            'Contacts sync permission denied: verify your admin email or deploy firestore.rules to Firebase.'
+          );
+        } else {
+          setErrorText(`Contacts sync error: ${err.message}`);
+        }
       }
     );
 
@@ -823,7 +852,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       unsubContentDoc();
       unsubSettingsConfig();
     };
-  }, [isOpen, isAdminAuthenticated, authRefreshKey]);
+  }, [isOpen, isAdminAuthenticated, emailVerifiedState, authRefreshKey]);
 
   const isUserAdminAccount = (u: any) =>
     String(u?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase();

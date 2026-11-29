@@ -1,5 +1,4 @@
-import type React from 'react';
-import { flushSync } from 'react-dom';
+import React, { startTransition } from 'react';
 
 export type AppThemeId = 'default' | 'glass' | 'liquid-glass' | 'light' | 'pastel';
 
@@ -155,8 +154,8 @@ export function transitionThemeChange(
 
     try {
       const vt = docWithVT.startViewTransition(() => {
-        flushSync(() => {
-          applyThemeToDocument(nextTheme);
+        applyThemeToDocument(nextTheme);
+        startTransition(() => {
           onStateUpdate(nextTheme);
         });
       });
@@ -173,8 +172,9 @@ export function transitionThemeChange(
               ],
             },
             {
-              duration: 300,
+              duration: 360,
               easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+              fill: 'forwards',
               pseudoElement: '::view-transition-new(root)',
             }
           );

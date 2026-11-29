@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense, lazy } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense, lazy, startTransition } from 'react';
 import { useSite } from './siteContent';
 import { romanticAudio } from './audio';
 import { BackgroundEffects } from './components/BackgroundEffects';
@@ -600,26 +600,31 @@ export default function App() {
       }
     }
 
-    setNavDirection(direction);
     resetScrollToTopInstant();
-    setActiveTab(tab);
-
-    incrementStat(`visit_${tab}`);
-    trackSectionVisit(tab);
-    logNativeActivity(`🚶 ${site.name} moved to <b>${tab}</b> section`);
-
-    setProgress((prev) => {
-      const currentSections = prev.sectionsOpened || [];
-      const updatedSections = currentSections.includes(tab)
-        ? currentSections
-        : [...currentSections, tab];
-      return {
-        ...prev,
-        lastVisitedSection: tab,
-        sectionsOpened: updatedSections,
-        lastActivityDate: new Date().toISOString(),
-      };
+    startTransition(() => {
+      setNavDirection(direction);
+      setActiveTab(tab);
     });
+
+    // Defer analytics/stats/progress writes slightly so section transition paints immediately at 60fps
+    window.setTimeout(() => {
+      incrementStat(`visit_${tab}`);
+      trackSectionVisit(tab);
+      logNativeActivity(`🚶 ${site.name} moved to <b>${tab}</b> section`);
+
+      setProgress((prev) => {
+        const currentSections = prev.sectionsOpened || [];
+        const updatedSections = currentSections.includes(tab)
+          ? currentSections
+          : [...currentSections, tab];
+        return {
+          ...prev,
+          lastVisitedSection: tab,
+          sectionsOpened: updatedSections,
+          lastActivityDate: new Date().toISOString(),
+        };
+      });
+    }, 80);
   }, [resetScrollToTopInstant, site.name]);
 
   const handleTabSelectRef = useRef(handleTabSelect);
