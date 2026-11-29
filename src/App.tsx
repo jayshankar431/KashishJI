@@ -39,27 +39,15 @@ import {
   transitionThemeChange,
 } from './utils/themeUtils';
 
-// Code-split heavy sections & modals so they only load into RAM when opened
+import { GamesSection } from './components/GamesSection';
+import { GallerySection } from './components/GallerySection';
+import { SecretLetterSection } from './components/SecretLetterSection';
+import { CutePicSection } from './components/CutePicSection';
+import { ThemeSection, ThemeModal } from './components/ThemeSection';
+
+// Code-split AdminPanel so it only loads into RAM when opened by the owner
 const AdminPanel = lazy(() =>
   import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
-);
-const GamesSection = lazy(() =>
-  import('./components/GamesSection').then((m) => ({ default: m.GamesSection }))
-);
-const GallerySection = lazy(() =>
-  import('./components/GallerySection').then((m) => ({ default: m.GallerySection }))
-);
-const SecretLetterSection = lazy(() =>
-  import('./components/SecretLetterSection').then((m) => ({ default: m.SecretLetterSection }))
-);
-const CutePicSection = lazy(() =>
-  import('./components/CutePicSection').then((m) => ({ default: m.CutePicSection }))
-);
-const ThemeSection = lazy(() =>
-  import('./components/ThemeSection').then((m) => ({ default: m.ThemeSection }))
-);
-const ThemeModal = lazy(() =>
-  import('./components/ThemeSection').then((m) => ({ default: m.ThemeModal }))
 );
 
 const SectionSuspenseFallback: React.FC = () => (
