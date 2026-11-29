@@ -787,6 +787,75 @@ object NativeMusicPlayerEngine {
         return total.toDouble() / (1024.0 * 1024.0)
     }
 
+    fun downloadTrackToPublicDownloads(
+        context: Context,
+        videoId: String,
+        title: String,
+        artist: String,
+        onComplete: (Boolean, String) -> Unit
+    ) {
+        val cleanId = videoId.trim()
+        if (cleanId.length != 11) {
+            mainHandler.post { onComplete(false, "Invalid track ID") }
+            return
+        }
+        val appCtx = context.applicationContext
+        playExecutor.execute {
+            var conn: java.net.HttpURLConnection? = null
+            try {
+                val stream = resolveAudioStreamSync(cleanId, forceRefresh = false)
+                if (stream == null || stream.url.isBlank()) {
+                    mainHandler.post { onComplete(false, "Could not resolve audio stream") }
+                    return@execute
+                }
+                val safeTitle = title.ifBlank { "Track" }.replace(Regex("[^a-zA-Z0-9 ._-]"), "_").trim().take(50)
+                val safeArtist = artist.ifBlank { "Artist" }.replace(Regex("[^a-zA-Z0-9 ._-]"), "_").trim().take(30)
+                val ext = if (stream.mimeType.contains("mp4", true) || stream.mimeType.contains("m4a", true)) "m4a" else "webm"
+                val fileName = "$safeTitle - $safeArtist.$ext"
+
+                conn = (java.net.URL(stream.url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 12_000
+                    readTimeout = 30_000
+                    setRequestProperty("User-Agent", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 14; en_US; Quest 3)")
+                }
+                if (conn.responseCode !in 200..299) {
+                    mainHandler.post { onComplete(false, "Download failed (HTTP ${conn.responseCode})") }
+                    return@execute
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = android.content.ContentValues().apply {
+                        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+                        put(android.provider.MediaStore.Downloads.MIME_TYPE, if (ext == "m4a") "audio/mp4" else "audio/webm")
+                        put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/Kashishhh")
+                        put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = appCtx.contentResolver
+                    val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("MediaStore insert failed")
+                    resolver.openOutputStream(uri)?.use { out ->
+                        conn.inputStream.use { input -> input.copyTo(out, 16 * 1024) }
+                    }
+                    values.clear()
+                    values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "Kashishhh").apply { mkdirs() }
+                    val outFile = File(dir, fileName)
+                    outFile.outputStream().use { out ->
+                        conn.inputStream.use { input -> input.copyTo(out, 16 * 1024) }
+                    }
+                }
+                mainHandler.post { onComplete(true, "Saved to Downloads/Kashishhh/$fileName") }
+            } catch (e: Exception) {
+                mainHandler.post { onComplete(false, e.message ?: "Download failed") }
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+        }
+    }
+
     fun resolveAudioStreamJsonSync(videoId: String): String {
         val stream = resolveAudioStreamSync(videoId.trim(), false) ?: return "{}"
         return JSONObject().apply {

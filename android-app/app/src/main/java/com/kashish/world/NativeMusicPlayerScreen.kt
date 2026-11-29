@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -322,7 +323,24 @@ fun NativeMusicPlayerScreen(
                                     text = track.durationText,
                                     color = Color(0xFF64748B),
                                     fontSize = 11.sp,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
+                            }
+                            IconButton(onClick = {
+                                android.widget.Toast.makeText(context, "Downloading ${track.title}...", android.widget.Toast.LENGTH_SHORT).show()
+                                NativeMusicPlayerEngine.downloadTrackToPublicDownloads(
+                                    context = context,
+                                    videoId = track.videoId,
+                                    title = track.title,
+                                    artist = track.artist
+                                ) { _, msg ->
+                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Download offline",
+                                    tint = Color(0xFFF472B6)
                                 )
                             }
                         }

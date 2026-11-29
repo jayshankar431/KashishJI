@@ -219,7 +219,7 @@ class MainActivity : AppCompatActivity() {
         NativeSiteRepository.initAndRefresh(this)
 
         val hasSavedAuth = PermissionReporter.getSavedAuthToken(this).isNotBlank()
-        isNativeMode = hasSavedAuth
+        isNativeMode = false
 
         rootContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0A0810"))

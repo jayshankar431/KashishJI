@@ -19,7 +19,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -177,6 +179,39 @@ fun NativeHomeScreen(
                             Icon(Icons.Rounded.MusicNote, contentDescription = null, tint = Color(0xFFC4B5FD), modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Music", color = Color(0xFFEDE9FE), fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+
+                    if (site.features.voiceNote || site.features.galleryUpload) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally)
+                        ) {
+                            if (site.features.voiceNote) {
+                                OutlinedButton(
+                                    onClick = { onNavigateTab("home-voice") },
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, Color(0x66F43F5E)),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Mic, contentDescription = null, tint = Color(0xFFFDA4AF), modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Voice Note", color = Color(0xFFFFE4E6), fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            if (site.features.galleryUpload) {
+                                OutlinedButton(
+                                    onClick = { onNavigateTab("cute-pic") },
+                                    shape = RoundedCornerShape(999.dp),
+                                    border = BorderStroke(1.dp, Color(0x66FBBF24)),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, tint = Color(0xFFFDE68A), modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Send Picture", color = Color(0xFFFEF3C7), fontWeight = FontWeight.SemiBold)
+                                }
+                            }
                         }
                     }
                 }
