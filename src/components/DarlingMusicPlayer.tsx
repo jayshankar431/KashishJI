@@ -1679,22 +1679,22 @@ const MemoSongRow = memo(
           type="button"
           onClick={() => onToggleFavorite(song)}
           style={{ color: isFav ? 'var(--ytm-accent)' : 'var(--ytm-text-muted)' }}
-          className="p-2 rounded-full transition-colors cursor-pointer active:scale-[0.97]"
+          className="w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer active:scale-[0.97]"
           title={isFav ? 'Remove from Liked songs' : 'Add to Liked songs'}
           aria-label="Like song"
         >
-          <Heart className={`w-4 h-4 ${isFav ? 'fill-current' : ''}`} />
+          <Heart className={`w-4.5 h-4.5 ${isFav ? 'fill-current' : ''}`} />
         </button>
 
         <button
           type="button"
           onClick={() => onOpenPlaylistModal(song)}
           style={{ color: 'var(--ytm-text-muted)' }}
-          className="p-2 rounded-full transition-colors cursor-pointer active:scale-[0.97]"
+          className="w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer active:scale-[0.97]"
           title="Save to playlist"
           aria-label="Save to playlist"
         >
-          <Plus className="w-4 h-4" />
+          <Plus className="w-4.5 h-4.5" />
         </button>
 
         {!showQueueControls && (
@@ -1702,11 +1702,11 @@ const MemoSongRow = memo(
             type="button"
             onClick={() => onAddToQueue(song)}
             style={{ color: 'var(--ytm-text-muted)' }}
-            className="hidden sm:inline-flex p-2 rounded-full transition-colors cursor-pointer active:scale-[0.97]"
+            className="hidden sm:inline-flex w-10 h-10 rounded-full items-center justify-center transition-colors cursor-pointer active:scale-[0.97]"
             title="Add to Up Next queue"
             aria-label="Add to Up Next queue"
           >
-            <ListMusic className="w-4 h-4" />
+            <ListMusic className="w-4.5 h-4.5" />
           </button>
         )}
 
@@ -1715,11 +1715,11 @@ const MemoSongRow = memo(
             type="button"
             onClick={() => onRemoveFromPlaylist(showPlaylistRemoveId, song.videoId)}
             style={{ color: 'var(--ytm-text-muted)' }}
-            className="p-2 rounded-full transition-colors cursor-pointer active:scale-[0.97]"
+            className="w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer active:scale-[0.97]"
             title="Remove from playlist"
             aria-label="Remove from playlist"
           >
-            <Trash2 className="w-4 h-4" />
+            <Trash2 className="w-4.5 h-4.5" />
           </button>
         )}
 
@@ -1730,32 +1730,32 @@ const MemoSongRow = memo(
               disabled={idx === 0}
               onClick={() => onMoveQueueItem(idx, 'up')}
               style={{ color: 'var(--ytm-text-muted)' }}
-              className="p-1.5 rounded-lg disabled:opacity-25 cursor-pointer active:scale-[0.97]"
+              className="w-9 h-9 rounded-lg flex items-center justify-center disabled:opacity-25 cursor-pointer active:scale-[0.97]"
               title="Move up"
               aria-label="Move track up"
             >
-              <ChevronUp className="w-3.5 h-3.5" />
+              <ChevronUp className="w-4 h-4" />
             </button>
             <button
               type="button"
               disabled={idx === (totalInQueue || 1) - 1}
               onClick={() => onMoveQueueItem(idx, 'down')}
               style={{ color: 'var(--ytm-text-muted)' }}
-              className="p-1.5 rounded-lg disabled:opacity-25 cursor-pointer active:scale-[0.97]"
+              className="w-9 h-9 rounded-lg flex items-center justify-center disabled:opacity-25 cursor-pointer active:scale-[0.97]"
               title="Move down"
               aria-label="Move track down"
             >
-              <ChevronDown className="w-3.5 h-3.5" />
+              <ChevronDown className="w-4 h-4" />
             </button>
             <button
               type="button"
               onClick={() => onRemoveFromQueue(song.videoId)}
               style={{ color: 'var(--ytm-text-muted)' }}
-              className="p-1.5 rounded-lg cursor-pointer active:scale-[0.97]"
+              className="w-9 h-9 rounded-lg flex items-center justify-center cursor-pointer active:scale-[0.97]"
               title="Remove from queue"
               aria-label="Remove track from queue"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           </>
         )}
@@ -1852,7 +1852,7 @@ const MemoTrackCard = memo(
               e.stopPropagation();
               onToggleFavorite(song);
             }}
-            className={`absolute top-1.5 right-1.5 w-6 h-6 sm:w-7 sm:h-7 rounded-full text-white flex items-center justify-center transition-transform active:scale-[0.95] ${
+            className={`absolute top-1.5 right-1.5 w-8 h-8 sm:w-9 sm:h-9 rounded-full text-white flex items-center justify-center transition-transform active:scale-[0.95] ${
               isCarousel
                 ? 'bg-black/65 opacity-0 group-hover:opacity-100 hover:scale-110'
                 : 'bg-black/60'
@@ -6053,9 +6053,9 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                   }}
                   aria-label="Clear search query"
                   style={{ color: 'var(--ytm-text-muted)' }}
-                  className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 cursor-pointer hover:opacity-80"
+                  className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer hover:opacity-80"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-4 h-4" />
                 </button>
               )}
             </div>
@@ -7553,12 +7553,12 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               type="button"
               onClick={() => handleToggleFavorite(displayTrack)}
               style={{ color: 'var(--ytm-text-muted)' }}
-              className="p-2 rounded-full transition-colors cursor-pointer"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center transition-colors cursor-pointer"
               title="Favorite song"
               aria-label="Like current song"
             >
               <Heart
-                className={`w-4 h-4 sm:w-5 sm:h-5 ${
+                className={`w-5 h-5 ${
                   favoriteIds.has(displayTrack.videoId)
                     ? 'fill-[#fa2d48] text-[#fa2d48]'
                     : ''
@@ -7570,16 +7570,16 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               type="button"
               onClick={handleTogglePlayPause}
               style={{ color: 'var(--ytm-text)' }}
-              className="p-2 rounded-full active:scale-90 transition-all cursor-pointer"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center active:scale-90 transition-all cursor-pointer"
               title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
               aria-label={isPlaying ? 'Pause' : 'Play'}
             >
               {isBuffering ? (
-                <Loader2 className="w-5 h-5 sm:w-6 sm:h-6 animate-spin" />
+                <Loader2 className="w-5.5 h-5.5 sm:w-6 sm:h-6 animate-spin" />
               ) : isPlaying ? (
-                <Pause className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />
+                <Pause className="w-5.5 h-5.5 sm:w-6 sm:h-6 fill-current" />
               ) : (
-                <Play className="w-5 h-5 sm:w-6 sm:h-6 fill-current ml-0.5" />
+                <Play className="w-5.5 h-5.5 sm:w-6 sm:h-6 fill-current ml-0.5" />
               )}
             </button>
 
@@ -7587,11 +7587,11 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               type="button"
               onClick={playNextTrack}
               style={{ color: 'var(--ytm-text)' }}
-              className="p-2 rounded-full active:scale-90 transition-all cursor-pointer"
+              className="w-10 h-10 sm:w-11 sm:h-11 rounded-full flex items-center justify-center active:scale-90 transition-all cursor-pointer"
               title="Next (Right Arrow)"
               aria-label="Next track"
             >
-              <SkipForward className="w-5 h-5 sm:w-6 sm:h-6 fill-current" />
+              <SkipForward className="w-5.5 h-5.5 sm:w-6 sm:h-6 fill-current" />
             </button>
           </div>
         </footer>
