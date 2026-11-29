@@ -5383,6 +5383,11 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
   }, [currentTrack, homeMood, moodTracksCache, recentHistoryCacheKey, recentPlayedTracks, userId]);
 
   const isMelodiesPage = activeTab === 'melodies';
+  const hasVisitedMelodiesRef = useRef<boolean>(isMelodiesPage);
+  if (isMelodiesPage) {
+    hasVisitedMelodiesRef.current = true;
+  }
+  const keepMelodiesUiMounted = hasVisitedMelodiesRef.current;
   const filteredPool = useMemo(
     () =>
       activeResultSection === 'discover'
@@ -5992,7 +5997,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       }
     >
       {/* ==================== 1. YOUTUBE MUSIC TOP BAR (OPENS FULL-SCREEN 3-STAGE SEARCH) ==================== */}
-      {isMelodiesPage && (
+      {keepMelodiesUiMounted && (
         <div
           ref={searchContainerRef}
           style={{
@@ -6197,7 +6202,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       {/* ==================== 2. MIDDLE WORKSPACE: MAIN PAGE CONTENT ==================== */}
       <div className="relative flex-1 min-h-0 flex overflow-hidden">
         {/* MAIN SCROLLABLE CONTENT AREA */}
-        {isMelodiesPage && (
+        {keepMelodiesUiMounted && (
           <main
             ref={mainScrollRef}
             onTouchStart={handleMainTouchStart}

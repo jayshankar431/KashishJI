@@ -874,7 +874,12 @@ export default function App() {
     }));
   };
 
-
+  const isHomeTab = activeTab === 'home';
+  const isRoomsTab = activeTab === 'rooms';
+  const hasVisitedHomeRef = useRef<boolean>(isHomeTab);
+  const hasVisitedRoomsRef = useRef<boolean>(isRoomsTab);
+  if (isHomeTab) hasVisitedHomeRef.current = true;
+  if (isRoomsTab) hasVisitedRoomsRef.current = true;
 
   return (
     <div
@@ -1278,17 +1283,21 @@ export default function App() {
               currentTheme={appTheme}
             />
 
-            <div
-              key={activeTab}
-              className={
-                navDirection === 'back'
-                  ? 'swipe-enter-back'
-                  : navDirection === 'forward'
-                    ? 'swipe-enter-forward'
-                    : 'section-fade-slide'
-              }
-            >
-              {activeTab === 'home' && (
+            {/* Persistent Home & Rooms views (kept mounted once visited for 0ms instant bottom-nav switching) */}
+            {hasVisitedHomeRef.current && (
+              <div
+                style={{ display: isHomeTab ? 'block' : 'none' }}
+                aria-hidden={!isHomeTab}
+                className={
+                  isHomeTab
+                    ? navDirection === 'back'
+                      ? 'swipe-enter-back'
+                      : navDirection === 'forward'
+                        ? 'swipe-enter-forward'
+                        : 'section-fade-slide'
+                    : ''
+                }
+              >
                 <HomeSection
                   name={site.name}
                   birthday={site.birthday}
@@ -1300,9 +1309,23 @@ export default function App() {
                   onSendHug={handleSendHug}
                   viewMode="home"
                 />
-              )}
+              </div>
+            )}
 
-              {activeTab === 'rooms' && (
+            {hasVisitedRoomsRef.current && (
+              <div
+                style={{ display: isRoomsTab ? 'block' : 'none' }}
+                aria-hidden={!isRoomsTab}
+                className={
+                  isRoomsTab
+                    ? navDirection === 'back'
+                      ? 'swipe-enter-back'
+                      : navDirection === 'forward'
+                        ? 'swipe-enter-forward'
+                        : 'section-fade-slide'
+                    : ''
+                }
+              >
                 <HomeSection
                   name={site.name}
                   birthday={site.birthday}
@@ -1314,9 +1337,21 @@ export default function App() {
                   onSendHug={handleSendHug}
                   viewMode="rooms"
                 />
-              )}
+              </div>
+            )}
 
-            <Suspense fallback={<SectionSuspenseFallback />}>
+            {!isHomeTab && !isRoomsTab && activeTab !== 'melodies' && (
+              <div
+                key={activeTab}
+                className={
+                  navDirection === 'back'
+                    ? 'swipe-enter-back'
+                    : navDirection === 'forward'
+                      ? 'swipe-enter-forward'
+                      : 'section-fade-slide'
+                }
+              >
+              <Suspense fallback={<SectionSuspenseFallback />}>
               {activeTab === 'gallery' && (
                 <GallerySection
                   name={site.name}
@@ -1425,23 +1460,26 @@ export default function App() {
               );
             })()}
 
-            {activeTab !== 'home' && activeTab !== 'melodies' && activeTab !== 'rooms' && (
-              <div className="pt-8 pb-4 text-center">
-                <button
-                  onClick={() => handleTabSelect('rooms')}
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-full border text-sm font-bold shadow-md cursor-pointer transition-transform active:scale-95 hover:scale-105"
-                  style={{
-                    backgroundColor: 'var(--card-subtle)',
-                    borderColor: 'var(--card-border)',
-                    color: 'var(--accent)',
-                  }}
-                >
-                  <LayoutGrid className="w-4 h-4" />
-                  <span>Back to Rooms</span>
-                </button>
+            {(() => {
+              return (
+                <div className="pt-8 pb-4 text-center">
+                  <button
+                    onClick={() => handleTabSelect('rooms')}
+                    className="inline-flex items-center gap-2 px-6 py-3 rounded-full border text-sm font-bold shadow-md cursor-pointer transition-transform active:scale-95 hover:scale-105"
+                    style={{
+                      backgroundColor: 'var(--card-subtle)',
+                      borderColor: 'var(--card-border)',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    <LayoutGrid className="w-4 h-4" />
+                    <span>Back to Rooms</span>
+                  </button>
+                </div>
+              );
+            })()}
               </div>
             )}
-            </div>
           </main>
 
           {/* Fixed Android-Style Bottom Icon Navigation Bar (Melodies • Home • Rooms) */}
