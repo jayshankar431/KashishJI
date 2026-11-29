@@ -626,16 +626,20 @@ export const CANONICAL_TRACKS_BY_ID: ReadonlyMap<string, YouTubeTrack> = new Map
 export function resolveCanonicalTrack<T extends YouTubeTrack>(track: T): T {
   const canonical = CANONICAL_TRACKS_BY_ID.get(track.videoId);
   if (!canonical) return track;
-  const hasOfficialYtmArt =
-    Boolean(track.thumbnail) &&
-    (track.thumbnail.includes('googleusercontent.com') || track.thumbnail.includes('ggpht.com'));
+  const cleanThumb = (track.thumbnail || '').trim();
+  const hasOriginalArtwork =
+    Boolean(cleanThumb) &&
+    (cleanThumb.includes('googleusercontent.com') ||
+      cleanThumb.includes('ggpht.com') ||
+      (!cleanThumb.includes('i.ytimg.com') &&
+        (cleanThumb.startsWith('https://') || cleanThumb.startsWith('http://'))));
   return {
     ...track,
     videoId: canonical.videoId,
     title: canonical.title,
     artist: canonical.artist,
     album: canonical.album,
-    thumbnail: hasOfficialYtmArt ? track.thumbnail : canonical.thumbnail,
+    thumbnail: hasOriginalArtwork ? cleanThumb : canonical.thumbnail,
     durationText: canonical.durationText,
     durationSeconds: canonical.durationSeconds,
   };

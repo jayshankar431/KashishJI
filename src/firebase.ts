@@ -1,7 +1,13 @@
 import { initializeApp } from "firebase/app";
 import { getAnalytics, isSupported } from "firebase/analytics";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
-import { getFirestore, initializeFirestore, setLogLevel } from "firebase/firestore";
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  setLogLevel,
+} from "firebase/firestore";
 
 export const firebaseConfig = {
   apiKey: "AIzaSyAKgj9SY8sz6ESJWKr1SnKhp9CmaB_ls3o",
@@ -28,16 +34,23 @@ export const analyticsPromise = typeof window !== "undefined"
   ? isSupported().then((yes) => (yes ? getAnalytics(app) : null)).catch(() => null)
   : Promise.resolve(null);
 
-// Initialize Firebase Authentication & Firestore with automatic long-polling fallback for WebView & proxy stability
+// Initialize Firebase Authentication & Firestore with persistent offline cache + long-polling fallback for WebView stability
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 export const db = (() => {
   try {
     return initializeFirestore(app, {
+      localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
       experimentalAutoDetectLongPolling: true,
     });
   } catch {
-    return getFirestore(app);
+    try {
+      return initializeFirestore(app, {
+        experimentalAutoDetectLongPolling: true,
+      });
+    } catch {
+      return getFirestore(app);
+    }
   }
 })();
 

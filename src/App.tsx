@@ -554,7 +554,10 @@ export default function App() {
   }, []);
 
   const handleOpenThemeModal = useCallback(() => setIsThemeModalOpen(true), []);
-  const handleOpenAdmin = useCallback(() => setIsAdminOpen(true), []);
+  const handleOpenAdmin = useCallback(() => {
+    if (auth.currentUser?.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) return;
+    setIsAdminOpen(true);
+  }, []);
 
   const handleLockAgain = useCallback(async () => {
     try {
@@ -641,8 +644,11 @@ export default function App() {
         return true;
       }
 
-      // 1. Close top-level modals first
+      // 1. Close top-level modals first (consuming internal Admin drawers/dialogs before closing AdminPanel)
       if (isAdminOpenRef.current) {
+        if (typeof window.__kashishConsumeAdminBack === 'function' && window.__kashishConsumeAdminBack()) {
+          return true;
+        }
         setIsAdminOpen(false);
         return true;
       }
@@ -699,6 +705,10 @@ export default function App() {
 
       // 1. Close modals or Music Player sub-views first without leaving current tab
       if (isAdminOpenRef.current) {
+        if (typeof window.__kashishConsumeAdminBack === 'function' && window.__kashishConsumeAdminBack()) {
+          window.history.pushState({ tab: activeTabRef.current, isUnlocked: true }, '', `#${activeTabRef.current}`);
+          return;
+        }
         setIsAdminOpen(false);
         window.history.pushState({ tab: activeTabRef.current, isUnlocked: true }, '', `#${activeTabRef.current}`);
         return;
@@ -1194,7 +1204,11 @@ export default function App() {
             currentUserEmail={authUser?.email}
             currentUserName={authUser?.displayName}
             onSignOutUser={handleLockAgain}
-            onShowAdmin={() => setIsAdminOpen(true)}
+            onShowAdmin={
+              authUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()
+                ? handleOpenAdmin
+                : undefined
+            }
             isForceLocked={isForceLockedForUser}
             onForceLockPasscodeUnlock={() => setForceLockBypassed(true)}
           />
@@ -1202,7 +1216,7 @@ export default function App() {
         /* Main Website: Created only after correct unlock */
         <div
           style={{ paddingTop: 'calc(3.5rem + env(safe-area-inset-top, 0px))' }}
-          className="relative z-10 min-h-screen min-h-[100dvh] flex flex-col justify-between"
+          className="relative z-10 w-full max-w-full overflow-x-clip min-h-screen min-h-[100dvh] flex flex-col justify-between"
         >
           {/* Top Bar Navigation */}
           <Navbar
@@ -1221,8 +1235,8 @@ export default function App() {
           <main
             className={
               activeTab === 'melodies'
-                ? 'flex-1 w-full'
-                : 'flex-1 max-w-4xl mx-auto w-full px-3 sm:px-6 pt-3 sm:pt-4 pb-24 sm:pb-28'
+                ? 'flex-1 w-full min-w-0'
+                : 'flex-1 max-w-4xl mx-auto w-full min-w-0 px-3 sm:px-6 pt-3 sm:pt-4 pb-24 sm:pb-28'
             }
           >
             {/* Full-Page Persistent In-App YouTube Music & Video Studio (visible as full page on Melodies tab, stays alive in background on other tabs) */}
@@ -1523,8 +1537,8 @@ export default function App() {
         </Suspense>
       )}
 
-      {/* Full-Screen Kashish Control Center (lazy-loaded & mounted only when open for zero background overhead) */}
-      {isAdminOpen && (
+      {/* Full-Screen Kashish Control Center (owner email only on Web & APK, lazy-loaded & mounted only when open) */}
+      {authUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() && isAdminOpen && (
         <Suspense fallback={<SectionSuspenseFallback />}>
           <AdminPanel
             isOpen={isAdminOpen}

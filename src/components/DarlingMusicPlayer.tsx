@@ -3838,13 +3838,16 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
 
       const resolvedPlayableId = getKnownPlayableVideoId(unifiedTrack.videoId);
 
-      // If tapping the exact song that is already loaded in Native ExoPlayer, toggle play/pause immediately
+      // If tapping the exact song that is already active/paused in Native ExoPlayer, toggle play/pause immediately
       if (
         playbackBackendRef.current === 'exo' &&
         hasNativeExoPlayer() &&
         currentTrackRef.current?.videoId === unifiedTrack.videoId &&
         (loadedExoVideoIdRef.current === unifiedTrack.videoId ||
-          loadedExoVideoIdRef.current === resolvedPlayableId)
+          loadedExoVideoIdRef.current === resolvedPlayableId) &&
+        (exoMetricsRef.current.state === 'playing' ||
+          exoMetricsRef.current.state === 'paused' ||
+          exoMetricsRef.current.state === 'buffering')
       ) {
         if (exoMetricsRef.current.state === 'playing') {
           pausePlayback();
@@ -3885,24 +3888,27 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
         } catch {}
       }
 
-      // Record listening duration for the previous track before switching (for personalized skip/affinity learning)
-      if (currentTrackRef.current && trackListenStartPerfRef.current !== null) {
-        const listenedSec = (tapStartPerf - trackListenStartPerfRef.current) / 1000;
-        recordTrackListenDuration(userIdRef.current, currentTrackRef.current, listenedSec);
-      }
-      trackListenStartPerfRef.current = tapStartPerf;
-      recordTrackPlayEvent(userIdRef.current, unifiedTrack);
-
-      // Persist as the current user's last actually PLAYED song
-      saveUserLastPlayedTrack(userIdRef.current, unifiedTrack);
-      setRecentPlayedTracks(
-        loadUserRecentPlayedTracks(userIdRef.current).map((t) => resolveCanonicalTrack(t))
-      );
-
+      const prevTrackForListen = currentTrackRef.current;
       tapTimestampRef.current = tapStartPerf;
       tapToReadyRecordedRef.current = null;
       firstAudioReachedRef.current = false;
 
+      // Update both ref and state synchronously so all downstream handlers read the exact selected track immediately
+      currentTrackRef.current = unifiedTrack;
+      setCurrentTrack(unifiedTrack);
+      setIsBuffering(true);
+      setStatusNotice(null);
+      triedEmbedIdsRef.current.clear();
+      triedEmbedIdsRef.current.add(unifiedTrack.videoId);
+
+      // Start playback FIRST at 0ms inside the user's click/tap gesture before any storage/telemetry work
+      startNativeAudioStreamWithEqFallback(unifiedTrack, 0);
+
+      // Post native notification + abandon competing Java AudioFocus
+      nativeNotifiedPlayingKeyRef.current = null;
+      applyMediaMetadata(unifiedTrack, true);
+
+      // Record telemetry, history & activity after playback has already been dispatched
       const telemetryEntry: PlaybackTelemetryEntry = {
         videoId: unifiedTrack.videoId,
         title: unifiedTrack.title,
@@ -3918,20 +3924,16 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
         store.playbacks.push(telemetryEntry);
       }
 
-      // Update both ref and state synchronously so all downstream handlers read the exact selected track immediately
-      currentTrackRef.current = unifiedTrack;
-      setCurrentTrack(unifiedTrack);
-      setIsBuffering(true);
-      setStatusNotice(null);
-      triedEmbedIdsRef.current.clear();
-      triedEmbedIdsRef.current.add(unifiedTrack.videoId);
-
-      // Post native notification + immediately abandon competing Java AudioFocus BEFORE starting WebView media
-      nativeNotifiedPlayingKeyRef.current = null;
-      applyMediaMetadata(unifiedTrack, true);
-
-      // Start playback synchronously inside the user's click/tap gesture (uses Web Audio EQ stream when Equalizer is active on Web, or YouTube IFrame + Android Hardware EQ)
-      startNativeAudioStreamWithEqFallback(unifiedTrack, 0);
+      if (prevTrackForListen && trackListenStartPerfRef.current !== null) {
+        const listenedSec = (tapStartPerf - trackListenStartPerfRef.current) / 1000;
+        recordTrackListenDuration(userIdRef.current, prevTrackForListen, listenedSec);
+      }
+      trackListenStartPerfRef.current = tapStartPerf;
+      recordTrackPlayEvent(userIdRef.current, unifiedTrack);
+      saveUserLastPlayedTrack(userIdRef.current, unifiedTrack);
+      setRecentPlayedTracks(
+        loadUserRecentPlayedTracks(userIdRef.current).map((t) => resolveCanonicalTrack(t))
+      );
 
       void logNativeActivity(
         `🎵 ${recipientName} played song: <b>${unifiedTrack.title}</b> (${unifiedTrack.artist})`

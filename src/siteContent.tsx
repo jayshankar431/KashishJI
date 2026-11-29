@@ -279,6 +279,7 @@ export const SiteContentProvider: React.FC<{ children: React.ReactNode }> = ({ c
     let unsubContent: (() => void) | null = null;
     let unsubSettings: (() => void) | null = null;
     let cancelled = false;
+    let settingsSeq = 0;
 
     const cleanupDocListeners = () => {
       if (unsubContent) {
@@ -322,6 +323,7 @@ export const SiteContentProvider: React.FC<{ children: React.ReactNode }> = ({ c
         doc(db, 'settings', 'config'),
         async (snap) => {
           if (snap.exists()) {
+            const seq = ++settingsSeq;
             const rawData = { ...(snap.data() as Partial<SiteContent>) };
             const stateData = { ...rawData };
             if (
@@ -332,7 +334,7 @@ export const SiteContentProvider: React.FC<{ children: React.ReactNode }> = ({ c
               const resolved = await resolveFirestoreMediaUrl(stateData.musicUrl);
               if (resolved) stateData.musicUrl = resolved;
             }
-            if (cancelled) return;
+            if (cancelled || seq !== settingsSeq) return;
             setOverrides((prev) => {
               const nextState = { ...prev, ...stateData };
               try {

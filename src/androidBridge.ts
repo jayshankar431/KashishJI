@@ -118,6 +118,7 @@ declare global {
     __triggerAutoContactsSync?: () => void;
     __kashishResolveNativeReq?: (reqId: string, payload: string) => void;
     __kashishConsumeBack?: () => boolean;
+    __kashishConsumeAdminBack?: () => boolean;
     __kashishConsumeMusicPlayerBack?: () => boolean;
     __kashishAppInBackground?: boolean;
     __kashishCompulsoryOverlayOpen?: boolean;

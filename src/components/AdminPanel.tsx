@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   collection,
   doc,
@@ -175,6 +175,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   });
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(false);
+  const hasHydratedContentRef = useRef<boolean>(false);
+  const hasHydratedSettingsRef = useRef<boolean>(false);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sidebarOpenRef = useRef<boolean>(sidebarOpen);
+  sidebarOpenRef.current = sidebarOpen;
+
+  // Reset per-session hydration flags when AdminPanel closes so next open syncs fresh Firestore values
+  useEffect(() => {
+    if (!isOpen) {
+      hasHydratedContentRef.current = false;
+      hasHydratedSettingsRef.current = false;
+    }
+  }, [isOpen]);
 
   // Lock background page scroll when mobile drawer is open & close drawer on Escape
   useEffect(() => {
@@ -731,11 +744,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       }
     );
 
-    // Real-time listener for Content Editor (content/main) to guarantee last saved values persist
+    // Real-time listener for Content Editor (content/main) — hydrate editor fields once per open session
+    // so live snapshots never overwrite active unsaved typing/drafts
     const unsubContentDoc = onSnapshot(
       doc(db, 'content', 'main'),
       (snap) => {
-        if (!snap.exists()) return;
+        if (!snap.exists() || hasHydratedContentRef.current) return;
+        hasHydratedContentRef.current = true;
         const d = snap.data();
         if (d.name !== undefined) setEditRecipientName(d.name);
         if (d.birthday !== undefined) setEditCountdownDate(d.birthday);
@@ -750,12 +765,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       }
     );
 
-    // Real-time listener for Settings & App Control (settings/config) to guarantee last saved values persist
+    // Real-time listener for Settings & App Control (settings/config) — hydrate editor fields once per open session
     const unsubSettingsConfig = onSnapshot(
       doc(db, 'settings', 'config'),
       (snap) => {
         if (!snap.exists()) return;
         const d = snap.data();
+        if (Array.isArray(d.savedSounds)) {
+          const defaultUrls = new Set(DEFAULT_SAVED_SOUNDS.map((s) => s.url));
+          setCustomSounds(d.savedSounds.filter((s: any) => s.url && !defaultUrls.has(s.url)));
+        }
+        if (hasHydratedSettingsRef.current) return;
+        hasHydratedSettingsRef.current = true;
         if (d.features) {
           if (d.features.games !== undefined) setFeatGames(d.features.games);
           if (d.features.galleryUpload !== undefined) setFeatGalleryUpload(d.features.galleryUpload);
@@ -782,10 +803,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         if (d.cloudinaryApiKey !== undefined) setApiKeyInput(d.cloudinaryApiKey);
         if (d.cloudinaryApiSecret !== undefined) setApiSecretInput(d.cloudinaryApiSecret);
         if (d.cloudinaryGalleryFolder !== undefined) setGalleryFolderInput(d.cloudinaryGalleryFolder);
-        if (Array.isArray(d.savedSounds) && d.savedSounds.length > 0) {
-          const defaultUrls = new Set(DEFAULT_SAVED_SOUNDS.map((s) => s.url));
-          setCustomSounds(d.savedSounds.filter((s: any) => s.url && !defaultUrls.has(s.url)));
-        }
       },
       (err) => {
         console.error('[AdminPanel] settings/config sync error:', err?.message || err);
@@ -1016,14 +1033,52 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     }
   };
 
+  const confirmDialogRef = useRef(confirmDialog);
+  confirmDialogRef.current = confirmDialog;
+  const previewMediaRef = useRef(previewMedia);
+  previewMediaRef.current = previewMedia;
+
+  // Register Android hardware Back button consumer for internal AdminPanel modals/drawers
+  useEffect(() => {
+    if (!isOpen) {
+      delete window.__kashishConsumeAdminBack;
+      return;
+    }
+    window.__kashishConsumeAdminBack = () => {
+      if (confirmDialogRef.current) {
+        setConfirmDialog(null);
+        return true;
+      }
+      if (previewMediaRef.current) {
+        setPreviewMedia(null);
+        return true;
+      }
+      if (sidebarOpenRef.current) {
+        setSidebarOpen(false);
+        return true;
+      }
+      return false;
+    };
+    return () => {
+      delete window.__kashishConsumeAdminBack;
+    };
+  }, [isOpen]);
+
   const notifyStatus = (msg: string, isErr = false) => {
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
     if (isErr) {
       setErrorText(msg);
       setStatusText('');
     } else {
       setStatusText(msg);
       setErrorText('');
-      setTimeout(() => setStatusText(''), 4000);
+      statusTimerRef.current = setTimeout(() => {
+        setStatusText('');
+        statusTimerRef.current = null;
+      }, 4000);
     }
   };
 

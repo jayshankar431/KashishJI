@@ -165,13 +165,13 @@ object NativeMusicPlayerEngine {
             httpFactory
         }
 
-        // Fast-start anti-stutter buffer: starts audio in ~450ms while buffering up to 45s ahead
+        // Ultra-fast-start anti-stutter buffer: starts audio in ~220ms while buffering up to 45s ahead
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // minBufferMs
+                12_000, // minBufferMs
                 45_000, // maxBufferMs
-                450,    // bufferForPlaybackMs (fast instant start)
-                1_100   // bufferForPlaybackAfterRebufferMs
+                220,    // bufferForPlaybackMs (near-instant start on tap)
+                600     // bufferForPlaybackAfterRebufferMs
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -305,6 +305,36 @@ object NativeMusicPlayerEngine {
         MainActivity.dispatchNativeAudioState(payload)
     }
 
+    private fun startPreparedMediaOnMain(
+        appCtx: Context,
+        cleanId: String,
+        streamUrl: String,
+        startSeconds: Double,
+        token: Long
+    ) {
+        if (token != playTokenCounter.get()) return
+        try {
+            val player = ensurePlayerOnMain(appCtx)
+            val mediaItem = MediaItem.Builder()
+                .setUri(streamUrl)
+                .setMediaId(cleanId)
+                .setCustomCacheKey("yt_audio_$cleanId")
+                .build()
+
+            player.setMediaItem(mediaItem)
+            player.prepare()
+            if (startSeconds > 0.5) {
+                player.seekTo((startSeconds * 1000.0).toLong())
+            }
+            player.volume = currentVolume
+            player.playWhenReady = true
+            attachEqualizerToSession(player.audioSessionId)
+        } catch (e: Exception) {
+            Log.w(TAG, "ExoPlayer start failed: ${e.message}")
+            emitStateToWebView("error", e.message ?: "ExoPlayer failed")
+        }
+    }
+
     fun playTrack(
         context: Context,
         videoId: String,
@@ -325,6 +355,15 @@ object NativeMusicPlayerEngine {
         currentArtist = artist.ifBlank { "Music Artist" }
         currentThumbnail = thumbnail.trim()
 
+        // Zero-hop fast path: if stream URL is already cached/preloaded, start ExoPlayer directly on main looper
+        val cached = streamCache[cleanId]
+        if (cached != null && System.currentTimeMillis() < cached.expiresAtMs && cached.url.isNotBlank()) {
+            mainHandler.post {
+                startPreparedMediaOnMain(appCtx, cleanId, cached.url, startSeconds, token)
+            }
+            return
+        }
+
         mainHandler.post {
             val player = ensurePlayerOnMain(appCtx)
             player.playWhenReady = false
@@ -344,29 +383,8 @@ object NativeMusicPlayerEngine {
                 return@execute
             }
 
-            val streamUrl = resolved.url
             mainHandler.post {
-                if (token != playTokenCounter.get()) return@post
-                try {
-                    val player = ensurePlayerOnMain(appCtx)
-                    val mediaItem = MediaItem.Builder()
-                        .setUri(streamUrl)
-                        .setMediaId(cleanId)
-                        .setCustomCacheKey("yt_audio_$cleanId")
-                        .build()
-
-                    player.setMediaItem(mediaItem)
-                    player.prepare()
-                    if (startSeconds > 0.5) {
-                        player.seekTo((startSeconds * 1000.0).toLong())
-                    }
-                    player.volume = currentVolume
-                    player.playWhenReady = true
-                    attachEqualizerToSession(player.audioSessionId)
-                } catch (e: Exception) {
-                    Log.w(TAG, "ExoPlayer start failed: ${e.message}")
-                    emitStateToWebView("error", e.message ?: "ExoPlayer failed")
-                }
+                startPreparedMediaOnMain(appCtx, cleanId, resolved.url, startSeconds, token)
             }
         }
     }

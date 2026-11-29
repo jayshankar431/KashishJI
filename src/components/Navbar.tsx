@@ -8,7 +8,7 @@ import {
   ArrowLeft,
   ShieldCheck,
 } from 'lucide-react';
-import { auth } from '../firebase';
+import { auth, ADMIN_EMAIL } from '../firebase';
 import type { AppThemeId } from './ThemeSection';
 
 export type NavTab =
@@ -166,8 +166,8 @@ export const Navbar: React.FC<NavbarProps> = memo(({
             )}
           </button>
 
-          {/* Admin Panel Access - Restricted to specific email */}
-          {auth.currentUser?.email === 'jayshankar431@gmail.com' && (
+          {/* Admin Panel Access - Restricted to owner email on both Web and APK */}
+          {auth.currentUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() && (
             <button
               type="button"
               onClick={() => {

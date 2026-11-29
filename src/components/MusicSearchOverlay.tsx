@@ -25,6 +25,7 @@ import {
   fetchYouTubeSuggestions,
   getInstantSuggestions,
   normalizeSquareThumbnail,
+  prewarmTrackPlayback,
   searchYouTubeCategorized,
 } from '../services/youtubeSearch';
 import { triggerHaptic } from '../androidBridge';
@@ -383,6 +384,7 @@ export const MusicSearchOverlay: React.FC<MusicSearchOverlayProps> = ({
     return (
       <div
         key={`sr-song-${song.videoId}-${idx}`}
+        onPointerDown={() => prewarmTrackPlayback(song.videoId)}
         onClick={() => {
           triggerHaptic(20);
           onPlaySong({ ...song, mediaType: 'song', catalogSource: 'youtube_music' });
@@ -474,6 +476,7 @@ export const MusicSearchOverlay: React.FC<MusicSearchOverlayProps> = ({
     return (
       <div
         key={`sr-vid-${vid.videoId}-${idx}`}
+        onPointerDown={() => prewarmTrackPlayback(vid.videoId)}
         onClick={() => {
           triggerHaptic(20);
           onPlayVideo({ ...vid, mediaType: 'video', catalogSource: 'youtube_video' });

@@ -38,12 +38,14 @@ export function getHighResThumbnailUrl(videoId: string): string {
 export function normalizeSquareThumbnail(rawUrl: string | undefined, videoId: string): string {
   const clean = (rawUrl || '').trim();
   if (clean.includes('googleusercontent.com') || clean.includes('ggpht.com')) {
-    return clean.replace(/=w\d+-h\d+[^&?]*/, '=w300-h300-l85-rj');
+    return clean.replace(/=w\d+-h\d+[^&?]*/, '=w544-h544-l90-rj');
+  }
+  // Preserve any valid original-source artwork URL (avoid overwriting original artwork with YouTube thumbnails)
+  if (clean && (clean.startsWith('https://') || clean.startsWith('http://'))) {
+    return clean;
   }
   if (videoId) {
-    // mqdefault.jpg (320x180, ~10KB) has 100% first-hit availability and zero black letterbox bars,
-    // cropping cleanly to 1:1 square with instant load speed in Android WebView/APK.
-    return `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
+    return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   }
   return clean;
 }
@@ -471,7 +473,7 @@ async function searchVideosViaBackendApi(
   return videos.map((v) => ({
     ...v,
     mediaType: 'video',
-    thumbnail: getHighResThumbnailUrl(v.videoId),
+    thumbnail: v.thumbnail?.trim() ? normalizeSquareThumbnail(v.thumbnail, v.videoId) : getHighResThumbnailUrl(v.videoId),
   }));
 }
 
@@ -656,7 +658,7 @@ async function searchViaPipedVideos(
       videoId,
       title: item.title || 'Untitled Video',
       artist: item.uploaderName?.replace(/ - Topic$/i, '') || 'YouTube Video',
-      thumbnail: getHighResThumbnailUrl(videoId),
+      thumbnail: item.thumbnail?.trim() ? normalizeSquareThumbnail(item.thumbnail, videoId) : getHighResThumbnailUrl(videoId),
       durationText: formatDuration(durSec),
       durationSeconds: durSec,
       viewsText: views,
@@ -1071,6 +1073,17 @@ export async function findEmbeddableAlternative(
  * Proactively verifies whether `track.videoId` is embeddable and warms up its stream/artwork
  * in the background so `Next` starts with near-zero delay.
  */
+export function prewarmTrackPlayback(videoId?: string): void {
+  const cleanId = (videoId || '').trim();
+  if (!cleanId) return;
+  const playableId = getKnownPlayableVideoId(cleanId);
+  try {
+    if (typeof window !== 'undefined' && typeof window.AndroidApp?.nativePreloadTrack === 'function') {
+      window.AndroidApp.nativePreloadTrack(playableId);
+    }
+  } catch {}
+}
+
 export async function preloadNextTrackResources(
   track: YouTubeTrack,
   isHighQuality: boolean,
@@ -1079,14 +1092,18 @@ export async function preloadNextTrackResources(
   if (!track?.videoId) return '';
 
   const knownId = verifiedPlayableIdMap.get(track.videoId);
-  if (knownId) return knownId;
+  if (knownId) {
+    prewarmTrackPlayback(knownId);
+    return knownId;
+  }
 
-  // 1. Pre-warm thumbnail artwork according to Quality / Data Saver mode
+  // 0. Immediately warm native ExoPlayer stream resolver without waiting for oEmbed
+  prewarmTrackPlayback(track.videoId);
+
+  // 1. Pre-warm original-source thumbnail artwork
   if (typeof window !== 'undefined' && typeof Image !== 'undefined') {
     const img = new Image();
-    img.src = isHighQuality
-      ? normalizeSquareThumbnail(track.thumbnail, track.videoId)
-      : `https://i.ytimg.com/vi/${track.videoId}/mqdefault.jpg`;
+    img.src = normalizeSquareThumbnail(track.thumbnail, track.videoId);
   }
 
   // 2. Verify oEmbed availability; if 401/403/404, resolve an embeddable alternative ahead of time

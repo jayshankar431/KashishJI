@@ -384,7 +384,10 @@ class MainActivity : AppCompatActivity() {
                 if (isCaptureEnabled && isImage) {
                     openCamera()
                 } else {
-                    val pickerIntent = fileChooserParams?.createIntent()
+                    val pickerIntent = fileChooserParams?.createIntent() ?: Intent(Intent.ACTION_GET_CONTENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    }
                     val cameraIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
 
                     val imageFile = createImageFile()
@@ -399,7 +402,13 @@ class MainActivity : AppCompatActivity() {
 
                     val chooser = Intent.createChooser(pickerIntent, "Select Source")
                     chooser.putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(cameraIntent))
-                    resultLauncher.launch(chooser)
+                    try {
+                        resultLauncher.launch(chooser)
+                    } catch (_: Exception) {
+                        filePickerCallback?.onReceiveValue(null)
+                        filePickerCallback = null
+                        return false
+                    }
                 }
                 return true
             }

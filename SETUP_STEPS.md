@@ -46,7 +46,7 @@ Realme phones background apps ko kill kar dete hain. Kashish ke phone me ye 3 se
 
 ---
 
-## 5. Server Environment Variables (Vercel / Cloud Run / Render)
+## 5. Server Environment Variables (Firebase / Cloud Run / Render)
 Apne server environment me ye variables set karein (kisi bhi file me service account key hardcode nahi karni hai):
 - **`FIREBASE_SERVICE_ACCOUNT_KEY`**: Firebase Console -> *Project Settings -> Service accounts -> Generate new private key* se mile JSON ko single-line string bana kar paste karein.
 - **`FIREBASE_PROJECT_ID`**: `kashishhji`
