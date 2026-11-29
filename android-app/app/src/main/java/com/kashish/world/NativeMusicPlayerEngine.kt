@@ -829,7 +829,7 @@ object NativeMusicPlayerEngine {
         playExecutor.execute {
             var conn: HttpURLConnection? = null
             try {
-                val stream = resolveAudioStreamSync(cleanId, forceRefresh = false)
+                val stream = resolveAudioStreamSync(appCtx, cleanId, title, artist, forceRefresh = false)
                 if (stream == null || stream.url.isBlank()) {
                     mainHandler.post { onComplete(false, "Could not resolve audio stream") }
                     return@execute

@@ -24,7 +24,8 @@ import com.google.common.util.concurrent.ListenableFuture
  * - Exposes rich lock-screen, notification-shade, Bluetooth, and wired headset transport controls
  *   (including Next / Previous routing into [NativeMusicSession] queue via [ForwardingPlayer]).
  */
-@OptIn(UnstableApi::class)
+@OptIn(markerClass = [UnstableApi::class])
+@Suppress("UnsafeOptInUsageError")
 class KashishMediaSessionService : MediaSessionService() {
 
     companion object {
