@@ -17,7 +17,13 @@ import android.webkit.JavascriptInterface
 import android.widget.Toast
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 @Suppress("UnsafeOptInUsageError")
 class AndroidAppInterface(private val context: Context) {
@@ -411,6 +417,150 @@ class AndroidAppInterface(private val context: Context) {
             }
         } catch (_: Exception) {
             4
+        }
+    }
+
+    companion object {
+        private val apkDownloadExecutor = Executors.newSingleThreadExecutor()
+        @Volatile
+        private var isDownloadingApk = false
+    }
+
+    @JavascriptInterface
+    fun downloadAndInstallApk(url: String, fileName: String) {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty()) return
+        if (!cleanUrl.startsWith("https://", ignoreCase = true) &&
+            !cleanUrl.startsWith("http://", ignoreCase = true)
+        ) {
+            return
+        }
+        if (isDownloadingApk) {
+            showToast("Update download already in progress...")
+            return
+        }
+        isDownloadingApk = true
+        val safeName = fileName.trim().ifBlank { "Kashishhh-update.apk" }
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .let { if (it.endsWith(".apk", ignoreCase = true)) it else "$it.apk" }
+
+        MainActivity.dispatchApkDownloadProgress(0, "downloading", "Starting download...")
+
+        apkDownloadExecutor.execute {
+            var conn: HttpURLConnection? = null
+            try {
+                var currentUrl = cleanUrl
+                var redirects = 0
+                while (redirects < 6) {
+                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        instanceFollowRedirects = false
+                        connectTimeout = 15_000
+                        readTimeout = 60_000
+                        setRequestProperty("User-Agent", "KashishApp-AndroidUpdater/1.0")
+                    }
+                    val code = conn.responseCode
+                    if (code in 300..399) {
+                        val loc = conn.getHeaderField("Location")?.trim()
+                        conn.disconnect()
+                        if (loc.isNullOrEmpty()) break
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                        redirects++
+                        continue
+                    }
+                    break
+                }
+
+                val activeConn = conn ?: throw IllegalStateException("Connection failed")
+                val status = activeConn.responseCode
+                if (status !in 200..299) {
+                    throw IllegalStateException("Server returned HTTP $status")
+                }
+
+                val totalBytes = activeConn.contentLengthLong
+                val updateDir = File(context.cacheDir, "apk_updates").apply { mkdirs() }
+                // Clean up older cached APKs so cache stays small
+                updateDir.listFiles()?.forEach { oldFile ->
+                    if (oldFile.isFile && oldFile.name != safeName) {
+                        oldFile.delete()
+                    }
+                }
+                val outFile = File(updateDir, safeName)
+                val tempFile = File(updateDir, "$safeName.part")
+
+                activeConn.inputStream.use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        val buffer = ByteArray(16 * 1024)
+                        var downloaded = 0L
+                        var lastEmitPercent = -1
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+                            if (totalBytes > 0) {
+                                val pct = ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                                if (pct != lastEmitPercent && (pct - lastEmitPercent >= 2 || pct == 99)) {
+                                    lastEmitPercent = pct
+                                    MainActivity.dispatchApkDownloadProgress(
+                                        pct,
+                                        "downloading",
+                                        "Downloading update ($pct%)..."
+                                    )
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+
+                if (outFile.exists()) outFile.delete()
+                if (!tempFile.renameTo(outFile)) {
+                    tempFile.copyTo(outFile, overwrite = true)
+                    tempFile.delete()
+                }
+
+                MainActivity.dispatchApkDownloadProgress(100, "installing", "Opening installer...")
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    !context.packageManager.canRequestPackageInstalls()
+                ) {
+                    MainActivity.dispatchApkDownloadProgress(
+                        100,
+                        "permission_needed",
+                        "Allow 'Install unknown apps' to finish updating"
+                    )
+                    showToast("Allow 'Install unknown apps' for Kashishhh, then tap Update again.")
+                    val permIntent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:${context.packageName}")
+                    ).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(permIntent)
+                    return@execute
+                }
+
+                val apkUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.provider",
+                    outFile
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(apkUri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(installIntent)
+            } catch (e: Exception) {
+                val msg = e.message ?: "Download failed"
+                MainActivity.dispatchApkDownloadProgress(0, "error", msg)
+                showToast("Update download failed: $msg")
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Exception) {}
+                isDownloadingApk = false
+            }
         }
     }
 

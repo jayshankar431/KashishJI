@@ -90,6 +90,24 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        fun dispatchApkDownloadProgress(percent: Int, status: String, message: String) {
+            mainHandler.post {
+                val wv = activeWebViewRef?.get() ?: return@post
+                try {
+                    val obj = JSONObject().apply {
+                        put("percent", percent)
+                        put("status", status)
+                        put("message", message)
+                    }
+                    val safeJson = JSONObject.quote(obj.toString())
+                    wv.evaluateJavascript(
+                        "try { window.dispatchEvent(new CustomEvent('kashish-apk-download-progress', { detail: JSON.parse($safeJson) })); } catch(e) {}",
+                        null
+                    )
+                } catch (_: Exception) {}
+            }
+        }
+
         fun resolveNativeAsyncCallback(reqId: String, jsonPayload: String) {
             mainHandler.post {
                 val wv = activeWebViewRef?.get() ?: return@post

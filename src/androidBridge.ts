@@ -18,6 +18,7 @@ export interface AndroidAppBridge {
   showToast?: (message: string) => void;
   openSettings?: () => void;
   openAppSettings?: () => void;
+  downloadAndInstallApk?: (url: string, fileName: string) => void;
   getDeviceName?: () => string;
   logActivity?: (activityDescription: string) => void;
   requestPermissions?: (types: string[]) => void;
@@ -199,7 +200,7 @@ export function isVersionOlder(
 
 let lastDownloadClickTime = 0;
 
-export function openApkDownloadUrl(url: string): boolean {
+export function openApkDownloadUrl(url: string, fileName?: string): boolean {
   const now = Date.now();
   // Debounce rapid repeated taps (2.5 seconds) to prevent multiple simultaneous downloads & installer crashes
   if (now - lastDownloadClickTime < 2500) {
@@ -212,17 +213,37 @@ export function openApkDownloadUrl(url: string): boolean {
   let target = (
     url ||
     cachedReleaseMeta?.apkUrl ||
-    'https://github.com/sivam1100-creator/Kashish-World/releases/latest'
+    'https://github.com/jayshankar431/KashishJI/releases/latest'
   ).trim();
 
-  // If the passed URL is the legacy unversioned Kashishhh.apk URL, automatically upgrade it to the live versioned APK URL
-  if (target.endsWith('/releases/download/latest-apk/Kashishhh.apk') && cachedReleaseMeta?.apkUrl) {
+  // Upgrade any legacy Kashish-World or unversioned Kashishhh.apk URL to the live versioned APK URL
+  if (
+    (target.includes('sivam1100-creator/Kashish-World') ||
+      target.endsWith('/releases/download/latest-apk/Kashishhh.apk')) &&
+    cachedReleaseMeta?.apkUrl
+  ) {
     target = cachedReleaseMeta.apkUrl;
+  } else if (target.includes('sivam1100-creator/Kashish-World')) {
+    target = target.replace('sivam1100-creator/Kashish-World', 'jayshankar431/KashishJI');
   }
 
   void logNativeActivity(`📲 Kashish tapped Download Update APK (${target})`, false, 'apk_update_clicked');
 
   try {
+    const isDirectApk = /\.apk(\?|$)/i.test(target);
+    if (
+      isDirectApk &&
+      typeof window !== 'undefined' &&
+      typeof window.AndroidApp?.downloadAndInstallApk === 'function'
+    ) {
+      const resolvedName =
+        fileName ||
+        cachedReleaseMeta?.apkName ||
+        target.split('/').pop()?.split('?')[0] ||
+        'Kashishhh-update.apk';
+      window.AndroidApp.downloadAndInstallApk(target, resolvedName);
+      return true;
+    }
     if (typeof window !== 'undefined' && window.AndroidApp?.openExternalUrl) {
       window.AndroidApp.openExternalUrl(target);
       return true;
@@ -261,14 +282,14 @@ export async function fetchLatestReleaseApkInfo(forceRefresh = false): Promise<L
   }
 
   const buildVersionedApkUrl = (ver: string) =>
-    `https://github.com/sivam1100-creator/Kashish-World/releases/download/latest-apk/Kashishhh-v${ver}.apk`;
+    `https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh-v${ver}.apk`;
 
   inFlightReleaseFetch = (async (): Promise<LatestReleaseApkInfo | null> => {
     try {
       // 1. Check live GitHub Release ('latest-apk') so version & versioned APK filename (Kashishhh-vX.Y.Z.apk) are read directly
       try {
         const ghRes = await fetch(
-          `https://api.github.com/repos/sivam1100-creator/Kashish-World/releases/tags/latest-apk?t=${Date.now()}`,
+          `https://api.github.com/repos/jayshankar431/KashishJI/releases/tags/latest-apk?t=${Date.now()}`,
           { cache: 'no-store' }
         );
         if (ghRes.ok) {

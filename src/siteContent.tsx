@@ -213,7 +213,7 @@ export const SITE_DEFAULTS: SiteContent = {
   apkUpdateRequired: false,
   apkAutoUpdateOnPush: true,
   apkLatestVersion: '2.4.0',
-  apkDownloadUrl: 'https://github.com/sivam1100-creator/Kashish-World/releases/download/latest-apk/Kashishhh.apk',
+  apkDownloadUrl: 'https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk',
   apkUpdateTitle: 'New Update Available for Kashishhh 💖',
   apkUpdateNotes: 'A new version of your special app is ready! Please download & install the update below to continue.',
   apkApplyToWeb: false,

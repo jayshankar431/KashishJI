@@ -356,9 +356,28 @@ export default function App() {
   const [installedApkVer, setInstalledApkVer] = useState<string>(() => getInstalledAppVersion());
   const [installedApkCode, setInstalledApkCode] = useState<number>(() => getInstalledAppVersionCode());
   const [isUpdatingApk, setIsUpdatingApk] = useState<boolean>(false);
+  const [apkDownloadPercent, setApkDownloadPercent] = useState<number>(0);
+  const [apkDownloadStatus, setApkDownloadStatus] = useState<string>('idle');
+  const [apkDownloadMsg, setApkDownloadMsg] = useState<string>('');
   const [updateSuccessBanner, setUpdateSuccessBanner] = useState<string | null>(null);
   const [manualCheckingUpdate, setManualCheckingUpdate] = useState<boolean>(false);
   const [showPlayProtectGuide, setShowPlayProtectGuide] = useState<boolean>(false);
+
+  useEffect(() => {
+    const onProgress = (e: Event) => {
+      const detail = (e as CustomEvent<{ percent?: number; status?: string; message?: string }>).detail;
+      if (!detail) return;
+      if (typeof detail.percent === 'number') setApkDownloadPercent(detail.percent);
+      if (detail.status) setApkDownloadStatus(detail.status);
+      if (detail.message) setApkDownloadMsg(detail.message);
+      if (detail.status === 'error') {
+        setIsUpdatingApk(false);
+        showNativeToast(`Update download failed: ${detail.message || 'Please retry'}`);
+      }
+    };
+    window.addEventListener('kashish-apk-download-progress', onProgress);
+    return () => window.removeEventListener('kashish-apk-download-progress', onProgress);
+  }, []);
 
   // Sync installed APK version and remote GitHub Release APK metadata with auto-resume listener
   useEffect(() => {
@@ -966,12 +985,14 @@ export default function App() {
         const apkFileName = liveReleaseApk?.apkName || `Kashishhh-v${effectiveTargetVer}.apk`;
         const customUrl = site.apkDownloadUrl?.trim() || '';
         const isLegacyDefaultUrl =
-          !customUrl || customUrl.endsWith('/releases/download/latest-apk/Kashishhh.apk');
+          !customUrl ||
+          customUrl.includes('sivam1100-creator/Kashish-World') ||
+          customUrl.endsWith('/releases/download/latest-apk/Kashishhh.apk');
 
         const downloadUrl =
           (!isLegacyDefaultUrl ? customUrl : '') ||
           liveReleaseApk?.apkUrl ||
-          `https://github.com/sivam1100-creator/Kashish-World/releases/download/latest-apk/${apkFileName}`;
+          `https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/${apkFileName}`;
 
         return (
           <div className="fixed inset-0 z-[1550] bg-[#12071a]/98 backdrop-blur-xl text-white flex flex-col items-center justify-center p-6 text-center select-none">
@@ -1055,10 +1076,24 @@ export default function App() {
                 <div className="space-y-3 p-3.5 rounded-2xl bg-pink-500/15 border border-pink-500/30 text-xs text-pink-100">
                   <div className="flex items-center justify-center gap-2 font-bold text-pink-200">
                     <span className="w-2.5 h-2.5 rounded-full bg-pink-400 animate-ping" />
-                    <span>Downloading {apkFileName}...</span>
+                    <span>
+                      {apkDownloadStatus === 'installing'
+                        ? 'Opening Android Installer...'
+                        : apkDownloadStatus === 'permission_needed'
+                          ? 'Allow Install Permission'
+                          : apkDownloadMsg || `Downloading ${apkFileName}...`}
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-pink-500 to-rose-400 transition-[width] duration-200"
+                      style={{ width: `${Math.max(4, Math.min(100, apkDownloadPercent))}%` }}
+                    />
                   </div>
                   <p className="text-[11px] text-pink-200/85 leading-snug">
-                    Swipe down your phone&apos;s notification drawer to check download progress. Tap <b>{apkFileName}</b> to install over this app.
+                    {apkDownloadStatus === 'permission_needed'
+                      ? 'Enable "Allow from this source" in Settings, then tap Re-download below.'
+                      : `Downloading directly inside app (${apkDownloadPercent}%). Installer will open automatically when ready.`}
                   </p>
 
                   <button
@@ -1091,7 +1126,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => {
-                      openApkDownloadUrl(downloadUrl);
+                      openApkDownloadUrl(downloadUrl, apkFileName);
                     }}
                     className="text-[10px] text-pink-300 hover:text-white underline cursor-pointer block mx-auto pt-0.5"
                   >
@@ -1104,7 +1139,10 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setIsUpdatingApk(true);
-                      const started = openApkDownloadUrl(downloadUrl);
+                      setApkDownloadPercent(0);
+                      setApkDownloadStatus('downloading');
+                      setApkDownloadMsg('Starting download...');
+                      const started = openApkDownloadUrl(downloadUrl, apkFileName);
                       if (!started) setIsUpdatingApk(false);
                     }}
                     className="w-full py-3.5 px-5 rounded-2xl font-bold text-sm sm:text-base text-white bg-gradient-to-r from-pink-500 via-rose-500 to-pink-600 shadow-[0_8px_25px_rgba(244,63,94,0.45)] flex items-center justify-center gap-2 cursor-pointer active:scale-95 transition-transform"

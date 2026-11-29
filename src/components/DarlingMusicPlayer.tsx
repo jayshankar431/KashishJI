@@ -901,9 +901,6 @@ const PlayerProgressBar = memo(
             <span style={{ color: textColor }}>
               {formatDuration(currentTime) || '0:00'}
             </span>
-            <span className="px-2 py-0.5 rounded-[5px] bg-white/12 text-white/80 text-[9px] font-bold tracking-wider uppercase">
-              Lossless
-            </span>
             <span style={{ color: textColor }}>
               {effectiveDur > 0 ? `-${formatDuration(remainingSec) || '0:00'}` : '--:--'}
             </span>

@@ -490,7 +490,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [apkLatestVer, setApkLatestVer] = useState<string>(site.apkLatestVersion || '3.0.0');
   const [apkUrlInput, setApkUrlInput] = useState<string>(
     site.apkDownloadUrl ||
-      'https://github.com/sivam1100-creator/Kashish-World/releases/download/latest-apk/Kashishhh.apk'
+      'https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk'
   );
   const [apkTitleInput, setApkTitleInput] = useState<string>(
     site.apkUpdateTitle || 'New Update Available for Kashishhh 💖'
@@ -1670,7 +1670,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       apkLatestVersion: apkLatestVer.trim() || '3.0.0',
       apkDownloadUrl:
         apkUrlInput.trim() ||
-        'https://github.com/sivam1100-creator/Kashish-World/releases/download/latest-apk/Kashishhh.apk',
+        'https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk',
       apkUpdateTitle: apkTitleInput.trim() || 'New Update Available for Kashishhh 💖',
       apkUpdateNotes: apkNotesInput.trim(),
       apkApplyToWeb: apkApplyWeb,
@@ -1689,7 +1689,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     const targetUrl =
       apkUrlInput.trim() ||
       liveCiApkMeta?.apkUrl ||
-      'https://github.com/sivam1100-creator/Kashish-World/releases/download/latest-apk/Kashishhh.apk';
+      'https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk';
     const targetTitle = apkTitleInput.trim() || `New Kashishhh Update (v${targetVer}) 💖`;
     const targetNotes =
       apkNotesInput.trim() ||
@@ -5669,7 +5669,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           onClick={() =>
                             setMaintLinkUrl(
                               liveCiApkMeta?.apkUrl ||
-                                'https://github.com/sivam1100-creator/Kashish-World/releases/download/latest-apk/Kashishhh.apk'
+                                'https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk'
                             )
                           }
                           className="text-[10.5px] text-pink-400 hover:underline font-bold cursor-pointer whitespace-nowrap shrink-0"
@@ -5794,7 +5794,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       type="text"
                       value={apkUrlInput}
                       onChange={(e) => setApkUrlInput(e.target.value)}
-                      placeholder="https://github.com/sivam1100-creator/Kashish-World/releases/download/latest-apk/Kashishhh.apk"
+                      placeholder="https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk"
                       className={inputCls}
                     />
                   </div>
