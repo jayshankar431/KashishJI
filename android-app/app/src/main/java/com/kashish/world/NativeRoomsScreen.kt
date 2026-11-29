@@ -218,11 +218,12 @@ fun NativeRoomsScreen(
             }
         }
 
-        items(rooms, key = { it.id }) { room ->
+        items(rooms, key = { it.id }, contentType = { "room_card" }) { room ->
+            val iconBrush = remember(room.gradient) { Brush.linearGradient(room.gradient) }
             KashishSurfaceCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable {
+                    .kashishTouchClickable(pressedScale = 0.97f) {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectRoom(room.id)
                     },
@@ -238,7 +239,7 @@ fun NativeRoomsScreen(
                         modifier = Modifier
                             .size(50.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(Brush.linearGradient(room.gradient)),
+                            .background(iconBrush),
                         contentAlignment = Alignment.Center
                     ) {
                         if (room.icon != null) {

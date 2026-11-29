@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private const val NAVBAR_LOGO_URL =
     "https://res.cloudinary.com/dsfcu9y1h/image/upload/f_auto,q_auto,w_128/v1790940725/Golden_Gaze_in_a_Neon_Circle_hztvx3.png"
@@ -73,7 +75,14 @@ fun NativeMainShell(
     val haptic = LocalHapticFeedback.current
 
     val site by NativeSiteRepository.siteConfig.collectAsStateWithLifecycle()
-    val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
+    // Observe ONLY track presence (boolean) at shell root so 1-second playback ticks NEVER recompose active screens while scrolling!
+    val hasActiveTrack by remember {
+        NativeMusicPlayerEngine.playbackStateFlow
+            .map { it.videoId.isNotEmpty() }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(
+        initialValue = NativeMusicPlayerEngine.playbackStateFlow.value.videoId.isNotEmpty()
+    )
 
     val isAdmin = remember(context) {
         PermissionReporter.isAuthorizedAdmin(context)
@@ -108,7 +117,6 @@ fun NativeMainShell(
     }
 
     val isSubRoom = activeTab in SUB_ROOM_TABS || activeTab.startsWith("custom_tab_")
-    val hasActiveTrack = playback.videoId.isNotEmpty()
     val bottomContentInsetDp = if (hasActiveTrack) 144 else 76
 
     // Priority back stack for nested native sheets & modals
@@ -162,7 +170,7 @@ fun NativeMainShell(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Crossfade(
                         targetState = activeTab,
-                        animationSpec = tween(durationMillis = 140),
+                        animationSpec = tween(durationMillis = 90),
                         label = "native_tab_crossfade"
                     ) { tab ->
                         when {
@@ -525,9 +533,9 @@ private fun BottomNavPillButton(
         modifier = Modifier
             .width(64.dp)
             .height(36.dp)
+            .kashishTouchClickable(pressedScale = 0.92f, onClick = onClick)
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) t.ytmAccentSoft else Color.Transparent)
-            .clickable(onClick = onClick),
+            .background(if (selected) t.ytmAccentSoft else Color.Transparent),
         contentAlignment = Alignment.Center
     ) {
         Icon(

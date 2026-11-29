@@ -73,7 +73,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -101,6 +101,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -576,7 +578,12 @@ fun NativeMusicPlayerScreen(
     val favorites by dao.observeFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
     val favoriteIds = remember(favorites) { favorites.map { it.videoId }.toSet() }
 
-    val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
+    // Observe ONLY activeVideoId (not 1s position ticks) so LazyColumn scrolling stays locked at 120fps during playback!
+    val activeVideoId by remember {
+        NativeMusicPlayerEngine.playbackStateFlow
+            .map { it.videoId }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = NativeMusicPlayerEngine.playbackStateFlow.value.videoId)
     val quickPicks by NativeMusicSession.quickPicks.collectAsStateWithLifecycle()
     val seedLabel by NativeMusicSession.quickPicksSeedLabel.collectAsStateWithLifecycle()
     val isQuickPicksLoading by NativeMusicSession.isQuickPicksLoading.collectAsStateWithLifecycle()
@@ -817,10 +824,10 @@ fun NativeMusicPlayerScreen(
                     fontWeight = FontWeight.Bold
                 )
             }
-            items(searchResults, key = { "sr_${it.videoId}" }) { song ->
+            items(searchResults, key = { "sr_${it.videoId}" }, contentType = { "song_row" }) { song ->
                 SongListRowCard(
                     song = song,
-                    isActive = playback.videoId == song.videoId,
+                    isActive = activeVideoId == song.videoId,
                     isFavorite = favoriteIds.contains(song.videoId),
                     onPlay = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -866,18 +873,18 @@ fun NativeMusicPlayerScreen(
                                     thumbnail = rec.thumbnail,
                                     durationText = rec.durationText
                                 )
-                                val isCurrent = playback.videoId == song.videoId
+                                val isCurrent = activeVideoId == song.videoId
                                 Column(
                                     modifier = Modifier
                                         .width(108.dp)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable {
+                                        .kashishTouchClickable(pressedScale = 0.95f) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             val recList = recentTracks.map {
                                                 NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText)
                                             }
                                             NativeMusicSession.playSong(context, song, recList)
                                         }
+                                        .clip(RoundedCornerShape(14.dp))
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -972,7 +979,7 @@ fun NativeMusicPlayerScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         rowSongs.forEach { song ->
-                            val isCurrent = playback.videoId == song.videoId
+                            val isCurrent = activeVideoId == song.videoId
                             QuickPickSquareTile(
                                 song = song,
                                 isActive = isCurrent,
@@ -1288,20 +1295,19 @@ fun NativeFullNowPlayingSheet(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .drawBehind {
-                    // Opaque cover-matched dark gradient — NEVER transparent!
-                    drawRect(
-                        Brush.verticalGradient(
-                            colors = listOf(ambientTop, ambientMid, Color(0xFF07060B))
-                        )
+                .drawWithCache {
+                    val baseGrad = Brush.verticalGradient(
+                        colors = listOf(ambientTop, ambientMid, Color(0xFF07060B))
                     )
-                    drawRect(
-                        Brush.radialGradient(
-                            colors = listOf(ambientTop.copy(alpha = 0.65f), Color.Transparent),
-                            center = Offset(size.width * 0.5f, size.height * 0.24f),
-                            radius = size.width * 0.9f
-                        )
+                    val glowGrad = Brush.radialGradient(
+                        colors = listOf(ambientTop.copy(alpha = 0.65f), Color.Transparent),
+                        center = Offset(size.width * 0.5f, size.height * 0.24f),
+                        radius = size.width * 0.9f
                     )
+                    onDrawBehind {
+                        drawRect(baseGrad)
+                        drawRect(glowGrad)
+                    }
                 }
                 .statusBarsPadding()
                 .navigationBarsPadding()
@@ -1349,13 +1355,13 @@ fun NativeFullNowPlayingSheet(
             }
 
             if (activeBottomTab == "player") {
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Large 1:1 Square Album Artwork
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
+                        .padding(horizontal = 18.dp)
                         .aspectRatio(1f)
                         .clip(RoundedCornerShape(24.dp))
                         .background(Color(0xFF16111F))
@@ -1369,7 +1375,8 @@ fun NativeFullNowPlayingSheet(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(22.dp))
+                // Push track info, scrubber & playback controls slightly lower into the comfortable thumb zone
+                Spacer(modifier = Modifier.weight(1f))
 
                 // Track Title, Artist & Favorite Heart
                 Row(
@@ -1491,12 +1498,12 @@ fun NativeFullNowPlayingSheet(
                     Box(
                         modifier = Modifier
                             .size(68.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                            .clickable {
+                            .kashishTouchClickable(pressedScale = 0.92f) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 NativeMusicSession.togglePlayPause()
-                            },
+                            }
+                            .clip(CircleShape)
+                            .background(Color.White),
                         contentAlignment = Alignment.Center
                     ) {
                         if (playback.isBuffering) {
@@ -1567,7 +1574,7 @@ fun NativeFullNowPlayingSheet(
                     )
                 }
 
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.height(14.dp))
             } else if (activeBottomTab == "upnext") {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(

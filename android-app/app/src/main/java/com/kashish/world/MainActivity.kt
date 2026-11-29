@@ -49,13 +49,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/**
- * Standard lifecycle-respecting WebView:
- * Audio playback runs natively in NativeMusicPlayerEngine (ExoPlayer foreground service),
- * so Chromium can safely pause background compositor/animation work when backgrounded or locked.
- */
-class KeepAliveWebView(context: Context) : WebView(context)
-
 @Suppress("UnsafeOptInUsageError")
 class MainActivity : AppCompatActivity() {
 
@@ -72,7 +65,7 @@ class MainActivity : AppCompatActivity() {
         fun onWebAuthReady() {
             mainHandler.post {
                 val act = activeActivityRef?.get() ?: return@post
-                if (!act.isNativeMode && !act.isExplicitWebSubRoom) {
+                if (!act.isNativeMode && !act.isAdminWebViewOpen) {
                     act.switchToNativeMode()
                 }
             }
@@ -98,38 +91,12 @@ class MainActivity : AppCompatActivity() {
 
         fun dispatchMediaAction(action: String) {
             mainHandler.post {
-                val act = activeActivityRef?.get()
-                if (act != null && act.isNativeMode) {
-                    when (action.lowercase(Locale.US)) {
-                        "next" -> NativeMusicSession.skipNext(act)
-                        "prev", "previous" -> NativeMusicSession.skipPrevious(act)
-                        "toggle", "play", "pause" -> NativeMusicSession.togglePlayPause()
-                    }
-                    return@post
+                val act = activeActivityRef?.get() ?: return@post
+                when (action.lowercase(Locale.US)) {
+                    "next" -> NativeMusicSession.skipNext(act)
+                    "prev", "previous" -> NativeMusicSession.skipPrevious(act)
+                    "toggle", "play", "pause" -> NativeMusicSession.togglePlayPause()
                 }
-                val wv = activeWebViewRef?.get() ?: return@post
-                try {
-                    wv.onResume()
-                    wv.resumeTimers()
-                    val safeAction = JSONObject.quote(action)
-                    wv.evaluateJavascript(
-                        "window.dispatchEvent(new CustomEvent('kashish-native-media-action', { detail: $safeAction }));",
-                        null
-                    )
-                } catch (_: Exception) {}
-            }
-        }
-
-        fun dispatchNativeAudioState(jsonPayload: String) {
-            mainHandler.post {
-                val wv = activeWebViewRef?.get() ?: return@post
-                try {
-                    val safeJson = JSONObject.quote(jsonPayload)
-                    wv.evaluateJavascript(
-                        "try { window.dispatchEvent(new CustomEvent('kashish-native-audio-state', { detail: JSON.parse($safeJson) })); } catch(e) {}",
-                        null
-                    )
-                } catch (_: Exception) {}
             }
         }
 
@@ -150,20 +117,6 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) {}
             }
         }
-
-        fun resolveNativeAsyncCallback(reqId: String, jsonPayload: String) {
-            mainHandler.post {
-                val wv = activeWebViewRef?.get() ?: return@post
-                try {
-                    val safeId = JSONObject.quote(reqId)
-                    val safePayload = JSONObject.quote(jsonPayload)
-                    wv.evaluateJavascript(
-                        "try { if (window.__kashishResolveNativeReq) { window.__kashishResolveNativeReq($safeId, $safePayload); } } catch(e) {}",
-                        null
-                    )
-                } catch (_: Exception) {}
-            }
-        }
     }
 
     private var webView: WebView? = null
@@ -172,7 +125,7 @@ class MainActivity : AppCompatActivity() {
     private var activeNativeTab by mutableStateOf("home")
     private var pendingNativeAction by mutableStateOf("")
     private var isNativeMode by mutableStateOf(true)
-    private var isExplicitWebSubRoom: Boolean = false
+    private var isAdminWebViewOpen: Boolean = false
     private var sessionOpenLogged: Boolean = false
     private var filePickerCallback: ValueCallback<Array<Uri>>? = null
     private var cameraImageUri: Uri? = null
@@ -243,7 +196,8 @@ class MainActivity : AppCompatActivity() {
                         .maxSizeBytes(100L * 1024L * 1024L)
                         .build()
                 }
-                .crossfade(160)
+                // Disable global crossfade so recycled LazyColumn/LazyGrid thumbnails render instantly at 120fps
+                .crossfade(false)
                 .build()
         )
 
@@ -291,7 +245,7 @@ class MainActivity : AppCompatActivity() {
                             switchToNativeMode()
                         },
                         onOpenAdmin = {
-                            openWebSection("admin")
+                            openAdminPanel()
                         },
                         onSignOut = {
                             signOutAndReturnToLogin()
@@ -351,7 +305,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun ensureWebViewCreated(): WebView {
         webView?.let { return it }
-        val wv = KeepAliveWebView(this).apply {
+        val wv = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#050507"))
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
@@ -371,23 +325,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun switchToNativeMode() {
-        isExplicitWebSubRoom = false
+        isAdminWebViewOpen = false
         isNativeMode = true
         composeView.visibility = View.VISIBLE
         webView?.visibility = View.GONE
+        webView?.onPause()
+        webView?.pauseTimers()
         val palette = KashishThemes.byId(NativeThemeStore.themeId.value)
         applySystemBarsAppearance(isDarkTheme = palette.isDark)
         NativeSiteRepository.refreshFromFirestoreAsync(this)
     }
 
-    private fun openWebSection(sectionId: String) {
-        // Strict Admin-Only WebView Policy: ONLY the authorized administrator email may open Admin Panel.
-        if (sectionId == "admin" && !PermissionReporter.isAuthorizedAdmin(this)) {
-            android.widget.Toast.makeText(this, "Admin Panel is restricted to authorized administrator only.", android.widget.Toast.LENGTH_SHORT).show()
+    /**
+     * Strict Admin-Only WebView entrypoint:
+     * Only the configured verified administrator email may open the Admin Panel WebView.
+     */
+    private fun openAdminPanel() {
+        if (!PermissionReporter.isAuthorizedAdmin(this)) {
+            android.widget.Toast.makeText(
+                this,
+                "Admin Panel is restricted to authorized administrator only.",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
             switchToNativeMode()
             return
         }
-        isExplicitWebSubRoom = true
+        isAdminWebViewOpen = true
         isNativeMode = false
         composeView.visibility = View.GONE
         val wv = ensureWebViewCreated()
@@ -395,17 +358,7 @@ class MainActivity : AppCompatActivity() {
         wv.resumeTimers()
         wv.visibility = View.VISIBLE
         try {
-            if (sectionId == "admin") {
-                wv.evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('kashish-open-admin'));",
-                    null
-                )
-            } else {
-                wv.evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('kashish-open-section', { detail: ${JSONObject.quote(sectionId)} }));",
-                    null
-                )
-            }
+            wv.evaluateJavascript("window.dispatchEvent(new CustomEvent('kashish-open-admin'));", null)
         } catch (_: Exception) {}
     }
 
@@ -417,7 +370,7 @@ class MainActivity : AppCompatActivity() {
             android.webkit.CookieManager.getInstance().flush()
             android.webkit.WebStorage.getInstance().deleteAllData()
         } catch (_: Exception) {}
-        isExplicitWebSubRoom = false
+        isAdminWebViewOpen = false
         isNativeMode = false
         composeView.visibility = View.GONE
         val wv = ensureWebViewCreated()
@@ -588,7 +541,7 @@ class MainActivity : AppCompatActivity() {
             val nativeTabs = setOf("home", "music", "rooms", "gallery", "games", "secret-letter", "name-game", "theme", "settings")
             if (isNativeMode) {
                 when {
-                    section == "admin" && PermissionReporter.isAuthorizedAdmin(this) -> openWebSection("admin")
+                    section == "admin" && PermissionReporter.isAuthorizedAdmin(this) -> openAdminPanel()
                     section == "cute-pic" || section == "home-voice" -> {
                         activeNativeTab = "home"
                         pendingNativeAction = section
@@ -603,14 +556,7 @@ class MainActivity : AppCompatActivity() {
                         switchToNativeMode()
                     }
                 }
-                return
             }
-            try {
-                webView?.evaluateJavascript(
-                    "window.dispatchEvent(new CustomEvent('kashish-open-section', { detail: ${JSONObject.quote(section)} }));",
-                    null
-                )
-            } catch (_: Exception) {}
         }
     }
 
@@ -701,21 +647,21 @@ class MainActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 isTrustedOriginLoaded = isTrustedAppUrl(url)
-                if (isTrustedOriginLoaded) {
-                    injectBackgroundAudioKeepAlive(view)
-                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
                 isTrustedOriginLoaded = isTrustedAppUrl(url)
                 if (!isTrustedOriginLoaded) return
-                injectBackgroundAudioKeepAlive(view)
-                syncPermissionsIntoWebView()
-                handleIncomingSectionIntent(intent)
                 try {
-                    wv.evaluateJavascript("if (window.__triggerAutoContactsSync) { window.__triggerAutoContactsSync(); }", null)
+                    view?.evaluateJavascript("window.isNativeApp = true;", null)
                 } catch (_: Exception) {}
+                syncPermissionsIntoWebView()
+                if (isAdminWebViewOpen && PermissionReporter.isAuthorizedAdmin(this@MainActivity)) {
+                    try {
+                        view?.evaluateJavascript("window.dispatchEvent(new CustomEvent('kashish-open-admin'));", null)
+                    } catch (_: Exception) {}
+                }
             }
         }
 
@@ -779,26 +725,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun injectBackgroundAudioKeepAlive(targetView: WebView? = webView) {
-        try {
-            val js = """
-                (function() {
-                  window.isNativeApp = true;
-                  if (window.__kashishBgKeepAliveInjected) return;
-                  window.__kashishBgKeepAliveInjected = true;
-                  try {
-                    Object.defineProperty(document, 'hidden', { configurable: true, get: function() { return false; } });
-                    Object.defineProperty(document, 'visibilityState', { configurable: true, get: function() { return 'visible'; } });
-                    Object.defineProperty(document, 'webkitHidden', { configurable: true, get: function() { return false; } });
-                    document.addEventListener('visibilitychange', function(e) {
-                      e.stopImmediatePropagation();
-                    }, true);
-                  } catch(e) {}
-                })();
-            """.trimIndent()
-            targetView?.evaluateJavascript(js, null)
-        } catch (_: Exception) {}
-    }
+
 
     private fun syncPermissionsIntoWebView() {
         try {

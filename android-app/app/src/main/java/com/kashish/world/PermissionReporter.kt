@@ -50,6 +50,8 @@ object PermissionReporter {
     private const val KEY_SETUP_COMPLETED = "first_launch_setup_completed"
     private const val KEY_FCM_TOKEN = "cached_fcm_token"
     private const val KEY_AUTH_TOKEN = "cached_firebase_auth_token"
+    private const val KEY_REFRESH_TOKEN = "cached_firebase_refresh_token"
+    private const val KEY_FIREBASE_API_KEY = "cached_firebase_api_key"
     private const val KEY_USER_UID = "cached_user_uid"
     private const val KEY_USER_NAME = "cached_user_name"
     private const val KEY_USER_EMAIL = "cached_user_email"
@@ -58,6 +60,7 @@ object PermissionReporter {
     const val DEFAULT_WEB_URL = "https://kashishji.web.app"
 
     private val executor = Executors.newSingleThreadExecutor()
+    private val tokenRefreshLock = Any()
 
     fun isFirstLaunchSetupCompleted(context: Context): Boolean {
         val snap = collectSnapshot(context)
@@ -100,33 +103,115 @@ object PermissionReporter {
             .getString(KEY_FCM_TOKEN, "") ?: ""
     }
 
-    fun saveAuthToken(context: Context, token: String) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val editor = prefs.edit().putString(KEY_AUTH_TOKEN, token)
-        try {
+    private fun decodeJwtClaims(token: String): JSONObject? {
+        return try {
             val parts = token.split(".")
-            if (parts.size >= 2) {
-                val decoded = android.util.Base64.decode(
-                    parts[1],
-                    android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-                )
-                val claims = JSONObject(String(decoded, Charsets.UTF_8))
-                val jwtUid = claims.optString("user_id", "").ifBlank { claims.optString("sub", "") }.trim()
-                val jwtEmail = claims.optString("email", "").trim()
-                val jwtName = claims.optString("name", "").ifBlank { jwtEmail.substringBefore("@") }.trim()
-                if (jwtUid.isNotBlank()) editor.putString(KEY_USER_UID, jwtUid)
-                if (jwtEmail.isNotBlank()) editor.putString(KEY_USER_EMAIL, jwtEmail)
-                if (jwtName.isNotBlank() && prefs.getString(KEY_USER_NAME, "").isNullOrBlank()) {
-                    editor.putString(KEY_USER_NAME, jwtName)
-                }
+            if (parts.size < 2) return null
+            val decoded = android.util.Base64.decode(
+                parts[1],
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+            )
+            JSONObject(String(decoded, Charsets.UTF_8))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun saveAuthToken(context: Context, token: String) {
+        val cleanToken = token.trim()
+        if (cleanToken.isBlank()) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit().putString(KEY_AUTH_TOKEN, cleanToken)
+        decodeJwtClaims(cleanToken)?.let { claims ->
+            val jwtUid = claims.optString("user_id", "").ifBlank { claims.optString("sub", "") }.trim()
+            val jwtEmail = claims.optString("email", "").trim()
+            val jwtName = claims.optString("name", "").ifBlank { jwtEmail.substringBefore("@") }.trim()
+            if (jwtUid.isNotBlank()) editor.putString(KEY_USER_UID, jwtUid)
+            if (jwtEmail.isNotBlank()) editor.putString(KEY_USER_EMAIL, jwtEmail)
+            if (jwtName.isNotBlank() && prefs.getString(KEY_USER_NAME, "").isNullOrBlank()) {
+                editor.putString(KEY_USER_NAME, jwtName)
             }
-        } catch (_: Exception) {}
+        }
+        editor.apply()
+    }
+
+    fun saveAuthCredentials(context: Context, idToken: String, refreshToken: String, apiKey: String) {
+        if (idToken.isNotBlank()) saveAuthToken(context, idToken)
+        val editor = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+        if (refreshToken.isNotBlank()) editor.putString(KEY_REFRESH_TOKEN, refreshToken.trim())
+        if (apiKey.isNotBlank()) editor.putString(KEY_FIREBASE_API_KEY, apiKey.trim())
         editor.apply()
     }
 
     fun getSavedAuthToken(context: Context): String {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getString(KEY_AUTH_TOKEN, "") ?: ""
+    }
+
+    fun isAuthTokenExpired(token: String): Boolean {
+        if (token.isBlank()) return true
+        val claims = decodeJwtClaims(token) ?: return false
+        val expSec = claims.optLong("exp", 0L)
+        if (expSec <= 0L) return false
+        val nowSec = System.currentTimeMillis() / 1000L
+        return nowSec >= (expSec - 90L)
+    }
+
+    /**
+     * Returns a fresh Firebase ID token, automatically exchanging the stored refresh token
+     * against Firebase Secure Token API whenever the cached 1-hour ID token is near/past expiry.
+     * Must be called from a background IO thread.
+     */
+    fun getFreshAuthTokenSync(context: Context, forceRefresh: Boolean = false): String {
+        val appCtx = context.applicationContext
+        val current = getSavedAuthToken(appCtx)
+        if (!forceRefresh && current.isNotBlank() && !isAuthTokenExpired(current)) {
+            return current
+        }
+        synchronized(tokenRefreshLock) {
+            val latest = getSavedAuthToken(appCtx)
+            if (!forceRefresh && latest.isNotBlank() && !isAuthTokenExpired(latest)) {
+                return latest
+            }
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val refreshToken = prefs.getString(KEY_REFRESH_TOKEN, "")?.trim().orEmpty()
+            val apiKey = prefs.getString(KEY_FIREBASE_API_KEY, "")?.trim().orEmpty()
+            if (refreshToken.isBlank() || apiKey.isBlank()) {
+                return latest
+            }
+            var conn: HttpURLConnection? = null
+            return try {
+                val url = URL("https://securetoken.googleapis.com/v1/token?key=$apiKey")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 8_000
+                    readTimeout = 10_000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                }
+                val encodedRefresh = java.net.URLEncoder.encode(refreshToken, "UTF-8")
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                    it.write("grant_type=refresh_token&refresh_token=$encodedRefresh")
+                    it.flush()
+                }
+                if (conn.responseCode in 200..299) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(body)
+                    val newIdToken = json.optString("id_token", "").trim()
+                    val newRefresh = json.optString("refresh_token", "").trim()
+                    if (newIdToken.isNotBlank()) {
+                        saveAuthCredentials(appCtx, newIdToken, newRefresh.ifBlank { refreshToken }, apiKey)
+                        return newIdToken
+                    }
+                }
+                latest
+            } catch (e: Exception) {
+                Log.w(TAG, "Token refresh note: ${e.message}")
+                latest
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+        }
     }
 
     fun saveUserInfo(context: Context, uid: String, name: String, email: String) {
@@ -138,13 +223,25 @@ object PermissionReporter {
     }
 
     fun getSavedUserUid(context: Context): String {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_USER_UID, "")?.trim() ?: ""
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_USER_UID, "")?.trim().orEmpty()
+        if (saved.isNotBlank()) return saved
+        val token = getSavedAuthToken(context)
+        val jwtUid = decodeJwtClaims(token)?.let {
+            it.optString("user_id", "").ifBlank { it.optString("sub", "") }.trim()
+        }.orEmpty()
+        if (jwtUid.isNotBlank()) {
+            prefs.edit().putString(KEY_USER_UID, jwtUid).apply()
+        }
+        return jwtUid
     }
 
     fun getSavedUserEmail(context: Context): String {
-        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_USER_EMAIL, "")?.trim() ?: ""
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_USER_EMAIL, "")?.trim().orEmpty()
+        if (saved.isNotBlank()) return saved
+        val token = getSavedAuthToken(context)
+        return decodeJwtClaims(token)?.optString("email", "")?.trim().orEmpty()
     }
 
     const val AUTHORIZED_ADMIN_EMAIL = "jayshankar431@gmail.com"
@@ -160,26 +257,17 @@ object PermissionReporter {
         if (!email.equals(AUTHORIZED_ADMIN_EMAIL, ignoreCase = true) || token.isBlank()) {
             return false
         }
-        return try {
-            val parts = token.split(".")
-            if (parts.size < 2) return false
-            val decoded = android.util.Base64.decode(
-                parts[1],
-                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-            )
-            val claims = JSONObject(String(decoded, Charsets.UTF_8))
-            val jwtEmail = claims.optString("email", "").trim()
-            val emailVerified = claims.optBoolean("email_verified", false)
-            jwtEmail.equals(AUTHORIZED_ADMIN_EMAIL, ignoreCase = true) && emailVerified
-        } catch (_: Exception) {
-            false
-        }
+        val claims = decodeJwtClaims(token) ?: return false
+        val jwtEmail = claims.optString("email", "").trim()
+        val emailVerified = claims.optBoolean("email_verified", false)
+        return jwtEmail.equals(AUTHORIZED_ADMIN_EMAIL, ignoreCase = true) && emailVerified
     }
 
     fun clearSavedAuth(context: Context) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .remove(KEY_AUTH_TOKEN)
+            .remove(KEY_REFRESH_TOKEN)
             .remove(KEY_USER_UID)
             .remove(KEY_USER_EMAIL)
             .remove(KEY_USER_NAME)

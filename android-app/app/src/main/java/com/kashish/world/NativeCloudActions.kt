@@ -56,24 +56,25 @@ object NativeCloudActions {
     private fun iVal(v: Long) = JSONObject().put("integerValue", v.toString())
     private fun bVal(v: Boolean) = JSONObject().put("booleanValue", v)
 
-    private fun postFirestoreDoc(
+    private fun postFirestoreDocDetailed(
         context: Context,
         collection: String,
         fields: JSONObject,
-        includeAuth: Boolean = true
-    ): Boolean {
+        retriedAfterRefresh: Boolean = false
+    ): Pair<Boolean, String> {
         var conn: HttpURLConnection? = null
         return try {
-            val token = if (includeAuth) PermissionReporter.getSavedAuthToken(context) else ""
+            val token = PermissionReporter.getFreshAuthTokenSync(context, forceRefresh = retriedAfterRefresh)
+            if (token.isBlank()) {
+                return false to "Please sign in first to send to Cloud"
+            }
             conn = (URL("$BASE_DOCS/$collection").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 9_000
                 readTimeout = 12_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
-                if (token.isNotBlank()) {
-                    setRequestProperty("Authorization", "Bearer $token")
-                }
+                setRequestProperty("Authorization", "Bearer $token")
             }
             val payload = JSONObject().put("fields", fields).toString()
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
@@ -81,36 +82,56 @@ object NativeCloudActions {
                 it.flush()
             }
             val code = conn.responseCode
-            if ((code == 401 || code == 403) && includeAuth && token.isNotBlank()) {
+            if ((code == 401 || code == 403) && !retriedAfterRefresh) {
                 conn.disconnect()
-                return postFirestoreDoc(context, collection, fields, includeAuth = false)
+                return postFirestoreDocDetailed(context, collection, fields, retriedAfterRefresh = true)
             }
-            code in 200..299
+            if (code in 200..299) {
+                true to "OK"
+            } else {
+                val errBody = try {
+                    conn.errorStream?.bufferedReader()?.use { it.readText() }?.take(220).orEmpty()
+                } catch (_: Exception) {
+                    ""
+                }
+                Log.w(TAG, "postFirestoreDoc($collection) HTTP $code: $errBody")
+                val hint = when (code) {
+                    401 -> "Session expired — please sign in again in Settings"
+                    403 -> "Permission denied — please sign in again"
+                    else -> "Cloud error (HTTP $code)"
+                }
+                false to hint
+            }
         } catch (e: Exception) {
             Log.w(TAG, "postFirestoreDoc($collection) note: ${e.message}")
-            false
+            false to (e.message ?: "Network error")
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
 
+    private fun postFirestoreDoc(
+        context: Context,
+        collection: String,
+        fields: JSONObject
+    ): Boolean = postFirestoreDocDetailed(context, collection, fields).first
+
     private fun commitFirestoreWrites(
         context: Context,
         writes: JSONArray,
-        includeAuth: Boolean = true
+        retriedAfterRefresh: Boolean = false
     ): Boolean {
         var conn: HttpURLConnection? = null
         return try {
-            val token = if (includeAuth) PermissionReporter.getSavedAuthToken(context) else ""
+            val token = PermissionReporter.getFreshAuthTokenSync(context, forceRefresh = retriedAfterRefresh)
+            if (token.isBlank()) return false
             conn = (URL("$BASE_DOCS:commit").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
-                if (token.isNotBlank()) {
-                    setRequestProperty("Authorization", "Bearer $token")
-                }
+                setRequestProperty("Authorization", "Bearer $token")
             }
             val body = JSONObject().put("writes", writes).toString()
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
@@ -118,9 +139,9 @@ object NativeCloudActions {
                 it.flush()
             }
             val code = conn.responseCode
-            if ((code == 401 || code == 403) && includeAuth && token.isNotBlank()) {
+            if ((code == 401 || code == 403) && !retriedAfterRefresh) {
                 conn.disconnect()
-                return commitFirestoreWrites(context, writes, includeAuth = false)
+                return commitFirestoreWrites(context, writes, retriedAfterRefresh = true)
             }
             code in 200..299
         } catch (e: Exception) {
@@ -260,7 +281,14 @@ object NativeCloudActions {
     ): Pair<Boolean, String> {
         return try {
             onProgress(10)
-            val jpegBytes = compressImageUriToJpeg(context, imageUri, maxDim = 960, quality = 76)
+            // Ensure auth token is fresh before uploading chunks/documents
+            val freshToken = PermissionReporter.getFreshAuthTokenSync(context)
+            val uid = PermissionReporter.getSavedUserUid(context)
+            if (freshToken.isBlank() || uid.isBlank()) {
+                return false to "Session expired — please sign in again in Settings"
+            }
+
+            val jpegBytes = compressImageUriToJpeg(context, imageUri, maxDim = 880, quality = 74)
                 ?: return false to "Could not read selected image"
             onProgress(30)
 
@@ -275,16 +303,15 @@ object NativeCloudActions {
                 uploadPreset = site.cloudinaryUploadPreset,
                 folder = "uploads_from_her",
                 onProgress = onProgress
-            ) ?: return false to "Upload failed — check internet connection"
+            ) ?: return false to "Photo upload failed — check internet or sign in again"
 
             onProgress(88)
             val nowMs = System.currentTimeMillis()
             val nowIso = nowIsoUtc()
             val cleanCaption = caption.trim().ifBlank { "Sent a cute photo 💖" }
             val email = PermissionReporter.getSavedUserEmail(context).ifBlank { "kashish" }
-            val uid = PermissionReporter.getSavedUserUid(context)
 
-            val inboxOk = postFirestoreDoc(
+            val (inboxOk, inboxErr) = postFirestoreDocDetailed(
                 context,
                 "inbox",
                 JSONObject().apply {
@@ -318,7 +345,7 @@ object NativeCloudActions {
             logActivitySync(context, "Sent a cute photo: $cleanCaption 📸", "photo")
             onProgress(100)
 
-            if (inboxOk) true to "Cute pic sent! 💖" else false to "Failed to deliver to Inbox"
+            if (inboxOk) true to "Cute pic sent! 💖" else false to inboxErr
         } catch (e: Exception) {
             false to (e.message ?: "Photo upload failed")
         }
@@ -358,9 +385,13 @@ object NativeCloudActions {
             val nowIso = nowIsoUtc()
             val cleanCaption = caption.trim().ifBlank { "Voice Note 🎙️" }
             val email = PermissionReporter.getSavedUserEmail(context).ifBlank { "kashish" }
+            val freshToken = PermissionReporter.getFreshAuthTokenSync(context)
             val uid = PermissionReporter.getSavedUserUid(context)
+            if (freshToken.isBlank() || uid.isBlank()) {
+                return false to "Session expired — please sign in again in Settings"
+            }
 
-            val inboxOk = postFirestoreDoc(
+            val (inboxOk, inboxErr) = postFirestoreDocDetailed(
                 context,
                 "inbox",
                 JSONObject().apply {
@@ -379,7 +410,7 @@ object NativeCloudActions {
             logActivitySync(context, "Sent a voice note: $cleanCaption 🎙️", "voice")
             onProgress(100)
 
-            if (inboxOk) true to "Voice note sent! 🎙️💖" else false to "Failed to deliver voice note"
+            if (inboxOk) true to "Voice note sent! 🎙️💖" else false to inboxErr
         } catch (e: Exception) {
             false to (e.message ?: "Voice upload failed")
         }
@@ -779,7 +810,7 @@ object NativeCloudActions {
     fun fetchNotificationsSync(context: Context): List<NativeNotificationItem> {
         var conn: HttpURLConnection? = null
         return try {
-            val token = PermissionReporter.getSavedAuthToken(context)
+            val token = PermissionReporter.getFreshAuthTokenSync(context)
             conn = (URL("$BASE_DOCS/notifications?pageSize=40").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 8_000

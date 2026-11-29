@@ -197,11 +197,11 @@ fun NativeGalleryScreen(
                 }
             }
         } else {
-            items(items, key = { it.id }) { photo ->
+            items(items, key = { it.id }, contentType = { "gallery_photo" }) { photo ->
                 KashishSurfaceCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { selectedPhoto = photo },
+                        .kashishTouchClickable(pressedScale = 0.96f) { selectedPhoto = photo },
                     shape = RoundedCornerShape(18.dp)
                 ) {
                     Column {

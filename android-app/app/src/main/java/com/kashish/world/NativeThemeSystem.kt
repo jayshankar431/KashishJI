@@ -1,12 +1,15 @@
 package com.kashish.world
 
 import android.content.Context
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,26 +18,29 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -358,100 +364,76 @@ val KashishTypography = Typography(
     labelMedium = TextStyle(fontFamily = KashishFonts.Body, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
 )
 
-val LocalKashishTheme = staticCompositionLocalOf { KashishThemes.Default }
+val LocalKashishTheme = compositionLocalOf { KashishThemes.Default }
 
-private val ThemeEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-private const val THEME_ANIM_MS = 280
+/**
+ * High-responsiveness tactile touch modifier:
+ * Applies an instant GPU-only (`graphicsLayer`) micro-spring scale on frame 0 of touch-down
+ * without triggering layout passes or sibling recompositions.
+ */
+fun Modifier.kashishTouchClickable(
+    enabled: Boolean = true,
+    pressedScale: Float = 0.965f,
+    onClick: () -> Unit
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed && enabled) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessHigh
+        ),
+        label = "touch_press_scale"
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = enabled,
+            onClick = onClick
+        )
+}
 
 @Composable
 fun KashishTheme(
     themeId: String,
     content: @Composable () -> Unit
 ) {
-    val target = KashishThemes.byId(themeId)
-    val spec = tween<Color>(durationMillis = THEME_ANIM_MS, easing = ThemeEasing)
-
-    val bg by animateColorAsState(target.bg, spec, label = "bg")
-    val card by animateColorAsState(target.card, spec, label = "card")
-    val cardSolid by animateColorAsState(target.cardSolid, spec, label = "cardSolid")
-    val cardSubtle by animateColorAsState(target.cardSubtle, spec, label = "cardSubtle")
-    val cardBorder by animateColorAsState(target.cardBorder, spec, label = "cardBorder")
-    val text by animateColorAsState(target.text, spec, label = "text")
-    val textSoft by animateColorAsState(target.textSoft, spec, label = "textSoft")
-    val accent by animateColorAsState(target.accent, spec, label = "accent")
-    val accentHover by animateColorAsState(target.accentHover, spec, label = "accentHover")
-    val accentText by animateColorAsState(target.accentText, spec, label = "accentText")
-    val navBg by animateColorAsState(target.navBg, spec, label = "navBg")
-    val inputBg by animateColorAsState(target.inputBg, spec, label = "inputBg")
-    val ytmBg by animateColorAsState(target.ytmBg, spec, label = "ytmBg")
-    val ytmSurface by animateColorAsState(target.ytmSurface, spec, label = "ytmSurface")
-    val ytmSurfaceElevated by animateColorAsState(target.ytmSurfaceElevated, spec, label = "ytmSurfaceElevated")
-    val ytmBorder by animateColorAsState(target.ytmBorder, spec, label = "ytmBorder")
-    val ytmText by animateColorAsState(target.ytmText, spec, label = "ytmText")
-    val ytmTextMuted by animateColorAsState(target.ytmTextMuted, spec, label = "ytmTextMuted")
-    val ytmAccent by animateColorAsState(target.ytmAccent, spec, label = "ytmAccent")
-    val ytmAccentSoft by animateColorAsState(target.ytmAccentSoft, spec, label = "ytmAccentSoft")
-    val ytmChipBg by animateColorAsState(target.ytmChipBg, spec, label = "ytmChipBg")
-    val ytmChipText by animateColorAsState(target.ytmChipText, spec, label = "ytmChipText")
-    val ytmChipActiveBg by animateColorAsState(target.ytmChipActiveBg, spec, label = "ytmChipActiveBg")
-    val ytmChipActiveText by animateColorAsState(target.ytmChipActiveText, spec, label = "ytmChipActiveText")
-    val ytmSheetBg by animateColorAsState(target.ytmSheetBg, spec, label = "ytmSheetBg")
-
-    val animatedPalette = target.copy(
-        bg = bg,
-        card = card,
-        cardSolid = cardSolid,
-        cardSubtle = cardSubtle,
-        cardBorder = cardBorder,
-        text = text,
-        textSoft = textSoft,
-        accent = accent,
-        accentHover = accentHover,
-        accentText = accentText,
-        navBg = navBg,
-        inputBg = inputBg,
-        ytmBg = ytmBg,
-        ytmSurface = ytmSurface,
-        ytmSurfaceElevated = ytmSurfaceElevated,
-        ytmBorder = ytmBorder,
-        ytmText = ytmText,
-        ytmTextMuted = ytmTextMuted,
-        ytmAccent = ytmAccent,
-        ytmAccentSoft = ytmAccentSoft,
-        ytmChipBg = ytmChipBg,
-        ytmChipText = ytmChipText,
-        ytmChipActiveBg = ytmChipActiveBg,
-        ytmChipActiveText = ytmChipActiveText,
-        ytmSheetBg = ytmSheetBg
-    )
-
-    val m3Scheme = if (target.isDark) {
-        darkColorScheme(
-            primary = accent,
-            onPrimary = accentText,
-            background = bg,
-            onBackground = text,
-            surface = cardSolid,
-            onSurface = text,
-            surfaceVariant = cardSubtle,
-            onSurfaceVariant = textSoft,
-            outline = cardBorder
-        )
-    } else {
-        lightColorScheme(
-            primary = accent,
-            onPrimary = accentText,
-            background = bg,
-            onBackground = text,
-            surface = cardSolid,
-            onSurface = text,
-            surfaceVariant = cardSubtle,
-            onSurfaceVariant = textSoft,
-            outline = cardBorder
-        )
+    val palette = remember(themeId) { KashishThemes.byId(themeId) }
+    val m3Scheme = remember(palette) {
+        if (palette.isDark) {
+            darkColorScheme(
+                primary = palette.accent,
+                onPrimary = palette.accentText,
+                background = palette.bg,
+                onBackground = palette.text,
+                surface = palette.cardSolid,
+                onSurface = palette.text,
+                surfaceVariant = palette.cardSubtle,
+                onSurfaceVariant = palette.textSoft,
+                outline = palette.cardBorder
+            )
+        } else {
+            lightColorScheme(
+                primary = palette.accent,
+                onPrimary = palette.accentText,
+                background = palette.bg,
+                onBackground = palette.text,
+                surface = palette.cardSolid,
+                onSurface = palette.text,
+                surfaceVariant = palette.cardSubtle,
+                onSurfaceVariant = palette.textSoft,
+                outline = palette.cardBorder
+            )
+        }
     }
 
-    CompositionLocalProvider(LocalKashishTheme provides animatedPalette) {
+    CompositionLocalProvider(LocalKashishTheme provides palette) {
         MaterialTheme(
             colorScheme = m3Scheme,
             typography = KashishTypography,
@@ -461,8 +443,9 @@ fun KashishTheme(
 }
 
 /**
- * Hardware-accelerated background layer using `drawBehind` (zero extra composable layers):
- * renders base color/gradient + soft radial aurora orbs for `glass` and `liquid-glass` themes at 120fps.
+ * Hardware-accelerated background layer using `drawWithCache`:
+ * caches gradient & radial aurora Brushes once per viewport size/theme so 120Hz scrolling
+ * performs ZERO per-frame shader or Brush allocations on the main/render thread.
  */
 @Composable
 fun KashishThemedBackground(
@@ -473,35 +456,38 @@ fun KashishThemedBackground(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .drawBehind {
-                if (t.bgGradient.size >= 2) {
-                    drawRect(
-                        brush = Brush.verticalGradient(colors = t.bgGradient)
+            .drawWithCache {
+                val baseBrush = if (t.bgGradient.size >= 2) {
+                    Brush.verticalGradient(colors = t.bgGradient)
+                } else {
+                    null
+                }
+                val orb1Brush = if (t.isGlass && t.auroraOrb1.alpha > 0f) {
+                    Brush.radialGradient(
+                        colors = listOf(t.auroraOrb1, Color.Transparent),
+                        center = Offset(size.width * 0.14f, size.height * 0.12f),
+                        radius = size.width * 0.85f
                     )
                 } else {
-                    drawRect(color = t.bg)
+                    null
                 }
-                if (t.isGlass) {
-                    val w = size.width
-                    val h = size.height
-                    if (t.auroraOrb1.alpha > 0f) {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(t.auroraOrb1, Color.Transparent),
-                                center = Offset(w * 0.14f, h * 0.12f),
-                                radius = w * 0.85f
-                            )
-                        )
+                val orb2Brush = if (t.isGlass && t.auroraOrb2.alpha > 0f) {
+                    Brush.radialGradient(
+                        colors = listOf(t.auroraOrb2, Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.78f),
+                        radius = size.width * 0.90f
+                    )
+                } else {
+                    null
+                }
+                onDrawBehind {
+                    if (baseBrush != null) {
+                        drawRect(brush = baseBrush)
+                    } else {
+                        drawRect(color = t.bg)
                     }
-                    if (t.auroraOrb2.alpha > 0f) {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(t.auroraOrb2, Color.Transparent),
-                                center = Offset(w * 0.88f, h * 0.78f),
-                                radius = w * 0.90f
-                            )
-                        )
-                    }
+                    orb1Brush?.let { drawRect(brush = it) }
+                    orb2Brush?.let { drawRect(brush = it) }
                 }
             },
         content = content
@@ -509,8 +495,8 @@ fun KashishThemedBackground(
 }
 
 /**
- * Reusable themed card matching WebView `.glass-card` / `.theme-card`:
- * adds subtle top specular sheen for `glass` and `liquid-glass` themes while staying flat & ultra-fast.
+ * Reusable themed card matching `.glass-card` / `.theme-card`:
+ * caches specular glass sheen Brush & border stroke to prevent per-recomposition object churn.
  */
 @Composable
 fun KashishSurfaceCard(
@@ -522,27 +508,25 @@ fun KashishSurfaceCard(
     content: @Composable BoxScope.() -> Unit
 ) {
     val t = LocalKashishTheme.current
-    val sheenTop = when {
-        t.isLiquid -> Color(0x2867E8F9)
-        t.isGlass -> Color(0x1EFFFFFF)
-        else -> Color.Transparent
+    val sheenBrush = remember(t.isGlass, t.isLiquid) {
+        if (!t.isGlass) {
+            null
+        } else {
+            val sheenTop = if (t.isLiquid) Color(0x2867E8F9) else Color(0x1EFFFFFF)
+            Brush.verticalGradient(
+                colors = listOf(sheenTop, Color.Transparent, Color(0x14000000))
+            )
+        }
+    }
+    val borderStroke = remember(borderWidth, borderColor) {
+        BorderStroke(borderWidth, borderColor)
     }
     Box(
         modifier = modifier
             .clip(shape)
             .background(containerColor)
-            .then(
-                if (t.isGlass) {
-                    Modifier.background(
-                        Brush.verticalGradient(
-                            colors = listOf(sheenTop, Color.Transparent, Color(0x14000000))
-                        )
-                    )
-                } else {
-                    Modifier
-                }
-            )
-            .border(BorderStroke(borderWidth, borderColor), shape),
+            .then(if (sheenBrush != null) Modifier.background(sheenBrush) else Modifier)
+            .border(borderStroke, shape),
         content = content
     )
 }

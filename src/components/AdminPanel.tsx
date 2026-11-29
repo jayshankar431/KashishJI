@@ -270,6 +270,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [isUploadingMedia, setIsUploadingMedia] = useState<boolean>(false);
   const [selectedMediaIds, setSelectedMediaIds] = useState<string[]>([]);
   const [previewMedia, setPreviewMedia] = useState<any | null>(null);
+  const [resolvedPreviewUrl, setResolvedPreviewUrl] = useState<string>('');
+  useEffect(() => {
+    let active = true;
+    const raw = previewMedia?.url || '';
+    if (!raw) {
+      setResolvedPreviewUrl('');
+      return;
+    }
+    if (!raw.startsWith('firestore-chunked://')) {
+      setResolvedPreviewUrl(raw);
+      return;
+    }
+    setResolvedPreviewUrl('');
+    resolveFirestoreMediaUrl(raw).then((resolved) => {
+      if (active) setResolvedPreviewUrl(resolved || raw);
+    });
+    return () => {
+      active = false;
+    };
+  }, [previewMedia?.url]);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState<string>('');
   const [directMediaUrl, setDirectMediaUrl] = useState<string>('');
@@ -6272,10 +6292,12 @@ service cloud.firestore {
               </button>
             </div>
             <div className={`max-h-[70dvh] rounded-[12px] overflow-hidden flex items-center justify-center bg-[var(--admin-bg)] border ${borderCol}`}>
-              {previewMedia.type === 'video' ? (
-                <video src={previewMedia.url} controls autoPlay className="max-h-[68dvh] max-w-full w-auto rounded-[12px]" />
+              {!resolvedPreviewUrl ? (
+                <div className={`py-10 text-[12px] ${textMuted}`}>Loading photo...</div>
+              ) : previewMedia.type === 'video' ? (
+                <video src={resolvedPreviewUrl} controls autoPlay className="max-h-[68dvh] max-w-full w-auto rounded-[12px]" />
               ) : (
-                <img src={previewMedia.url} alt="" className="max-h-[68dvh] max-w-full w-auto object-contain rounded-[12px]" />
+                <img src={resolvedPreviewUrl} alt={previewMedia.name || 'Preview'} className="max-h-[68dvh] max-w-full w-auto object-contain rounded-[12px]" />
               )}
             </div>
           </div>

@@ -86,6 +86,7 @@ object NativeMediaDataService {
 
     fun clearAllNativeCaches(context: Context) {
         memoryCache.clear()
+        Media3CacheManager.evictAll(context.applicationContext)
         listOf("kashish_api_cache", "kashish_art_cache").forEach { name ->
             try {
                 File(context.cacheDir, name).deleteRecursively()
@@ -151,22 +152,6 @@ object NativeMediaDataService {
 
     fun searchYouTubeMusicSongsSync(context: Context, query: String): String {
         return queryYouTubeMusicInternal(context, query, isVideoMode = false)
-    }
-
-    fun searchYouTubeMusicSongsAsync(context: Context, reqId: String, query: String) {
-        val appCtx = context.applicationContext
-        ioExecutor.execute {
-            val result = queryYouTubeMusicInternal(appCtx, query, isVideoMode = false)
-            MainActivity.resolveNativeAsyncCallback(reqId, result)
-        }
-    }
-
-    fun searchYouTubeVideosAsync(context: Context, reqId: String, query: String) {
-        val appCtx = context.applicationContext
-        ioExecutor.execute {
-            val result = queryYouTubeMusicInternal(appCtx, query, isVideoMode = true)
-            MainActivity.resolveNativeAsyncCallback(reqId, result)
-        }
     }
 
     private fun queryYouTubeMusicInternal(context: Context, query: String, isVideoMode: Boolean): String {
@@ -258,7 +243,7 @@ object NativeMediaDataService {
                                 if (rawTitle.isNotEmpty()) {
                                     val metaJoined = metaParts.joinToString(" • ")
                                     val tokens = metaJoined.split("•").map { it.trim() }.filter { it.isNotEmpty() }
-                                    var artist = if (isVideoMode) "YouTube Video" else "Music Artist"
+                                    var artist = if (isVideoMode) "Music Video" else "Music Artist"
                                     var duration = ""
                                     var viewsText = ""
                                     for (tok in tokens) {
@@ -270,7 +255,7 @@ object NativeMediaDataService {
                                             !tok.equals("Song", ignoreCase = true) &&
                                             !tok.equals("Video", ignoreCase = true) &&
                                             !tok.contains("plays", ignoreCase = true) &&
-                                            (artist == "Music Artist" || artist == "YouTube Video")
+                                            (artist == "Music Artist" || artist == "Music Video")
                                         ) {
                                             artist = tok
                                         }
@@ -343,22 +328,15 @@ object NativeMediaDataService {
         }
     }
 
-    fun fetchYouTubeMusicSuggestionsAsync(context: Context, reqId: String, query: String) {
+    fun fetchMusicSuggestionsSync(context: Context, query: String): List<String> {
         val appCtx = context.applicationContext
-        ioExecutor.execute {
-            val cleanQuery = query.trim()
-            if (cleanQuery.isEmpty()) {
-                MainActivity.resolveNativeAsyncCallback(reqId, "[]")
-                return@execute
-            }
-            val cacheKey = cleanQuery.lowercase()
-            readDiskOrMemCache(appCtx, "ytm_suggest", cacheKey, SUGGEST_TTL_MS)?.let { cached ->
-                MainActivity.resolveNativeAsyncCallback(reqId, cached)
-                return@execute
-            }
-
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) return emptyList()
+        val cacheKey = cleanQuery.lowercase()
+        val rawCached = readDiskOrMemCache(appCtx, "ytm_suggest", cacheKey, SUGGEST_TTL_MS)
+        val jsonStr = rawCached ?: run {
             var conn: HttpURLConnection? = null
-            val out = try {
+            try {
                 val url = URL("https://music.youtube.com/youtubei/v1/music/get_search_suggestions?prettyPrint=false")
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
@@ -399,7 +377,6 @@ object NativeMediaDataService {
                     val root = JSONObject(raw)
                     val list = JSONArray()
                     val seen = HashSet<String>()
-
                     fun walk(node: Any?) {
                         when (node) {
                             is JSONObject -> {
@@ -428,20 +405,22 @@ object NativeMediaDataService {
                             }
                         }
                     }
-
                     walk(root)
-                    val jsonStr = list.toString()
-                    if (list.length() > 0) {
-                        writeDiskAndMemCache(appCtx, "ytm_suggest", cacheKey, jsonStr)
-                    }
-                    jsonStr
+                    val outStr = list.toString()
+                    if (list.length() > 0) writeDiskAndMemCache(appCtx, "ytm_suggest", cacheKey, outStr)
+                    outStr
                 }
             } catch (_: Exception) {
                 "[]"
             } finally {
                 try { conn?.disconnect() } catch (_: Exception) {}
             }
-            MainActivity.resolveNativeAsyncCallback(reqId, out)
+        }
+        return try {
+            val arr = JSONArray(jsonStr)
+            List(arr.length()) { arr.optString(it, "").trim() }.filter { it.isNotEmpty() }
+        } catch (_: Exception) {
+            emptyList()
         }
     }
 
@@ -498,13 +477,7 @@ object NativeMediaDataService {
         return out
     }
 
-    fun fetchLyricsAsync(context: Context, reqId: String, title: String, artist: String) {
-        val appCtx = context.applicationContext
-        ioExecutor.execute {
-            val out = fetchLyricsSync(appCtx, title, artist)
-            MainActivity.resolveNativeAsyncCallback(reqId, out)
-        }
-    }
+
 
     fun fetchCloudinaryPublicListSync(
         context: Context,
@@ -542,19 +515,4 @@ object NativeMediaDataService {
         }
     }
 
-    fun fetchCloudinaryPublicListAsync(
-        context: Context,
-        reqId: String,
-        cloudName: String,
-        folder: String
-    ) {
-        ioExecutor.execute {
-            val out = try {
-                fetchCloudinaryPublicListSync(context.applicationContext, cloudName, folder)
-            } catch (_: Exception) {
-                "{}"
-            }
-            MainActivity.resolveNativeAsyncCallback(reqId, out)
-        }
-    }
 }

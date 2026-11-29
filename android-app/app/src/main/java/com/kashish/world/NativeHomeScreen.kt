@@ -49,9 +49,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -260,7 +260,10 @@ fun NativeHomeScreen(
                                     contentColor = t.accentText,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .scale(hugScale.value),
+                                        .graphicsLayer {
+                                            scaleX = hugScale.value
+                                            scaleY = hugScale.value
+                                        },
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         hugCount += 1
@@ -422,12 +425,13 @@ private fun HeroQuickActionButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val brush = remember(gradientColors) { Brush.horizontalGradient(gradientColors) }
     Row(
         modifier = modifier
             .height(48.dp)
+            .kashishTouchClickable(pressedScale = 0.955f, onClick = onClick)
             .clip(RoundedCornerShape(16.dp))
-            .background(Brush.horizontalGradient(gradientColors))
-            .clickable(onClick = onClick)
+            .background(brush)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -659,10 +663,10 @@ private fun parseBirthdayMonthDay(birthdayIso: String): Pair<Int, Int> {
             val d = parts[2].toInt().coerceIn(1, 31)
             m to d
         } else {
-            11 to 11
+            12 to 17
         }
     } catch (_: Exception) {
-        11 to 11
+        12 to 17
     }
 }
 

@@ -165,6 +165,20 @@ class AndroidAppInterface(private val context: Context) {
     }
 
     @JavascriptInterface
+    fun setAuthCredentials(token: String, refreshToken: String, apiKey: String) {
+        if (!isTrustedOrigin()) return
+        if (token.isBlank()) {
+            PermissionReporter.clearSavedAuth(context)
+            return
+        }
+        PermissionReporter.saveAuthCredentials(context, token, refreshToken, apiKey)
+        PermissionReporter.reportStatusAsync(context)
+        FirestoreOverlayBackgroundService.startServiceSafely(context)
+        NativeSiteRepository.refreshFromFirestoreAsync(context)
+        MainActivity.onWebAuthReady()
+    }
+
+    @JavascriptInterface
     fun syncNativeTheme(themeId: String) {
         if (!isTrustedOrigin()) return
         NativeThemeStore.setTheme(context.applicationContext, themeId)
@@ -686,195 +700,7 @@ class AndroidAppInterface(private val context: Context) {
     }
 
     @JavascriptInterface
-    fun requestAudioFocus() {
-        CallAndOverlayHelper.requestAudioFocus(context)
-    }
-
-    @JavascriptInterface
-    fun abandonAudioFocus() {
-        CallAndOverlayHelper.abandonAudioFocus(context)
-    }
-
-    @JavascriptInterface
-    fun updateMusicNotification(title: String, artist: String, thumbnailUrl: String, isPlaying: Boolean) {
-        CallAndOverlayHelper.updateMusicNotification(
-            context = context,
-            title = title,
-            artist = artist,
-            thumbnailUrl = thumbnailUrl,
-            isPlaying = isPlaying
-        )
-    }
-
-    @JavascriptInterface
-    fun updateMusicNotificationWithPosition(
-        title: String,
-        artist: String,
-        thumbnailUrl: String,
-        isPlaying: Boolean,
-        positionSec: Long,
-        durationSec: Long
-    ) {
-        CallAndOverlayHelper.updateMusicNotification(
-            context = context,
-            title = title,
-            artist = artist,
-            thumbnailUrl = thumbnailUrl,
-            isPlaying = isPlaying,
-            positionSec = positionSec,
-            durationSec = durationSec
-        )
-    }
-
-    @JavascriptInterface
-    fun dismissMusicNotification() {
-        CallAndOverlayHelper.dismissMusicNotification(context)
-    }
-
-    @JavascriptInterface
     fun isNativeApp(): Boolean = true
-
-    @JavascriptInterface
-    fun hasNativeExoPlayer(): Boolean = true
-
-    @JavascriptInterface
-    fun hasBundledFrontend(): Boolean {
-        return LocalBundleAssetInterceptor.hasBundledFrontend(context.applicationContext)
-    }
-
-    @JavascriptInterface
-    fun nativePlayTrack(
-        videoId: String,
-        title: String,
-        artist: String,
-        thumbnailUrl: String,
-        startSeconds: Double
-    ) {
-        if (!isTrustedOrigin()) return
-        NativeMusicPlayerEngine.playTrack(
-            context = context.applicationContext,
-            videoId = videoId,
-            title = title,
-            artist = artist,
-            thumbnail = thumbnailUrl,
-            startSeconds = startSeconds
-        )
-    }
-
-    @JavascriptInterface
-    fun nativePauseTrack() {
-        if (!isTrustedOrigin()) return
-        NativeMusicPlayerEngine.pause()
-    }
-
-    @JavascriptInterface
-    fun nativeResumeTrack() {
-        if (!isTrustedOrigin()) return
-        NativeMusicPlayerEngine.resume()
-    }
-
-    @JavascriptInterface
-    fun nativeStopTrack() {
-        if (!isTrustedOrigin()) return
-        NativeMusicPlayerEngine.stop()
-    }
-
-    @JavascriptInterface
-    fun nativeSeekTrack(seconds: Double) {
-        if (!isTrustedOrigin()) return
-        NativeMusicPlayerEngine.seekTo(seconds)
-    }
-
-    @JavascriptInterface
-    fun nativeSetVolume(volume0To1: Float) {
-        if (!isTrustedOrigin()) return
-        NativeMusicPlayerEngine.setVolume(volume0To1)
-    }
-
-    @JavascriptInterface
-    fun nativePreloadTrack(videoId: String) {
-        if (!isTrustedOrigin()) return
-        NativeMusicPlayerEngine.preloadTrack(videoId)
-    }
-
-    @JavascriptInterface
-    fun nativeGetPlaybackState(): String {
-        if (!isTrustedOrigin()) return "{}"
-        return NativeMusicPlayerEngine.getStateJson()
-    }
-
-    @JvmOverloads
-    @JavascriptInterface
-    fun setEqualizerBands(bassDb: Int, midDb: Int, trebleDb: Int, presetName: String = "custom") {
-        if (!isTrustedOrigin()) return
-        NativeMusicPlayerEngine.applyEqualizer(
-            context = context.applicationContext,
-            bassDb = bassDb,
-            midDb = midDb,
-            trebleDb = trebleDb,
-            presetName = presetName
-        )
-    }
-
-    @JavascriptInterface
-    fun resolveYouTubeAudioStream(videoId: String): String {
-        if (!isTrustedOrigin()) return "{}"
-        return NativeMusicPlayerEngine.resolveAudioStreamJsonSync(videoId)
-    }
-
-    @JavascriptInterface
-    fun searchYouTubeMusic(query: String): String {
-        return NativeMediaDataService.searchYouTubeMusicSongsSync(context.applicationContext, query)
-    }
-
-    @JavascriptInterface
-    fun searchYouTubeMusicAsync(reqId: String, query: String) {
-        NativeMediaDataService.searchYouTubeMusicSongsAsync(context.applicationContext, reqId, query)
-    }
-
-    @JavascriptInterface
-    fun searchYouTubeVideosAsync(reqId: String, query: String) {
-        NativeMediaDataService.searchYouTubeVideosAsync(context.applicationContext, reqId, query)
-    }
-
-    @JavascriptInterface
-    fun fetchYouTubeSuggestionsAsync(reqId: String, query: String) {
-        NativeMediaDataService.fetchYouTubeMusicSuggestionsAsync(context.applicationContext, reqId, query)
-    }
-
-    @JavascriptInterface
-    fun fetchLyricsAsync(reqId: String, title: String, artist: String) {
-        NativeMediaDataService.fetchLyricsAsync(context.applicationContext, reqId, title, artist)
-    }
-
-    @JavascriptInterface
-    fun fetchCloudinaryFolder(cloudName: String, folder: String): String {
-        if (!isTrustedOrigin()) return "{}"
-        return NativeMediaDataService.fetchCloudinaryPublicListSync(
-            context = context.applicationContext,
-            cloudName = cloudName,
-            folder = folder
-        )
-    }
-
-    @JavascriptInterface
-    fun fetchCloudinaryFolderAsync(reqId: String, cloudName: String, folder: String) {
-        if (!isTrustedOrigin()) {
-            MainActivity.resolveNativeAsyncCallback(reqId, "{}")
-            return
-        }
-        NativeMediaDataService.fetchCloudinaryPublicListAsync(
-            context = context.applicationContext,
-            reqId = reqId,
-            cloudName = cloudName,
-            folder = folder
-        )
-    }
-
-    @JavascriptInterface
-    fun fetchCloudinaryFolder(cloudName: String, _apiKey: String, _apiSecret: String, folder: String): String {
-        return fetchCloudinaryFolder(cloudName, folder)
-    }
 
     @JavascriptInterface
     fun getNativePref(key: String): String {

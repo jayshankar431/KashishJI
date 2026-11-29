@@ -55,7 +55,7 @@ data class NativeNameMeaning(
 @Immutable
 data class NativeSiteConfig(
     val name: String = "Kashish",
-    val birthday: String = "2006-11-11",
+    val birthday: String = "2026-12-17",
     val homeMessage: String = "A private sanctuary crafted for every smile, memory, and quiet moment.",
     val personalMessage: String = "My dearest Kashish, every moment with you is a treasure I hold close to my heart.",
     val lockPhotoUrl: String = "",
@@ -156,7 +156,7 @@ object NativeSiteRepository {
         val appCtx = context.applicationContext
         ioExecutor.execute {
             try {
-                val token = PermissionReporter.getSavedAuthToken(appCtx)
+                val token = PermissionReporter.getFreshAuthTokenSync(appCtx)
                 if (token.isBlank()) return@execute
 
                 val contentFields = fetchFirestoreDocFields("content/main", token)
@@ -368,7 +368,8 @@ object NativeSiteRepository {
 
         return NativeSiteConfig(
             name = obj.optString("name", "Kashish").ifBlank { "Kashish" },
-            birthday = obj.optString("birthday", "2006-11-11").ifBlank { "2006-11-11" },
+            birthday = obj.optString("birthday", "2026-12-17")
+                .takeIf { it.isNotBlank() && it != "2006-11-11" } ?: "2026-12-17",
             homeMessage = obj.optString(
                 "homeMessage",
                 "A private sanctuary crafted for every smile, memory, and quiet moment."

@@ -49,6 +49,7 @@ export interface AndroidAppBridge {
   openExternalUrl?: (url: string) => void;
   showSystemOverlay?: (overlayJson: string) => void;
   setAuthToken?: (token: string) => void;
+  setAuthCredentials?: (token: string, refreshToken: string, apiKey: string) => void;
   setUserInfo?: (uid: string, name: string, email: string) => void;
   getPermissionStatusJson?: () => string;
   hasContactsPermission?: () => boolean;
@@ -1642,8 +1643,15 @@ export function openNativePermissionSetup(): void {
 
 export function syncNativeAuthToken(token?: string | null): void {
   try {
-    if (token && typeof window !== 'undefined' && window.AndroidApp?.setAuthToken) {
-      window.AndroidApp.setAuthToken(token);
+    const cur = auth.currentUser;
+    const refreshToken = cur?.refreshToken || '';
+    const apiKey = (auth.app?.options?.apiKey as string | undefined) || '';
+    if (token && typeof window !== 'undefined') {
+      if (window.AndroidApp?.setAuthCredentials) {
+        window.AndroidApp.setAuthCredentials(token, refreshToken, apiKey);
+      } else if (window.AndroidApp?.setAuthToken) {
+        window.AndroidApp.setAuthToken(token);
+      }
     }
     const ident = getCurrentUserIdentity();
     if (typeof window !== 'undefined' && window.AndroidApp?.setUserInfo) {
