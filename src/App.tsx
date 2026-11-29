@@ -1286,7 +1286,10 @@ export default function App() {
             {/* Persistent Home & Rooms views (kept mounted once visited for 0ms instant bottom-nav switching) */}
             {hasVisitedHomeRef.current && (
               <div
-                style={{ display: isHomeTab ? 'block' : 'none' }}
+                style={{
+                  display: isHomeTab ? 'block' : 'none',
+                  contain: 'layout style',
+                }}
                 aria-hidden={!isHomeTab}
                 className={
                   isHomeTab
@@ -1308,13 +1311,17 @@ export default function App() {
                   hugCount={progress.hugCount}
                   onSendHug={handleSendHug}
                   viewMode="home"
+                  isActive={isHomeTab}
                 />
               </div>
             )}
 
             {hasVisitedRoomsRef.current && (
               <div
-                style={{ display: isRoomsTab ? 'block' : 'none' }}
+                style={{
+                  display: isRoomsTab ? 'block' : 'none',
+                  contain: 'layout style',
+                }}
                 aria-hidden={!isRoomsTab}
                 className={
                   isRoomsTab
@@ -1336,6 +1343,7 @@ export default function App() {
                   hugCount={progress.hugCount}
                   onSendHug={handleSendHug}
                   viewMode="rooms"
+                  isActive={isRoomsTab}
                 />
               </div>
             )}
@@ -1351,7 +1359,6 @@ export default function App() {
                       : 'section-fade-slide'
                 }
               >
-              <Suspense fallback={<SectionSuspenseFallback />}>
               {activeTab === 'gallery' && (
                 <GallerySection
                   name={site.name}
@@ -1426,7 +1433,6 @@ export default function App() {
                   recipientName={site.name}
                 />
               )}
-            </Suspense>
 
             {activeTab.startsWith('custom_tab_') && (() => {
               const tabMeta = (site.customTabs || []).find((t) => t.id === activeTab);
@@ -1593,17 +1599,15 @@ export default function App() {
         );
       })()}
 
-      {/* Theme Settings Popup Modal (lazy-loaded & mounted only when opened) */}
+      {/* Theme Settings Popup Modal (directly bundled, mounted only when opened) */}
       {isThemeModalOpen && (
-        <Suspense fallback={null}>
-          <ThemeModal
-            isOpen={isThemeModalOpen}
-            onClose={() => setIsThemeModalOpen(false)}
-            currentTheme={appTheme}
-            onSelectTheme={handleSelectThemeSmooth}
-            recipientName={site.name}
-          />
-        </Suspense>
+        <ThemeModal
+          isOpen={isThemeModalOpen}
+          onClose={() => setIsThemeModalOpen(false)}
+          currentTheme={appTheme}
+          onSelectTheme={handleSelectThemeSmooth}
+          recipientName={site.name}
+        />
       )}
 
       {/* Full-Screen Kashish Control Center (owner email only on Web & APK, lazy-loaded & mounted only when open) */}

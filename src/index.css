@@ -1797,11 +1797,12 @@ html[data-perf="low"] .shadow-lg {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22) !important;
 }
 
-/* On low-end phones & APK WebView: use pure fast opacity fade on tab switches (zero full-page translate jitter) and skip costly shadow transitions */
+/* On low-end phones & APK WebView: Telegram-snappy 90ms GPU-composited opacity fade on tab switches */
 html[data-perf="low"] .swipe-enter-forward,
 html[data-perf="low"] .swipe-enter-back,
 html[data-perf="low"] .section-fade-slide {
-  animation: sectionSlideFade 120ms ease-out backwards !important;
+  animation: sectionSlideFade 90ms cubic-bezier(0.2, 0, 0, 1) backwards !important;
+  will-change: opacity;
 }
 
 html[data-perf="low"]:not([data-theme-transition="smooth"]) button,

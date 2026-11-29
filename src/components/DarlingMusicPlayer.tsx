@@ -1623,7 +1623,7 @@ const MemoSongRow = memo(
           alt={song.title}
           aspect="square"
           size="sm"
-          loading="lazy"
+          loading={idx < 8 ? 'eager' : 'lazy'}
           className="w-full h-full object-cover"
         />
         <div
@@ -2552,7 +2552,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     }
   }, [tracks, videoTracks]);
 
-  const preloadedNativeIdsRef = useRef<Set<string>>(new Set());
+  const preloadedNativeIdsRef = useRef<Map<string, number>>(new Map());
 
   // Pre-warm fast thumbnail AND native ExoPlayer stream resolution on touchStart/hover
   // so tapping a song starts playback with minimal delay in Android APK.
@@ -2560,12 +2560,14 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     if (!track?.videoId) return;
     const canonical = resolveCanonicalTrack(track);
     const playableId = getKnownPlayableVideoId(canonical.videoId);
+    const now = Date.now();
+    const lastWarmedAt = preloadedNativeIdsRef.current.get(playableId) || 0;
     if (
       typeof window !== 'undefined' &&
       typeof window.AndroidApp?.nativePreloadTrack === 'function' &&
-      !preloadedNativeIdsRef.current.has(playableId)
+      now - lastWarmedAt > 20 * 60 * 1000
     ) {
-      preloadedNativeIdsRef.current.add(playableId);
+      preloadedNativeIdsRef.current.set(playableId, now);
       try {
         window.AndroidApp.nativePreloadTrack(playableId);
       } catch {}
@@ -5840,18 +5842,21 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     }
 
     const timers: number[] = [];
-    let delay = 350;
+    let delay = 40;
+    const now = Date.now();
     for (const track of candidates) {
       const playableId = getKnownPlayableVideoId(track.videoId);
-      if (!playableId || preloadedNativeIdsRef.current.has(playableId)) continue;
-      preloadedNativeIdsRef.current.add(playableId);
+      if (!playableId) continue;
+      const lastWarmedAt = preloadedNativeIdsRef.current.get(playableId) || 0;
+      if (now - lastWarmedAt <= 20 * 60 * 1000) continue;
+      preloadedNativeIdsRef.current.set(playableId, now);
       const t = window.setTimeout(() => {
         try {
           window.AndroidApp?.nativePreloadTrack?.(playableId);
         } catch {}
       }, delay);
       timers.push(t);
-      delay += 450;
+      delay += 180;
     }
 
     return () => {

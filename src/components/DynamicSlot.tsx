@@ -60,8 +60,23 @@ const CountdownBlock: React.FC<{
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
+    let id: number | null = null;
+    const syncTimer = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+      if (!document.hidden) {
+        setNow(Date.now());
+        id = window.setInterval(() => setNow(Date.now()), 1000);
+      }
+    };
+    syncTimer();
+    document.addEventListener('visibilitychange', syncTimer);
+    return () => {
+      if (id !== null) window.clearInterval(id);
+      document.removeEventListener('visibilitychange', syncTimer);
+    };
   }, []);
 
   const targetMs = item.targetDate ? new Date(item.targetDate).getTime() : NaN;

@@ -34,16 +34,18 @@ interface HomeSectionProps {
   onSendHug?: () => void;
   onOpenHiddenStats?: () => void;
   viewMode?: 'home' | 'rooms' | 'full';
+  isActive?: boolean;
 }
 
 interface BirthdayCountdownCardProps {
   name: string;
   birthday: string;
   isAdminUser: boolean;
+  isActive?: boolean;
 }
 
 const BirthdayCountdownCard = memo(
-  ({ name, birthday, isAdminUser }: BirthdayCountdownCardProps) => {
+  ({ name, birthday, isAdminUser, isActive = true }: BirthdayCountdownCardProps) => {
     const [timeLeft, setTimeLeft] = useState<{
       days: number;
       hours: number;
@@ -122,22 +124,35 @@ const BirthdayCountdownCard = memo(
       };
 
       calculateTime();
-      const interval = setInterval(calculateTime, 1000);
+      let interval: ReturnType<typeof setInterval> | null = null;
+      const syncTimer = () => {
+        if (interval !== null) {
+          clearInterval(interval);
+          interval = null;
+        }
+        if (isActive && !document.hidden) {
+          calculateTime();
+          interval = setInterval(calculateTime, 1000);
+        }
+      };
+      syncTimer();
       const handleBgChange = (ev: Event) => {
         const detail = (ev as CustomEvent<{ backgrounded?: boolean }>).detail;
         if (detail && detail.backgrounded === false) {
           calculateTime();
         }
       };
+      document.addEventListener('visibilitychange', syncTimer);
       window.addEventListener('kashish-app-background-state', handleBgChange as EventListener);
       window.addEventListener('focus', calculateTime);
 
       return () => {
-        clearInterval(interval);
+        if (interval !== null) clearInterval(interval);
+        document.removeEventListener('visibilitychange', syncTimer);
         window.removeEventListener('kashish-app-background-state', handleBgChange as EventListener);
         window.removeEventListener('focus', calculateTime);
       };
-    }, [birthday]);
+    }, [birthday, isActive]);
 
     const showBirthdayCard =
       adminPreviewMode === 'birthday' || (adminPreviewMode === 'auto' && isBirthdayToday);
@@ -328,6 +343,7 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
   hugCount = 0,
   onSendHug,
   viewMode = 'home',
+  isActive = true,
 }) => {
   const site = useSite();
   const [isHeroPhotoOpen, setIsHeroPhotoOpen] = useState<boolean>(false);
@@ -978,6 +994,7 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
         name={name}
         birthday={birthday}
         isAdminUser={isAdminUser}
+        isActive={isActive}
       />
 
       {/* Dynamic Slot: Home Before Rooms */}

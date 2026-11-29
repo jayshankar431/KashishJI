@@ -54,8 +54,8 @@ import java.util.concurrent.atomic.AtomicReference
 object NativeMusicPlayerEngine {
     private const val TAG = "NativeMusicEngine"
     private const val AUDIO_CACHE_MAX_BYTES = 150L * 1024L * 1024L // 150 MB native audio disk cache
-    private const val STREAM_URL_TTL_MS = 18L * 60L * 1000L // 18 minutes
-    private const val PRELOAD_WARM_BYTES = 160L * 1024L // Pre-warm initial ~160KB (~10s audio) into SimpleCache
+    private const val STREAM_URL_TTL_MS = 30L * 60L * 1000L // 30 minutes
+    private const val PRELOAD_WARM_BYTES = 256L * 1024L // Pre-warm initial ~256KB (~32s of 64kbps audio) into SimpleCache
 
     private data class CachedStream(
         val videoId: String,
@@ -165,13 +165,13 @@ object NativeMusicPlayerEngine {
             httpFactory
         }
 
-        // Ultra-fast-start anti-stutter buffer: starts audio in ~220ms while buffering up to 45s ahead
+        // Ultra-fast-start anti-stutter buffer: starts audio in ~120ms while buffering up to 45s ahead
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
                 12_000, // minBufferMs
                 45_000, // maxBufferMs
-                220,    // bufferForPlaybackMs (near-instant start on tap)
-                600     // bufferForPlaybackAfterRebufferMs
+                120,    // bufferForPlaybackMs (~0.1s instant start on tap)
+                500     // bufferForPlaybackAfterRebufferMs
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
