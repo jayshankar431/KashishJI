@@ -60,8 +60,8 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
     let scrollIdleTimer: number | null = null;
     let lastFrameTime = 0;
 
-    // Frame budget: ~28fps on high-end, ~20fps on APK/mobile so UI/scroll/audio threads stay silky smooth
-    const minFrameIntervalMs = lowPerf ? 50 : 35;
+    // Frame budget: ~28fps on high-end, ~12.5fps on APK/mobile so UI/scroll/audio threads stay silky smooth
+    const minFrameIntervalMs = lowPerf ? 80 : 35;
 
     const checkIsActive = () =>
       !document.hidden &&
@@ -163,7 +163,7 @@ export const BackgroundEffects: React.FC<BackgroundEffectsProps> = ({
 
     // Lightweight particle counts: max 10 on APK/mobile, 28 on desktop
     const baseCount = width < 640 ? 16 : 28;
-    const particleCount = lowPerf ? (width < 640 ? 10 : 14) : baseCount;
+    const particleCount = lowPerf ? (width < 640 ? 6 : 10) : baseCount;
     const particles: Particle[] = [];
 
     for (let i = 0; i < particleCount; i++) {

@@ -36,23 +36,11 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Custom WebView that keeps HTML5 / YouTube iframe audio playing smoothly when the user
- * switches apps or locks the phone screen by preventing Chromium from receiving GONE/INVISIBLE
- * window visibility signals while the app is running.
+ * Standard lifecycle-respecting WebView:
+ * Audio playback runs natively in NativeMusicPlayerEngine (ExoPlayer foreground service),
+ * so Chromium can safely pause background compositor/animation work when backgrounded or locked.
  */
-class KeepAliveWebView(context: Context) : WebView(context) {
-    override fun onWindowVisibilityChanged(visibility: Int) {
-        super.onWindowVisibilityChanged(View.VISIBLE)
-    }
-
-    override fun onVisibilityChanged(changedView: View, visibility: Int) {
-        super.onVisibilityChanged(changedView, View.VISIBLE)
-    }
-
-    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
-        super.onWindowFocusChanged(true)
-    }
-}
+class KeepAliveWebView(context: Context) : WebView(context)
 
 @Suppress("UnsafeOptInUsageError")
 class MainActivity : AppCompatActivity() {

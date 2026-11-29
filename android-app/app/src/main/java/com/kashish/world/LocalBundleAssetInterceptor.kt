@@ -169,29 +169,9 @@ object LocalBundleAssetInterceptor {
                 return WebResourceResponse(detectedMime, null, 200, "OK", headers, FileInputStream(file))
             }
 
-            val conn = (URL(imageUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 4500
-                readTimeout = 4500
-                instanceFollowRedirects = true
-            }
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                conn.disconnect()
-                return null
-            }
-            val contentType = conn.contentType?.substringBefore(";")?.trim()?.ifEmpty { "image/jpeg" } ?: "image/jpeg"
-            val bytes = conn.inputStream.use { it.readBytes() }
-            conn.disconnect()
-            if (bytes.size > 100) {
-                try {
-                    file.writeBytes(bytes)
-                    trimArtCacheIfNeeded(cacheDir)
-                } catch (_: Exception) {}
-                WebResourceResponse(contentType, null, 200, "OK", headers, ByteArrayInputStream(bytes))
-            } else {
-                null
-            }
+            // Never block Chromium's shouldInterceptRequest threads with synchronous HttpURLConnection;
+            // let Chromium's async HTTP/2 image pipeline + disk cache fetch uncached thumbnails natively.
+            return null
         } catch (_: Exception) {
             null
         }

@@ -1805,6 +1805,15 @@ html[data-perf="low"] .section-fade-slide {
   will-change: opacity;
 }
 
+/* Stop continuous decorative infinite animations on low-perf Android WebView to keep 60fps UI budget free */
+html[data-perf="low"] .animate-ping,
+html[data-perf="low"] .animate-pulse,
+html[data-perf="low"] .animate-heartbeat,
+html[data-perf="low"] .animate-float,
+html[data-perf="low"] .animate-sparkle {
+  animation: none !important;
+}
+
 html[data-perf="low"]:not([data-theme-transition="smooth"]) button,
 html[data-perf="low"]:not([data-theme-transition="smooth"]) header,
 html[data-perf="low"]:not([data-theme-transition="smooth"]) nav,
