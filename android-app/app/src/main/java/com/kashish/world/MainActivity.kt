@@ -16,6 +16,8 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.view.View
 import android.widget.FrameLayout
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -226,19 +228,21 @@ class MainActivity : AppCompatActivity() {
         composeView = ComposeView(this).apply {
             visibility = if (isNativeMode) View.VISIBLE else View.GONE
             setContent {
-                NativeMainShell(
-                    activeTab = activeNativeTab,
-                    onSelectTab = { tab ->
-                        activeNativeTab = tab
-                        switchToNativeMode()
-                    },
-                    onOpenWebSubRoom = { sectionId ->
-                        openWebSection(sectionId)
-                    },
-                    onOpenAdmin = {
-                        openWebSection("admin")
-                    }
-                )
+                MaterialTheme(colorScheme = darkColorScheme()) {
+                    NativeMainShell(
+                        activeTab = activeNativeTab,
+                        onSelectTab = { tab ->
+                            activeNativeTab = tab
+                            switchToNativeMode()
+                        },
+                        onOpenWebSubRoom = { sectionId ->
+                            openWebSection(sectionId)
+                        },
+                        onOpenAdmin = {
+                            openWebSection("admin")
+                        }
+                    )
+                }
             }
         }
 
