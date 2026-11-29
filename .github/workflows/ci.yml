@@ -144,6 +144,7 @@ jobs:
           fi
 
           cp "$RELEASE_APK" "$APK_FILE"
+          cp "$RELEASE_APK" "Kashishhh.apk"
           echo "APK_FILE=$APK_FILE" >> $GITHUB_ENV
           echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_ENV
           echo "VERSION_CODE=$VERSION_CODE" >> $GITHUB_ENV
@@ -175,7 +176,7 @@ jobs:
           git tag -f "$TAG_NAME" "${{ github.sha }}"
           git push origin "$TAG_NAME" --force
 
-          gh release create "$TAG_NAME" "$APK_FILE" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest
+          gh release create "$TAG_NAME" "$APK_FILE" "Kashishhh.apk" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest
 
           echo "### 📱 Direct Android APK Download — v${VERSION_NAME} (versionCode: ${VERSION_CODE})" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

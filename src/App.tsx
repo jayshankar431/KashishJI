@@ -24,7 +24,7 @@ import {
   saveCurrentUserIdentity,
   getFriendlyDeviceName,
 } from './androidBridge';
-import { Heart, Home, Music, LayoutGrid, Download, RefreshCw, CheckCircle2, Sparkles, ShieldAlert, ShieldCheck, ChevronDown, ChevronUp } from 'lucide-react';
+import { Heart, Home, Music, LayoutGrid, Download, RefreshCw, CheckCircle2, Sparkles, ShieldCheck } from 'lucide-react';
 import { DynamicSlot } from './components/DynamicSlot';
 import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
 import { doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore';
@@ -349,7 +349,6 @@ export default function App() {
   const [apkDownloadMsg, setApkDownloadMsg] = useState<string>('');
   const [updateSuccessBanner, setUpdateSuccessBanner] = useState<string | null>(null);
   const [manualCheckingUpdate, setManualCheckingUpdate] = useState<boolean>(false);
-  const [showPlayProtectGuide, setShowPlayProtectGuide] = useState<boolean>(false);
 
   useEffect(() => {
     const onProgress = (e: Event) => {
@@ -1023,46 +1022,6 @@ export default function App() {
                   <span className="w-2 h-2 rounded-full bg-emerald-400" />
                   New: v{effectiveTargetVer}{effectiveTargetCode ? ` (#${effectiveTargetCode})` : ''}
                 </span>
-              </div>
-
-              {/* Google Play Protect & "Package Conflicts" Install Fix Guide */}
-              <div className="rounded-2xl bg-amber-500/10 border border-amber-500/25 p-3 text-left text-xs space-y-2">
-                <div
-                  onClick={() => setShowPlayProtectGuide(!showPlayProtectGuide)}
-                  className="flex items-center justify-between cursor-pointer select-none"
-                >
-                  <div className="flex items-center gap-2 font-bold text-amber-300 text-xs">
-                    <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
-                    <span>Install Warning or Package Conflict?</span>
-                  </div>
-                  <span className="text-[11px] text-amber-300/90 hover:text-amber-100 underline font-semibold flex items-center gap-0.5">
-                    {showPlayProtectGuide ? 'Hide Fix' : 'Easy Fix'}
-                    {showPlayProtectGuide ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                  </span>
-                </div>
-
-                <p className="text-[11px] text-pink-100/85 leading-snug">
-                  • If you see <b>&quot;Package conflicts with an existing package&quot;</b>, uninstall the old <b>Kashishhh</b> app once and install this new APK (all your cloud data stays 100% safe, and all future updates will install directly).
-                </p>
-
-                {showPlayProtectGuide && (
-                  <div className="pt-2 space-y-2 border-t border-amber-500/20 text-[11px] text-amber-100/90">
-                    <div className="font-bold text-emerald-300 flex items-center gap-1.5">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                      Play Protect &quot;Unsafe App&quot; Warning Fix:
-                    </div>
-                    <div className="bg-black/40 rounded-xl p-2.5 space-y-1.5 border border-white/10 text-slate-200">
-                      <div className="flex items-start gap-2">
-                        <span className="w-4 h-4 rounded-full bg-pink-500/30 text-pink-300 font-bold flex items-center justify-center text-[10px] shrink-0 mt-0.5">1</span>
-                        <span>When the warning appears, tap <b>&quot;More details&quot;</b> (or <b>&quot;Advanced&quot;</b>).</span>
-                      </div>
-                      <div className="flex items-start gap-2">
-                        <span className="w-4 h-4 rounded-full bg-emerald-500/30 text-emerald-300 font-bold flex items-center justify-center text-[10px] shrink-0 mt-0.5">2</span>
-                        <span>Tap <b>&quot;Install anyway (unsafe)&quot;</b> at the bottom.</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
               </div>
 
               {isUpdatingApk ? (

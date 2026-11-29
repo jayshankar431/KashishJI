@@ -460,29 +460,85 @@ class AndroidAppInterface(private val context: Context) {
         apkDownloadExecutor.execute {
             var conn: HttpURLConnection? = null
             try {
-                var currentUrl = cleanUrl
-                var redirects = 0
-                while (redirects < 6) {
-                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = false
-                        connectTimeout = 15_000
-                        readTimeout = 60_000
-                        setRequestProperty("User-Agent", "KashishApp-AndroidUpdater/1.0")
+                fun openWithRedirects(startUrl: String): Pair<HttpURLConnection?, Int> {
+                    var currentUrl = startUrl
+                    var redirects = 0
+                    var active: HttpURLConnection? = null
+                    while (redirects < 6) {
+                        active = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                            instanceFollowRedirects = false
+                            connectTimeout = 15_000
+                            readTimeout = 60_000
+                            setRequestProperty("User-Agent", "KashishApp-AndroidUpdater/1.0")
+                        }
+                        val code = active.responseCode
+                        if (code in 300..399) {
+                            val loc = active.getHeaderField("Location")?.trim()
+                            active.disconnect()
+                            active = null
+                            if (loc.isNullOrEmpty()) break
+                            currentUrl = URL(URL(currentUrl), loc).toString()
+                            redirects++
+                            continue
+                        }
+                        return Pair(active, code)
                     }
-                    val code = conn.responseCode
-                    if (code in 300..399) {
-                        val loc = conn.getHeaderField("Location")?.trim()
-                        conn.disconnect()
-                        if (loc.isNullOrEmpty()) break
-                        currentUrl = URL(URL(currentUrl), loc).toString()
-                        redirects++
-                        continue
-                    }
-                    break
+                    return Pair(active, active?.responseCode ?: -1)
                 }
 
+                fun resolveLiveReleaseApkUrl(): String? {
+                    var apiConn: HttpURLConnection? = null
+                    return try {
+                        apiConn = (URL("https://api.github.com/repos/jayshankar431/KashishJI/releases/tags/latest-apk").openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 10_000
+                            readTimeout = 10_000
+                            setRequestProperty("Accept", "application/vnd.github+json")
+                            setRequestProperty("User-Agent", "KashishApp-AndroidUpdater/1.0")
+                        }
+                        if (apiConn.responseCode in 200..299) {
+                            val json = apiConn.inputStream.bufferedReader().use { it.readText() }
+                            val assets = JSONObject(json).optJSONArray("assets")
+                            if (assets != null) {
+                                for (i in 0 until assets.length()) {
+                                    val asset = assets.optJSONObject(i) ?: continue
+                                    val name = asset.optString("name", "")
+                                    val dl = asset.optString("browser_download_url", "")
+                                    if (name.endsWith(".apk", ignoreCase = true) && dl.startsWith("https://")) {
+                                        return dl
+                                    }
+                                }
+                            }
+                        }
+                        null
+                    } catch (_: Exception) {
+                        null
+                    } finally {
+                        try { apiConn?.disconnect() } catch (_: Exception) {}
+                    }
+                }
+
+                var (candidateConn, status) = openWithRedirects(cleanUrl)
+                if (status !in 200..299) {
+                    try { candidateConn?.disconnect() } catch (_: Exception) {}
+                    val stableAlias = "https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk"
+                    if (!cleanUrl.equals(stableAlias, ignoreCase = true)) {
+                        val res = openWithRedirects(stableAlias)
+                        candidateConn = res.first
+                        status = res.second
+                    }
+                }
+                if (status !in 200..299) {
+                    try { candidateConn?.disconnect() } catch (_: Exception) {}
+                    val apiUrl = resolveLiveReleaseApkUrl()
+                    if (!apiUrl.isNullOrBlank()) {
+                        val res = openWithRedirects(apiUrl)
+                        candidateConn = res.first
+                        status = res.second
+                    }
+                }
+
+                conn = candidateConn
                 val activeConn = conn ?: throw IllegalStateException("Connection failed")
-                val status = activeConn.responseCode
                 if (status !in 200..299) {
                     throw IllegalStateException("Server returned HTTP $status")
                 }
