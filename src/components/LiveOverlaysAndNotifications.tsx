@@ -471,6 +471,10 @@ export const LiveOverlaysAndNotifications: React.FC<LiveOverlaysAndNotifications
       activeOverlay.targetUser && String(activeOverlay.targetUser).toUpperCase() !== 'ALL'
     );
     stopOverlayAudio();
+    activeOverlayIdRef.current = null;
+    if (typeof window !== 'undefined') {
+      (window as any).__kashishCompulsoryOverlayOpen = false;
+    }
     setActiveOverlay(null);
 
     const cleanLabel = (btn.label || 'Continue').trim();
@@ -748,6 +752,10 @@ export const LiveOverlaysAndNotifications: React.FC<LiveOverlaysAndNotifications
                       clickedAction: encodedAction,
                       seenAt: Date.now(),
                     }).catch(() => {});
+                    activeOverlayIdRef.current = null;
+                    if (typeof window !== 'undefined') {
+                      (window as any).__kashishCompulsoryOverlayOpen = false;
+                    }
                     setActiveOverlay(null);
                   }}
                   style={{

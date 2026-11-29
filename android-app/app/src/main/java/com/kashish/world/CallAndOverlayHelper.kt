@@ -338,60 +338,77 @@ object CallAndOverlayHelper {
             pendingFlags
         )
 
-        val largeIcon = loadNotificationAvatarBitmap(appCtx, imageUrl)
-
-        val builder = NotificationCompat.Builder(appCtx, channelId)
-            .setSmallIcon(R.drawable.ic_stat_heart)
-            .setLargeIcon(largeIcon)
-            .setSubText("Kashishhh 💖")
-            .setColor(0xFFE11D48.toInt())
-            .setContentTitle(title)
-            .setContentText(message)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-            .setPriority(NotificationCompat.PRIORITY_MAX)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
-            .setSound(null)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setContentIntent(fullScreenPendingIntent)
-            .setFullScreenIntent(fullScreenPendingIntent, true)
-
-        if (largeIcon != null) {
-            try {
-                val sender = Person.Builder()
-                    .setName(title.ifBlank { "Kashishhh 💖" })
-                    .setIcon(IconCompat.createWithBitmap(largeIcon))
-                    .build()
-                val msgStyle = NotificationCompat.MessagingStyle(sender)
-                    .addMessage(message, System.currentTimeMillis(), sender)
-                builder.setStyle(msgStyle)
-            } catch (_: Exception) {}
-        }
-
+        val initialLargeIcon = loadNotificationAvatarBitmap(appCtx, "")
         val buttons = parseButtonSpecs(buttonItemsJson, buttonsJson, includeFallbackDefaults = true)
-        buttons.take(3).forEachIndexed { index, spec ->
-            val actionIntent = Intent(appCtx, NotificationActionReceiver::class.java).apply {
-                action = "com.kashish.world.NOTIF_ACTION_$index"
-                putExtra("overlay_doc_id", overlayDocId)
-                putExtra("button_label", spec.label)
-                putExtra("button_action", spec.action)
-                putExtra("button_payload", spec.payload)
-                putExtra("phone_number", phoneNumber)
-                putExtra("notification_id", notificationId)
+
+        fun buildOverlayNotification(avatar: Bitmap?): android.app.Notification {
+            val builder = NotificationCompat.Builder(appCtx, channelId)
+                .setSmallIcon(R.drawable.ic_stat_heart)
+                .setLargeIcon(avatar)
+                .setSubText("Kashishhh 💖")
+                .setColor(0xFFE11D48.toInt())
+                .setContentTitle(title)
+                .setContentText(message)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
+                .setSound(null)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setContentIntent(fullScreenPendingIntent)
+                .setFullScreenIntent(fullScreenPendingIntent, true)
+
+            if (avatar != null) {
+                try {
+                    val sender = Person.Builder()
+                        .setName(title.ifBlank { "Kashishhh 💖" })
+                        .setIcon(IconCompat.createWithBitmap(avatar))
+                        .build()
+                    val msgStyle = NotificationCompat.MessagingStyle(sender)
+                        .addMessage(message, System.currentTimeMillis(), sender)
+                    builder.setStyle(msgStyle)
+                } catch (_: Exception) {}
             }
-            val actionPendingIntent = PendingIntent.getBroadcast(
-                appCtx,
-                9200 + index,
-                actionIntent,
-                pendingFlags
-            )
-            builder.addAction(0, spec.label, actionPendingIntent)
+
+            buttons.take(3).forEachIndexed { index, spec ->
+                val actionIntent = Intent(appCtx, NotificationActionReceiver::class.java).apply {
+                    action = "com.kashish.world.NOTIF_ACTION_$index"
+                    putExtra("overlay_doc_id", overlayDocId)
+                    putExtra("button_label", spec.label)
+                    putExtra("button_action", spec.action)
+                    putExtra("button_payload", spec.payload)
+                    putExtra("phone_number", phoneNumber)
+                    putExtra("notification_id", notificationId)
+                }
+                val actionPendingIntent = PendingIntent.getBroadcast(
+                    appCtx,
+                    9200 + index,
+                    actionIntent,
+                    pendingFlags
+                )
+                builder.addAction(0, spec.label, actionPendingIntent)
+            }
+            return builder.build()
         }
 
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(notificationId, builder.build())
+        nm.notify(notificationId, buildOverlayNotification(initialLargeIcon))
+
+        val cleanImageUrl = imageUrl.trim()
+        if (cleanImageUrl.startsWith("http://") || cleanImageUrl.startsWith("https://")) {
+            mediaArtExecutor.execute {
+                val downloadedAvatar = loadNotificationAvatarBitmap(appCtx, cleanImageUrl)
+                if (downloadedAvatar != null) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        try {
+                            nm.notify(notificationId, buildOverlayNotification(downloadedAvatar))
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+        }
     }
 
     /**

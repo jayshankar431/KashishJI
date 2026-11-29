@@ -504,17 +504,29 @@ function computeEqLoudnessMultiplier(bands: EqBandSettings): number {
   return Math.max(0.45, 0.8 + (weightedDb / 12) * 0.35);
 }
 
+let lastSentNativeEqSig = '';
+
 function applyEqualizerToWebAudio(bands: EqBandSettings, presetName = 'Custom'): boolean {
+  const bass = Math.round(bands.bass);
+  const mid = Math.round(bands.mid);
+  const treble = Math.round(bands.treble);
+  const eqSig = `${bass}|${mid}|${treble}|${presetName}`;
+  const hasAndroidHardwareEq =
+    typeof window !== 'undefined' && typeof window.AndroidApp?.setEqualizerBands === 'function';
+
   try {
-    if (typeof window !== 'undefined' && typeof window.AndroidApp?.setEqualizerBands === 'function') {
-      window.AndroidApp.setEqualizerBands(
-        Math.round(bands.bass),
-        Math.round(bands.mid),
-        Math.round(bands.treble),
-        presetName
-      );
+    if (hasAndroidHardwareEq && eqSig !== lastSentNativeEqSig) {
+      lastSentNativeEqSig = eqSig;
+      window.AndroidApp!.setEqualizerBands!(bass, mid, treble, presetName);
     }
   } catch {}
+
+  const isAllZero = bass === 0 && mid === 0 && treble === 0;
+  // On native Android (hardware Equalizer/BassBoost DSP) or Flat (0 dB) before any Web Audio
+  // graph exists, avoid spinning up a Web Audio AudioContext unnecessarily.
+  if ((hasAndroidHardwareEq || isAllZero) && !sharedEqGraph) {
+    return false;
+  }
 
   const graph = ensureWebAudioEqGraph();
   if (!graph) return false;
@@ -2466,7 +2478,6 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
 
   const handleSelectEqPreset = useCallback((presetName: string) => {
     triggerHaptic(15);
-    ensureWebAudioEqGraph();
     const presetBands = EQ_PRESETS[presetName] || EQ_PRESETS.Flat;
     const isFlatPreset = presetName === 'Flat' || (presetBands.bass === 0 && presetBands.mid === 0 && presetBands.treble === 0);
     const resolvedPreset = isFlatPreset ? 'Flat' : presetName;
@@ -2474,7 +2485,6 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     eqBandsRef.current = { ...presetBands };
     setActiveEqPreset(resolvedPreset);
     setEqBands({ ...presetBands });
-    applyEqualizerToWebAudio(presetBands, resolvedPreset);
     if (!isFlatPreset) {
       switchActiveTrackToWebAudioEqRef.current();
     }
@@ -2482,21 +2492,19 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
   }, []);
 
   const handleEqBandChange = useCallback((band: keyof EqBandSettings, dbValue: number) => {
-    ensureWebAudioEqGraph();
     const clamped = Math.max(-12, Math.min(12, Math.round(dbValue)));
-    setEqBands((prev) => {
-      const next = { ...prev, [band]: clamped };
-      const isAllZero = next.bass === 0 && next.mid === 0 && next.treble === 0;
-      const nextPreset = isAllZero ? 'Flat' : 'Custom';
-      activeEqPresetRef.current = nextPreset;
-      eqBandsRef.current = next;
-      setActiveEqPreset(nextPreset);
-      applyEqualizerToWebAudio(next, nextPreset);
-      if (!isAllZero) {
-        switchActiveTrackToWebAudioEqRef.current();
-      }
-      return next;
-    });
+    const prev = eqBandsRef.current;
+    if (prev[band] === clamped) return;
+    const next: EqBandSettings = { ...prev, [band]: clamped };
+    const isAllZero = next.bass === 0 && next.mid === 0 && next.treble === 0;
+    const nextPreset = isAllZero ? 'Flat' : 'Custom';
+    eqBandsRef.current = next;
+    activeEqPresetRef.current = nextPreset;
+    setEqBands(next);
+    setActiveEqPreset(nextPreset);
+    if (!isAllZero) {
+      switchActiveTrackToWebAudioEqRef.current();
+    }
   }, []);
 
   // Toggle Low Quality (Data Saver, glow OFF) vs High Quality (HD Audio/Video, glow ON)
@@ -4462,6 +4470,9 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
   // Home Mood Chips state (Relax, Workout, Focus, Party + All, Romantic, Lo-Fi, Punjabi)
   const [homeMood, setHomeMood] = useState<string>('All');
   const [moodTracksCache, setMoodTracksCache] = useState<Record<string, YouTubeTrack[]>>({});
+  const moodTracksCacheRef = useRef<Record<string, YouTubeTrack[]>>(moodTracksCache);
+  moodTracksCacheRef.current = moodTracksCache;
+  const attemptedMoodKeysRef = useRef<Set<string>>(new Set());
   const [isLoadingMood, setIsLoadingMood] = useState<boolean>(false);
 
   // User Playlists state persisted in localStorage
@@ -5094,6 +5105,9 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     return out;
   }, [currentTrack, recentPlayedTracks]);
 
+  const recentHistorySeedsRef = useRef<YouTubeTrack[]>(recentHistorySeeds);
+  recentHistorySeedsRef.current = recentHistorySeeds;
+
   const recentHistoryCacheKey = React.useMemo(() => {
     if (recentHistorySeeds.length === 0) return 'All';
     return `All::${recentHistorySeeds
@@ -5104,7 +5118,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
 
   useEffect(() => {
     const cacheKey = homeMood === 'All' ? recentHistoryCacheKey : homeMood;
-    if (moodTracksCache[cacheKey] && moodTracksCache[cacheKey].length >= 30) {
+    const existing = moodTracksCacheRef.current[cacheKey];
+    if ((existing && existing.length >= 30) || attemptedMoodKeysRef.current.has(cacheKey)) {
       setIsLoadingMood(false);
       return;
     }
@@ -5112,87 +5127,105 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     if (!chip || !chip.query) return;
 
     const controller = new AbortController();
-    setIsLoadingMood(true);
+    let fetchStarted = false;
+    let fetchCompleted = false;
 
-    // Build parallel queries: for 'All' with play history, query related songs for EACH of the last 5 played songs
-    const queries: string[] = [];
-    const seenQueries = new Set<string>();
-    const pushQuery = (q: string) => {
-      const clean = q.replace(/\s+/g, ' ').trim();
-      if (!clean) return;
-      const lower = clean.toLowerCase();
-      if (seenQueries.has(lower)) return;
-      seenQueries.add(lower);
-      queries.push(clean);
+    // Debounce slightly so song-click playback starts first without competing with 5 discovery queries
+    const timerId = window.setTimeout(() => {
+      if (controller.signal.aborted) return;
+      if (attemptedMoodKeysRef.current.has(cacheKey)) return;
+      fetchStarted = true;
+      attemptedMoodKeysRef.current.add(cacheKey);
+      setIsLoadingMood(true);
+
+      // Build parallel queries: for 'All' with play history, query related songs for EACH of the last 5 played songs
+      const queries: string[] = [];
+      const seenQueries = new Set<string>();
+      const pushQuery = (q: string) => {
+        const clean = q.replace(/\s+/g, ' ').trim();
+        if (!clean) return;
+        const lower = clean.toLowerCase();
+        if (seenQueries.has(lower)) return;
+        seenQueries.add(lower);
+        queries.push(clean);
+      };
+
+      const seeds = recentHistorySeedsRef.current;
+      if (homeMood === 'All' && seeds.length > 0) {
+        seeds.slice(0, 5).forEach((seed, idx) => {
+          const cleanTitle = (seed.title || '')
+            .replace(/\(.*?\)|\[.*?\]/g, '')
+            .replace(/official\s*(music\s*)?video|full\s*video|lyric\s*video/gi, '')
+            .trim();
+          const primaryArtist = (seed.artist || '').split(/[,&•|]/)[0]?.trim() || '';
+          const isValidArtist =
+            primaryArtist.length >= 3 && !/youtube|music artist|official|topic/i.test(primaryArtist);
+
+          if (isValidArtist && cleanTitle) {
+            if (idx % 2 === 0) {
+              pushQuery(`${cleanTitle} ${primaryArtist} similar songs`);
+            } else {
+              pushQuery(`${primaryArtist} top hit songs ${cleanTitle}`);
+            }
+          } else if (isValidArtist) {
+            pushQuery(`${primaryArtist} hit melody songs`);
+          } else if (cleanTitle) {
+            pushQuery(`${cleanTitle} similar songs`);
+          }
+        });
+      } else {
+        pushQuery(chip.query);
+        pushQuery(`${chip.label} latest superhit hindi punjabi songs`);
+      }
+
+      if (queries.length === 0) {
+        pushQuery(chip.query);
+      }
+
+      void Promise.allSettled(queries.map((q) => searchYouTubeSongs(q, controller.signal)))
+        .then((outcomes) => {
+          if (controller.signal.aborted) return;
+          const buckets: YouTubeTrack[][] = [];
+          for (const outcome of outcomes) {
+            if (outcome.status === 'fulfilled' && outcome.value.length > 0) {
+              buckets.push(outcome.value);
+            }
+          }
+          if (buckets.length === 0) return;
+
+          // Round-robin interleave across all 5 seed buckets so every one of the last 5 played songs is represented
+          const merged: YouTubeTrack[] = [];
+          const seenIds = new Set<string>();
+          const maxBucketLen = Math.max(...buckets.map((b) => b.length));
+          for (let i = 0; i < maxBucketLen && merged.length < 48; i++) {
+            for (let b = 0; b < buckets.length && merged.length < 48; b++) {
+              const candidate = buckets[b][i];
+              if (!candidate?.videoId || seenIds.has(candidate.videoId)) continue;
+              seenIds.add(candidate.videoId);
+              merged.push(candidate);
+            }
+          }
+          if (merged.length > 0) {
+            setMoodTracksCache((prev) => ({ ...prev, [cacheKey]: merged }));
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          fetchCompleted = true;
+          if (!controller.signal.aborted) {
+            setIsLoadingMood(false);
+          }
+        });
+    }, 180);
+
+    return () => {
+      window.clearTimeout(timerId);
+      controller.abort();
+      if (fetchStarted && !fetchCompleted) {
+        attemptedMoodKeysRef.current.delete(cacheKey);
+      }
     };
-
-    if (homeMood === 'All' && recentHistorySeeds.length > 0) {
-      recentHistorySeeds.slice(0, 5).forEach((seed, idx) => {
-        const cleanTitle = (seed.title || '')
-          .replace(/\(.*?\)|\[.*?\]/g, '')
-          .replace(/official\s*(music\s*)?video|full\s*video|lyric\s*video/gi, '')
-          .trim();
-        const primaryArtist = (seed.artist || '').split(/[,&•|]/)[0]?.trim() || '';
-        const isValidArtist =
-          primaryArtist.length >= 3 && !/youtube|music artist|official|topic/i.test(primaryArtist);
-
-        if (isValidArtist && cleanTitle) {
-          if (idx % 2 === 0) {
-            pushQuery(`${cleanTitle} ${primaryArtist} similar songs`);
-          } else {
-            pushQuery(`${primaryArtist} top hit songs ${cleanTitle}`);
-          }
-        } else if (isValidArtist) {
-          pushQuery(`${primaryArtist} hit melody songs`);
-        } else if (cleanTitle) {
-          pushQuery(`${cleanTitle} similar songs`);
-        }
-      });
-    } else {
-      pushQuery(chip.query);
-      pushQuery(`${chip.label} latest superhit hindi punjabi songs`);
-    }
-
-    if (queries.length === 0) {
-      pushQuery(chip.query);
-    }
-
-    void Promise.allSettled(queries.map((q) => searchYouTubeSongs(q, controller.signal)))
-      .then((outcomes) => {
-        if (controller.signal.aborted) return;
-        const buckets: YouTubeTrack[][] = [];
-        for (const outcome of outcomes) {
-          if (outcome.status === 'fulfilled' && outcome.value.length > 0) {
-            buckets.push(outcome.value);
-          }
-        }
-        if (buckets.length === 0) return;
-
-        // Round-robin interleave across all 5 seed buckets so every one of the last 5 played songs is represented
-        const merged: YouTubeTrack[] = [];
-        const seenIds = new Set<string>();
-        const maxBucketLen = Math.max(...buckets.map((b) => b.length));
-        for (let i = 0; i < maxBucketLen && merged.length < 48; i++) {
-          for (let b = 0; b < buckets.length && merged.length < 48; b++) {
-            const candidate = buckets[b][i];
-            if (!candidate?.videoId || seenIds.has(candidate.videoId)) continue;
-            seenIds.add(candidate.videoId);
-            merged.push(candidate);
-          }
-        }
-        if (merged.length > 0) {
-          setMoodTracksCache((prev) => ({ ...prev, [cacheKey]: merged }));
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setIsLoadingMood(false);
-        }
-      });
-
-    return () => controller.abort();
-  }, [homeMood, moodTracksCache, recentHistoryCacheKey, recentHistorySeeds]);
+  }, [homeMood, recentHistoryCacheKey]);
 
   const getFilteredHomePools = useCallback((): {
     listenAgain: YouTubeTrack[];
@@ -6566,7 +6599,6 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                       type="button"
                       onClick={() => {
                         triggerHaptic(15);
-                        ensureWebAudioEqGraph();
                         setIsEqMenuOpen(true);
                       }}
                       style={
