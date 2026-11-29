@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, memo } from 'react';
 import {
   Play,
   Pause,
@@ -46,7 +46,7 @@ interface MusicDiscoveryViewProps {
   }>;
 }
 
-export const MusicDiscoveryView: React.FC<MusicDiscoveryViewProps> = ({
+export const MusicDiscoveryView: React.FC<MusicDiscoveryViewProps> = memo(({
   currentTrack,
   isPlaying,
   onSelectTrack,
@@ -765,4 +765,4 @@ export const MusicDiscoveryView: React.FC<MusicDiscoveryViewProps> = ({
       )}
     </div>
   );
-};
+});

@@ -501,47 +501,27 @@ object NativeMediaDataService {
         }
     }
 
-    fun fetchCloudinaryFolderSync(
+    fun fetchCloudinaryPublicListSync(
         context: Context,
         cloudName: String,
-        apiKey: String,
-        apiSecret: String,
         folder: String
     ): String {
         val cleanCloud = cloudName.trim()
-        val cleanKey = apiKey.trim()
-        val cleanSecret = apiSecret.trim()
         val cleanFolder = folder.trim().trim('/').ifEmpty { "memories_of_kashish" }
-        if (cleanCloud.isEmpty() || cleanKey.isEmpty() || cleanSecret.isEmpty()) return "{}"
+        if (cleanCloud.isEmpty()) return "{}"
 
         val cacheKey = "$cleanCloud::$cleanFolder"
         readDiskOrMemCache(context, "cloudinary", cacheKey, 10L * 60L * 1000L)?.let { return it }
 
         var conn: HttpURLConnection? = null
         return try {
-            val authToken = Base64.encodeToString(
-                "$cleanKey:$cleanSecret".toByteArray(Charsets.UTF_8),
-                Base64.NO_WRAP
-            )
-            val url = URL("https://api.cloudinary.com/v1_1/$cleanCloud/resources/search")
+            val encodedCloud = java.net.URLEncoder.encode(cleanCloud, "UTF-8")
+            val encodedFolder = java.net.URLEncoder.encode(cleanFolder, "UTF-8")
+            val url = URL("https://res.cloudinary.com/$encodedCloud/image/list/$encodedFolder.json")
             conn = (url.openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
+                requestMethod = "GET"
                 connectTimeout = 8000
                 readTimeout = 8000
-                doOutput = true
-                setRequestProperty("Authorization", "Basic $authToken")
-                setRequestProperty("Content-Type", "application/json")
-            }
-            val payload = JSONObject().apply {
-                put(
-                    "expression",
-                    "folder=\"$cleanFolder\" OR folder=\"$cleanFolder/*\" OR asset_folder=\"$cleanFolder\" OR asset_folder=\"$cleanFolder/*\" OR public_id:$cleanFolder/* OR tags=\"$cleanFolder\""
-                )
-                put("max_results", 100)
-            }
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
-                writer.write(payload.toString())
-                writer.flush()
             }
             if (conn.responseCode in 200..299) {
                 val raw = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }

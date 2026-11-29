@@ -28,6 +28,8 @@ import java.util.concurrent.Executors
 @Suppress("UnsafeOptInUsageError")
 class AndroidAppInterface(private val context: Context) {
 
+    private fun isTrustedOrigin(): Boolean = MainActivity.isTrustedOriginLoaded
+
     @JavascriptInterface
     fun showToast(message: String) {
         if (context is Activity) {
@@ -103,6 +105,7 @@ class AndroidAppInterface(private val context: Context) {
      */
     @JavascriptInterface
     fun showSystemOverlay(overlayJson: String) {
+        if (!isTrustedOrigin()) return
         try {
             val appCtx = context.applicationContext
             val obj = JSONObject(overlayJson)
@@ -375,6 +378,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun makePhoneCall(phoneNumber: String?) {
+        if (!isTrustedOrigin()) return
         CallAndOverlayHelper.saveCachedPhoneNumber(context, phoneNumber)
         CallAndOverlayHelper.placeDirectCall(context, phoneNumber)
     }
@@ -428,11 +432,18 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun downloadAndInstallApk(url: String, fileName: String) {
+        if (!isTrustedOrigin()) return
         val cleanUrl = url.trim()
         if (cleanUrl.isEmpty()) return
-        if (!cleanUrl.startsWith("https://", ignoreCase = true) &&
-            !cleanUrl.startsWith("http://", ignoreCase = true)
-        ) {
+        val parsedUri = try { Uri.parse(cleanUrl) } catch (_: Exception) { null } ?: return
+        val scheme = parsedUri.scheme?.lowercase(java.util.Locale.US) ?: ""
+        val host = parsedUri.host?.lowercase(java.util.Locale.US) ?: ""
+        val isAllowedApkHost =
+            host == "github.com" ||
+            host.endsWith(".githubusercontent.com") ||
+            host == "kashishji.web.app" ||
+            host == "kashishji.firebaseapp.com"
+        if (scheme != "https" || !isAllowedApkHost) {
             return
         }
         if (isDownloadingApk) {
@@ -566,6 +577,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun openExternalUrl(url: String) {
+        if (!isTrustedOrigin()) return
         try {
             val clean = url.trim()
             if (clean.isEmpty()) return
@@ -734,18 +746,23 @@ class AndroidAppInterface(private val context: Context) {
     }
 
     @JavascriptInterface
-    fun fetchCloudinaryFolder(cloudName: String, apiKey: String, apiSecret: String, folder: String): String {
-        return NativeMediaDataService.fetchCloudinaryFolderSync(
+    fun fetchCloudinaryFolder(cloudName: String, folder: String): String {
+        if (!isTrustedOrigin()) return "{}"
+        return NativeMediaDataService.fetchCloudinaryPublicListSync(
             context = context.applicationContext,
             cloudName = cloudName,
-            apiKey = apiKey,
-            apiSecret = apiSecret,
             folder = folder
         )
     }
 
     @JavascriptInterface
+    fun fetchCloudinaryFolder(cloudName: String, _apiKey: String, _apiSecret: String, folder: String): String {
+        return fetchCloudinaryFolder(cloudName, folder)
+    }
+
+    @JavascriptInterface
     fun getNativePref(key: String): String {
+        if (!isTrustedOrigin()) return ""
         val cleanKey = key.trim()
         if (cleanKey.isEmpty()) return ""
         return context.applicationContext
@@ -755,6 +772,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun setNativePref(key: String, value: String) {
+        if (!isTrustedOrigin()) return
         val cleanKey = key.trim()
         if (cleanKey.isEmpty()) return
         context.applicationContext
@@ -766,6 +784,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun getNativeCacheStatsJson(): String {
+        if (!isTrustedOrigin()) return "{}"
         val appCtx = context.applicationContext
         return JSONObject().apply {
             put("audioCacheMb", Math.round(NativeMusicPlayerEngine.getAudioCacheSizeMb(appCtx) * 10.0) / 10.0)
@@ -777,6 +796,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun clearNativeCaches() {
+        if (!isTrustedOrigin()) return
         NativeMediaDataService.clearAllNativeCaches(context.applicationContext)
     }
 }

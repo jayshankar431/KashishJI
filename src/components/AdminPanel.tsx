@@ -511,7 +511,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       : ''
   );
   const [apiKeyInput, setApiKeyInput] = useState<string>(site.cloudinaryApiKey || '');
-  const [apiSecretInput, setApiSecretInput] = useState<string>(site.cloudinaryApiSecret || '');
   const [galleryFolderInput, setGalleryFolderInput] = useState<string>(
     site.cloudinaryGalleryFolder || 'kashish-memories'
   );
@@ -602,7 +601,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     if (site.cloudinaryCloudName) setCloudNameInput(site.cloudinaryCloudName);
     if (site.cloudinaryUploadPreset !== undefined) setUploadPresetInput(site.cloudinaryUploadPreset);
     if (site.cloudinaryApiKey !== undefined) setApiKeyInput(site.cloudinaryApiKey);
-    if (site.cloudinaryApiSecret !== undefined) setApiSecretInput(site.cloudinaryApiSecret);
     if (site.cloudinaryGalleryFolder) setGalleryFolderInput(site.cloudinaryGalleryFolder);
     if (Array.isArray(site.savedSounds) && site.savedSounds.length > 0) {
       const defaultUrls = new Set(DEFAULT_SAVED_SOUNDS.map((d) => d.url));
@@ -830,7 +828,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         if (d.cloudinaryCloudName !== undefined) setCloudNameInput(d.cloudinaryCloudName);
         if (d.cloudinaryUploadPreset !== undefined) setUploadPresetInput(d.cloudinaryUploadPreset);
         if (d.cloudinaryApiKey !== undefined) setApiKeyInput(d.cloudinaryApiKey);
-        if (d.cloudinaryApiSecret !== undefined) setApiSecretInput(d.cloudinaryApiSecret);
         if (d.cloudinaryGalleryFolder !== undefined) setGalleryFolderInput(d.cloudinaryGalleryFolder);
       },
       (err) => {
@@ -2177,7 +2174,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const handleSyncCloudinaryFolderNow = async () => {
     const cName = cloudNameInput.trim() || 'dsfcu9y1h';
     const cKey = apiKeyInput.trim();
-    const cSecret = apiSecretInput.trim();
     const cFolder = galleryFolderInput.trim().replace(/^\/+|\/+$/g, '') || 'kashish-memories';
 
     setSyncingCloudinaryFolder(true);
@@ -2186,7 +2182,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       const syncRes = await syncCloudinaryFolderToGallery(cFolder, {
         cloudName: cName,
         apiKey: cKey,
-        apiSecret: cSecret,
         galleryFolder: cFolder,
       });
       if (syncRes.items.length > 0) {
@@ -2194,12 +2189,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         setCloudinaryStatusMsg(msg);
         notifyStatus(msg);
       } else {
-        const tip =
-          !cKey || !cSecret
-            ? `No items returned yet. Make sure API Key & API Secret are filled above and you created folder "${cFolder}" in Cloudinary Media Library.`
-            : `Folder "${cFolder}" is currently empty on Cloudinary (${cName}). Upload photos to folder "${cFolder}" in Cloudinary and they will appear automatically!`;
+        const tip = `No items returned from folder "${cFolder}" (${cName}). Ensure Cloudinary Resource List is enabled or server env CLOUDINARY_API_SECRET is configured.`;
         setCloudinaryStatusMsg(tip);
-        notifyStatus(tip, !cKey || !cSecret);
+        notifyStatus(tip, true);
       }
     } catch (err: any) {
       setCloudinaryStatusMsg(`Folder sync error: ${err?.message || 'Failed'}`);
@@ -2214,7 +2206,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     const cName = cloudNameInput.trim() || 'dsfcu9y1h';
     const cPreset = uploadPresetInput.trim();
     const cKey = apiKeyInput.trim();
-    const cSecret = apiSecretInput.trim();
     const cFolder = galleryFolderInput.trim().replace(/^\/+|\/+$/g, '') || 'kashish-memories';
     setTestingCloudinary(true);
     setCloudinaryStatusMsg('Saving to Firestore...');
@@ -2226,38 +2217,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           cloudinaryCloudName: cName,
           cloudinaryUploadPreset: cPreset,
           cloudinaryApiKey: cKey,
-          cloudinaryApiSecret: cSecret,
           cloudinaryGalleryFolder: cFolder,
           updatedAt: Date.now(),
         },
         { merge: true }
       );
 
-      // Immediately sync localStorage so uploads, deletes & folder sync in this tab use it right away
+      // Immediately sync localStorage so uploads & folder sync in this tab use it right away (never store secrets client-side)
       try {
         const raw = window.localStorage.getItem('kashish_site_overrides');
         const parsed = raw ? JSON.parse(raw) : {};
         parsed.cloudinaryCloudName = cName;
         parsed.cloudinaryUploadPreset = cPreset;
         parsed.cloudinaryApiKey = cKey;
-        parsed.cloudinaryApiSecret = cSecret;
+        delete parsed.cloudinaryApiSecret;
         parsed.cloudinaryGalleryFolder = cFolder;
         window.localStorage.setItem('kashish_site_overrides', JSON.stringify(parsed));
       } catch {
         // ignore
       }
 
-      // Also sync the Cloudinary folder right away if API Key & Secret are provided
-      let folderSyncNote = '';
-      if (cKey && cSecret) {
-        const syncRes = await syncCloudinaryFolderToGallery(cFolder, {
-          cloudName: cName,
-          apiKey: cKey,
-          apiSecret: cSecret,
-          galleryFolder: cFolder,
-        });
-        folderSyncNote = ` · Synced ${syncRes.items.length} item(s) from folder "${cFolder}".`;
-      }
+      const syncRes = await syncCloudinaryFolderToGallery(cFolder, {
+        cloudName: cName,
+        apiKey: cKey,
+        galleryFolder: cFolder,
+      });
+      const folderSyncNote = ` · Synced ${syncRes.items.length} item(s) from folder "${cFolder}".`;
 
       if (!cPreset) {
         setCloudinaryStatusMsg(
@@ -2272,9 +2257,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       const testRes = await testCloudinaryConnection(cName, cPreset);
       if (testRes.ok) {
         const deleteNote =
-          cKey && cSecret
-            ? `Auto-Sync Folder ("${cFolder}") & Auto-Delete from Cloudinary are ACTIVE!${folderSyncNote}`
-            : 'Tip: Add API Key & Secret to enable automatic Cloudinary Folder Sync & Auto-Delete.';
+          cKey
+            ? `Auto-Sync Folder ("${cFolder}") is ACTIVE!${folderSyncNote}`
+            : 'Tip: Configure server-side CLOUDINARY_API_SECRET for authenticated folder sync & delete.';
         setCloudinaryStatusMsg(
           `✓ Connected! (${cName}) — ${deleteNote}`
         );
@@ -2294,9 +2279,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   };
 
   const isCloudinaryReady = Boolean(cloudNameInput.trim() && uploadPresetInput.trim());
-  const isCloudinaryDeleteReady = Boolean(
-    cloudNameInput.trim() && apiKeyInput.trim() && apiSecretInput.trim()
-  );
+  const isCloudinaryDeleteReady = Boolean(cloudNameInput.trim());
 
   if (!isOpen) return null;
 
@@ -3501,18 +3484,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               placeholder="e.g. 123456789012345"
                               value={apiKeyInput}
                               onChange={(e) => setApiKeyInput(e.target.value)}
-                              className={inputCls}
-                            />
-                          </div>
-                          <div className="min-w-0">
-                            <label className={`block text-[10.5px] ${textMuted} mb-1`}>
-                              API Secret (Sync & Delete)
-                            </label>
-                            <input
-                              type="password"
-                              placeholder="Your Cloudinary API Secret"
-                              value={apiSecretInput}
-                              onChange={(e) => setApiSecretInput(e.target.value)}
                               className={inputCls}
                             />
                           </div>
@@ -5945,16 +5916,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       value={apiKeyInput}
                       onChange={(e) => setApiKeyInput(e.target.value)}
                       placeholder="e.g. 123456789012345"
-                      className={inputCls}
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <label className={`block text-[11px] ${textMuted} mb-1`}>API Secret (For Delete)</label>
-                    <input
-                      type="password"
-                      value={apiSecretInput}
-                      onChange={(e) => setApiSecretInput(e.target.value)}
-                      placeholder="Your Cloudinary API Secret"
                       className={inputCls}
                     />
                   </div>

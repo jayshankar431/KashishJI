@@ -8,6 +8,9 @@
 
 class AudioCacheVault {
   private cacheName = 'kashish-audio-vault-v1';
+  private readonly maxMemoryBlobEntries = 16;
+  private readonly maxPrewarmAudioElements = 6;
+  private readonly maxCacheStorageEntries = 30;
   // Fast RAM memory cache: URL -> local Blob URL (0ms synchronous lookup)
   private memoryBlobUrls = new Map<string, string>();
   // In-flight fetches to prevent duplicate network calls
@@ -15,6 +18,35 @@ class AudioCacheVault {
   // Pre-warmed Audio elements pool for instantaneous playback
   private prewarmedAudio = new Map<string, HTMLAudioElement>();
   private isCacheStorageSupported = typeof window !== 'undefined' && 'caches' in window;
+
+  private setMemoryBlobUrl(url: string, blobUrl: string): void {
+    if (this.memoryBlobUrls.has(url)) {
+      this.memoryBlobUrls.delete(url);
+    }
+    this.memoryBlobUrls.set(url, blobUrl);
+    while (this.memoryBlobUrls.size > this.maxMemoryBlobEntries) {
+      const oldestKey = this.memoryBlobUrls.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldestVal = this.memoryBlobUrls.get(oldestKey);
+      this.memoryBlobUrls.delete(oldestKey);
+      if (oldestVal && oldestVal.startsWith('blob:')) {
+        URL.revokeObjectURL(oldestVal);
+      }
+    }
+  }
+
+  private async pruneCacheStorage(cache: Cache): Promise<void> {
+    try {
+      const keys = await cache.keys();
+      if (keys.length <= this.maxCacheStorageEntries) return;
+      const excess = keys.length - this.maxCacheStorageEntries;
+      for (let i = 0; i < excess; i++) {
+        await cache.delete(keys[i]);
+      }
+    } catch {
+      // Ignore prune failures
+    }
+  }
 
   /**
    * Proactively preloads an audio URL into CacheStorage and Memory RAM.
@@ -42,7 +74,7 @@ class AudioCacheVault {
 
     // 3. Data URL / Blob URL check
     if (url.startsWith('data:audio/') || url.startsWith('blob:')) {
-      this.memoryBlobUrls.set(url, url);
+      this.setMemoryBlobUrl(url, url);
       this.prewarmElement(url, url);
       return url;
     }
@@ -83,6 +115,7 @@ class AudioCacheVault {
             try {
               const cache = await caches.open(this.cacheName);
               await cache.put(url, res.clone());
+              void this.pruneCacheStorage(cache);
             } catch {
               // Cache write failure ignored
             }
@@ -93,7 +126,7 @@ class AudioCacheVault {
 
         // Create fast in-memory Object URL
         const blobUrl = URL.createObjectURL(blob);
-        this.memoryBlobUrls.set(url, blobUrl);
+        this.setMemoryBlobUrl(url, blobUrl);
         this.prewarmElement(url, blobUrl);
         return blobUrl;
       } catch (err) {
@@ -113,8 +146,25 @@ class AudioCacheVault {
    * so OS audio decoders decode the stream header in advance.
    */
   private prewarmElement(rawUrl: string, playableUrl: string) {
-    if (typeof window === 'undefined' || this.prewarmedAudio.has(rawUrl)) return;
+    if (typeof window === 'undefined') return;
+    if (this.prewarmedAudio.has(rawUrl)) {
+      const existing = this.prewarmedAudio.get(rawUrl)!;
+      this.prewarmedAudio.delete(rawUrl);
+      this.prewarmedAudio.set(rawUrl, existing);
+      return;
+    }
     try {
+      while (this.prewarmedAudio.size >= this.maxPrewarmAudioElements) {
+        const oldestKey = this.prewarmedAudio.keys().next().value;
+        if (oldestKey === undefined) break;
+        const oldestEl = this.prewarmedAudio.get(oldestKey);
+        this.prewarmedAudio.delete(oldestKey);
+        if (oldestEl) {
+          oldestEl.pause();
+          oldestEl.src = '';
+          oldestEl.load();
+        }
+      }
       const audio = new Audio();
       audio.preload = 'auto';
       audio.src = playableUrl;
@@ -182,6 +232,13 @@ class AudioCacheVault {
    * Clear memory blob URLs if needed to free RAM
    */
   public clearMemoryCache(): void {
+    for (const audio of this.prewarmedAudio.values()) {
+      try {
+        audio.pause();
+        audio.src = '';
+        audio.load();
+      } catch {}
+    }
     for (const blobUrl of this.memoryBlobUrls.values()) {
       if (blobUrl.startsWith('blob:')) {
         URL.revokeObjectURL(blobUrl);

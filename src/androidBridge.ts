@@ -80,8 +80,6 @@ export interface AndroidAppBridge {
   ) => void;
   fetchCloudinaryFolder?: (
     cloudName: string,
-    apiKey: string,
-    apiSecret: string,
     folder: string
   ) => string;
   hasNativeExoPlayer?: () => boolean;
@@ -754,7 +752,6 @@ export interface CloudinaryRuntimeConfig {
   cloudName: string;
   uploadPreset: string;
   apiKey?: string;
-  apiSecret?: string;
   galleryFolder: string;
 }
 
@@ -764,12 +761,12 @@ const PLACEHOLDER_PRESET = 'Unsigned Upload Preset Name';
  * Reads the active Cloudinary configuration synced from Firestore `settings/config`
  * (stored in localStorage `kashish_site_overrides` by SiteContentProvider) or env vars.
  * Defaults `cloudName` to 'dsfcu9y1h' (the project's existing Cloudinary account).
+ * API secrets are NEVER stored or read on the client.
  */
 export function getCloudinaryRuntimeConfig(): CloudinaryRuntimeConfig {
   let cloudName = (import.meta.env.VITE_CLOUDINARY_CLOUD_NAME || 'dsfcu9y1h').trim();
   let uploadPreset = (import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || '').trim();
   let apiKey = (import.meta.env.VITE_CLOUDINARY_API_KEY || '').trim();
-  let apiSecret = (import.meta.env.VITE_CLOUDINARY_API_SECRET || '').trim();
   let galleryFolder = 'kashish-memories';
 
   try {
@@ -786,9 +783,6 @@ export function getCloudinaryRuntimeConfig(): CloudinaryRuntimeConfig {
         if (parsed.cloudinaryApiKey && String(parsed.cloudinaryApiKey).trim()) {
           apiKey = String(parsed.cloudinaryApiKey).trim();
         }
-        if (parsed.cloudinaryApiSecret && String(parsed.cloudinaryApiSecret).trim()) {
-          apiSecret = String(parsed.cloudinaryApiSecret).trim();
-        }
         if (parsed.cloudinaryGalleryFolder && String(parsed.cloudinaryGalleryFolder).trim()) {
           galleryFolder = String(parsed.cloudinaryGalleryFolder).trim();
         }
@@ -802,7 +796,7 @@ export function getCloudinaryRuntimeConfig(): CloudinaryRuntimeConfig {
     uploadPreset = '';
   }
 
-  return { cloudName, uploadPreset, apiKey, apiSecret, galleryFolder };
+  return { cloudName, uploadPreset, apiKey, galleryFolder };
 }
 
 export interface CloudinarySyncedGalleryItem {
@@ -849,8 +843,6 @@ export async function syncCloudinaryFolderToGallery(
 ): Promise<{ items: CloudinarySyncedGalleryItem[]; folder: string; syncedToFirestore: number }> {
   const runtimeCfg = getCloudinaryRuntimeConfig();
   const cloudName = (overrideConfig?.cloudName ?? runtimeCfg.cloudName).trim();
-  const apiKey = (overrideConfig?.apiKey ?? runtimeCfg.apiKey ?? '').trim();
-  const apiSecret = (overrideConfig?.apiSecret ?? runtimeCfg.apiSecret ?? '').trim();
   const cleanFolder =
     (overrideFolder ?? overrideConfig?.galleryFolder ?? runtimeCfg.galleryFolder ?? 'kashish-memories')
       .trim()
@@ -868,14 +860,12 @@ export async function syncCloudinaryFolderToGallery(
     createdAt: number;
   }> = [];
 
-  // 1. Try server-side middleware `/api/cloudinary-folder`
+  // 1. Try server-side middleware `/api/cloudinary-folder` (uses server env secrets only)
   try {
     const params = new URLSearchParams({
       cloudName,
       folder: cleanFolder,
     });
-    if (apiKey) params.set('apiKey', apiKey);
-    if (apiSecret) params.set('apiSecret', apiSecret);
 
     const resp = await fetch(`/api/cloudinary-folder?${params.toString()}`, {
       cache: 'no-store',
@@ -894,15 +884,11 @@ export async function syncCloudinaryFolderToGallery(
   if (
     rawResources.length === 0 &&
     typeof window !== 'undefined' &&
-    typeof window.AndroidApp?.fetchCloudinaryFolder === 'function' &&
-    apiKey &&
-    apiSecret
+    typeof window.AndroidApp?.fetchCloudinaryFolder === 'function'
   ) {
     try {
       const rawJson = window.AndroidApp.fetchCloudinaryFolder(
         cloudName,
-        apiKey,
-        apiSecret,
         cleanFolder
       );
       if (rawJson) {
@@ -1123,45 +1109,35 @@ export async function deleteFromCloudinaryDirect(
   const extracted = extractCloudinaryPublicId(storagePath, url, typeHint);
   if (!extracted) return { deleted: false };
 
-  const { cloudName, apiKey, apiSecret } = getCloudinaryRuntimeConfig();
-  if (!cloudName || !apiKey || !apiSecret) {
+  const { cloudName } = getCloudinaryRuntimeConfig();
+  if (!cloudName) {
     return {
       deleted: false,
-      message: 'API Key / Secret not set (deleted from App only; add API Key & Secret in Cloudinary Setup to also delete from Cloudinary).',
+      message: 'Cloudinary cloud name not configured (deleted from App only).',
     };
   }
 
-  const timestamp = Math.floor(Date.now() / 1000).toString();
-  const stringToSign = `public_id=${extracted.publicId}&timestamp=${timestamp}${apiSecret}`;
-  const signature = await computeSha1Hex(stringToSign);
-
-  const tryDestroy = async (resType: 'image' | 'video') => {
-    const formData = new FormData();
-    formData.append('public_id', extracted.publicId);
-    formData.append('api_key', apiKey);
-    formData.append('timestamp', timestamp);
-    formData.append('signature', signature);
-
-    const resp = await fetch(
-      `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/${resType}/destroy`,
-      {
-        method: 'POST',
-        body: formData,
-      }
-    );
-    return resp.json();
-  };
-
   try {
-    let res = await tryDestroy(extracted.resourceType);
-    if (res?.result === 'not found') {
-      const altType = extracted.resourceType === 'image' ? 'video' : 'image';
-      res = await tryDestroy(altType);
+    const resp = await fetch('/api/cloudinary-delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        cloudName,
+        publicId: extracted.publicId,
+        resourceType: extracted.resourceType,
+      }),
+    });
+    if (!resp.ok) {
+      return {
+        deleted: false,
+        message: 'Deleted from App (server-side Cloudinary delete endpoint not configured).',
+      };
     }
-    if (res?.result === 'ok') {
+    const res = await resp.json();
+    if (res?.deleted) {
       return { deleted: true, message: 'Deleted from App & Cloudinary storage!' };
     }
-    return { deleted: false, message: res?.error?.message || res?.result || 'Cloudinary delete skipped' };
+    return { deleted: false, message: res?.message || 'Cloudinary delete skipped' };
   } catch (err: any) {
     return { deleted: false, message: err?.message };
   }

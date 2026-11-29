@@ -145,7 +145,6 @@ export interface SiteContent {
   cloudinaryCloudName: string;
   cloudinaryUploadPreset: string;
   cloudinaryApiKey: string;
-  cloudinaryApiSecret: string;
   cloudinaryGalleryFolder: string;
   features: AppFeaturesConfig;
   maintenanceMode: boolean;
@@ -196,7 +195,6 @@ export const SITE_DEFAULTS: SiteContent = {
   cloudinaryCloudName: 'dsfcu9y1h',
   cloudinaryUploadPreset: '',
   cloudinaryApiKey: '',
-  cloudinaryApiSecret: '',
   cloudinaryGalleryFolder: 'kashish-memories',
   features: {
     games: true,
@@ -229,7 +227,6 @@ const ALLOW_EMPTY_STRING_KEYS = new Set<keyof SiteContent>([
   'maintenanceLinkUrl',
   'cloudinaryUploadPreset',
   'cloudinaryApiKey',
-  'cloudinaryApiSecret',
 ]);
 
 const ALLOW_EMPTY_ARRAY_KEYS = new Set<keyof SiteContent>([

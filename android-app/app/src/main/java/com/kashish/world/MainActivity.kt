@@ -60,7 +60,22 @@ class MainActivity : AppCompatActivity() {
     companion object {
         @Volatile
         private var activeWebViewRef: WeakReference<WebView>? = null
+        @Volatile
+        var isTrustedOriginLoaded: Boolean = true
+            private set
         private val mainHandler = Handler(Looper.getMainLooper())
+
+        fun isTrustedAppUrl(url: String?): Boolean {
+            if (url.isNullOrBlank()) return false
+            return try {
+                val uri = Uri.parse(url)
+                val scheme = uri.scheme?.lowercase(Locale.US) ?: ""
+                val host = uri.host?.lowercase(Locale.US) ?: ""
+                (scheme == "https" && (host == "kashishji.web.app" || host == "kashishji.firebaseapp.com"))
+            } catch (_: Exception) {
+                false
+            }
+        }
 
         fun dispatchMediaAction(action: String) {
             mainHandler.post {
@@ -126,6 +141,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var filePickerCallback: ValueCallback<Array<Uri>>? = null
     private var cameraImageUri: Uri? = null
+    private var lastPermissionSyncElapsedMs: Long = 0L
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -242,7 +258,9 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         keepWebViewRendererHighPriority(isBackgrounded = false)
-        FirestoreOverlayBackgroundService.startServiceSafely(this)
+        if (!FirestoreOverlayBackgroundService.isRunning) {
+            FirestoreOverlayBackgroundService.startServiceSafely(this)
+        }
         if (!PermissionReporter.allRequiredPermissionsGranted(this)) {
             val setupIntent = Intent(this, PermissionSetupActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -250,9 +268,30 @@ class MainActivity : AppCompatActivity() {
             startActivity(setupIntent)
             return
         }
-        PermissionReporter.reportStatusAsync(this)
-        syncPermissionsIntoWebView()
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (nowMs - lastPermissionSyncElapsedMs > 2_000L) {
+            lastPermissionSyncElapsedMs = nowMs
+            PermissionReporter.reportStatusAsync(this)
+            syncPermissionsIntoWebView()
+        }
         handleIncomingSectionIntent(intent)
+    }
+
+    override fun onDestroy() {
+        filePickerCallback?.onReceiveValue(null)
+        filePickerCallback = null
+        activeWebViewRef?.clear()
+        activeWebViewRef = null
+        isTrustedOriginLoaded = false
+        try {
+            webView.stopLoading()
+            webView.removeJavascriptInterface("AndroidApp")
+            webView.loadUrl("about:blank")
+            webView.removeAllViews()
+            webView.destroy()
+        } catch (_: Exception) {}
+        NativeMusicPlayerEngine.releaseIfIdle()
+        super.onDestroy()
     }
 
     private fun keepWebViewRendererHighPriority(isBackgrounded: Boolean) {
@@ -340,10 +379,7 @@ class MainActivity : AppCompatActivity() {
                     val isTrustedHost =
                         host == "kashishji.web.app" ||
                         host == "kashishji.firebaseapp.com" ||
-                        host == "accounts.google.com" ||
-                        host == "www.youtube.com" ||
-                        host == "m.youtube.com" ||
-                        host == "music.youtube.com"
+                        host == "accounts.google.com"
                     if (isTrustedHost) {
                         return false
                     }
@@ -364,11 +400,16 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
-                injectBackgroundAudioKeepAlive(view)
+                isTrustedOriginLoaded = isTrustedAppUrl(url)
+                if (isTrustedOriginLoaded) {
+                    injectBackgroundAudioKeepAlive(view)
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                isTrustedOriginLoaded = isTrustedAppUrl(url)
+                if (!isTrustedOriginLoaded) return
                 injectBackgroundAudioKeepAlive(view)
                 syncPermissionsIntoWebView()
                 handleIncomingSectionIntent(intent)

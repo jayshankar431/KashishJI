@@ -102,6 +102,17 @@ object NativeMusicPlayerEngine {
     private var currentVideoId: String = ""
 
     @Volatile
+    private var recoveryAttemptedVideoId: String = ""
+
+    private var lastEmittedState: String = ""
+    private var lastEmittedVideoId: String = ""
+    private var lastEmittedTimeMs: Long = 0L
+
+    private var lastNotifIsPlaying: Boolean? = null
+    private var lastNotifVideoId: String = ""
+    private var lastNotifTimeMs: Long = 0L
+
+    @Volatile
     private var currentTitle: String = ""
 
     @Volatile
@@ -233,7 +244,27 @@ object NativeMusicPlayerEngine {
             override fun onPlayerError(error: PlaybackException) {
                 Log.w(TAG, "ExoPlayer error for $currentVideoId: ${error.message}")
                 stopForegroundPositionTicker()
-                streamCache.remove(currentVideoId)
+                val failedId = currentVideoId
+                val resumeSec = (player.currentPosition.toDouble() / 1000.0).coerceAtLeast(0.0)
+                streamCache.remove(failedId)
+                if (failedId.isNotEmpty() && recoveryAttemptedVideoId != failedId) {
+                    recoveryAttemptedVideoId = failedId
+                    val token = playTokenCounter.get()
+                    emitStateToWebView("buffering")
+                    playExecutor.execute {
+                        val refreshed = resolveAudioStreamSync(failedId, forceRefresh = true)
+                        if (token != playTokenCounter.get()) return@execute
+                        mainHandler.post {
+                            if (token != playTokenCounter.get()) return@post
+                            if (refreshed != null && refreshed.url.isNotBlank()) {
+                                startPreparedMediaOnMain(appCtx, failedId, refreshed.url, resumeSec, token)
+                            } else {
+                                emitStateToWebView("error", error.message ?: "Native stream playback failed")
+                            }
+                        }
+                    }
+                    return
+                }
                 emitStateToWebView("error", error.message ?: "Native stream playback failed")
             }
         })
@@ -275,6 +306,13 @@ object NativeMusicPlayerEngine {
 
     private fun updateNativeNotification(ctx: Context, isPlaying: Boolean) {
         if (currentTitle.isBlank()) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastNotifIsPlaying == isPlaying && lastNotifVideoId == currentVideoId && (now - lastNotifTimeMs) < 350L) {
+            return
+        }
+        lastNotifIsPlaying = isPlaying
+        lastNotifVideoId = currentVideoId
+        lastNotifTimeMs = now
         val p = exoPlayer
         val posSec = ((p?.currentPosition ?: 0L) / 1000L).coerceAtLeast(0L)
         val durMs = p?.duration ?: C.TIME_UNSET
@@ -291,6 +329,13 @@ object NativeMusicPlayerEngine {
     }
 
     private fun emitStateToWebView(state: String, errorMsg: String = "") {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (state != "playing" && errorMsg.isEmpty() && state == lastEmittedState && currentVideoId == lastEmittedVideoId && (now - lastEmittedTimeMs) < 250L) {
+            return
+        }
+        lastEmittedState = state
+        lastEmittedVideoId = currentVideoId
+        lastEmittedTimeMs = now
         val p = exoPlayer
         val posSec = ((p?.currentPosition ?: 0L).toDouble() / 1000.0).coerceAtLeast(0.0)
         val durMs = p?.duration ?: C.TIME_UNSET
@@ -351,6 +396,7 @@ object NativeMusicPlayerEngine {
         val token = playTokenCounter.incrementAndGet()
 
         currentVideoId = cleanId
+        recoveryAttemptedVideoId = ""
         currentTitle = title.ifBlank { "Melodies for Kashish" }
         currentArtist = artist.ifBlank { "Music Artist" }
         currentThumbnail = thumbnail.trim()
@@ -481,6 +527,19 @@ object NativeMusicPlayerEngine {
                 stopForegroundPositionTicker()
                 exoPlayer?.stop()
                 exoPlayer?.clearMediaItems()
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun releaseIfIdle() {
+        mainHandler.post {
+            try {
+                val p = exoPlayer ?: return@post
+                if (p.isPlaying || p.playWhenReady) return@post
+                stopForegroundPositionTicker()
+                releaseSessionEffects()
+                p.release()
+                exoPlayer = null
             } catch (_: Exception) {}
         }
     }

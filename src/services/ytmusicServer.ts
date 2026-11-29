@@ -937,16 +937,8 @@ export function createYTMusicSearchMiddleware() {
           parsedUrl.searchParams.get('folder') ||
           'kashish-memories'
         ).trim();
-        const apiKey = (
-          parsedUrl.searchParams.get('apiKey') ||
-          process.env.VITE_CLOUDINARY_API_KEY ||
-          ''
-        ).trim();
-        const apiSecret = (
-          parsedUrl.searchParams.get('apiSecret') ||
-          process.env.VITE_CLOUDINARY_API_SECRET ||
-          ''
-        ).trim();
+        const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
+        const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
 
         const resources = await fetchCloudinaryFolderResources(
           cloudName,
@@ -975,6 +967,54 @@ export function createYTMusicSearchMiddleware() {
             resources: [],
           })
         );
+      }
+      return;
+    }
+
+    // Server-side Cloudinary Delete endpoint (`POST /api/cloudinary-delete`)
+    if (req.url.startsWith('/api/cloudinary-delete') && req.method === 'POST') {
+      try {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        }
+        const body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+        const cloudName = String(body.cloudName || process.env.CLOUDINARY_CLOUD_NAME || 'dsfcu9y1h').trim();
+        const publicId = String(body.publicId || '').trim();
+        const resourceType = body.resourceType === 'video' ? 'video' : 'image';
+        const apiKey = (process.env.CLOUDINARY_API_KEY || '').trim();
+        const apiSecret = (process.env.CLOUDINARY_API_SECRET || '').trim();
+
+        if (!cloudName || !publicId || !apiKey || !apiSecret) {
+          res.statusCode = 400;
+          res.setHeader('Content-Type', 'application/json');
+          res.end(JSON.stringify({ deleted: false, message: 'Server Cloudinary credentials or publicId missing' }));
+          return;
+        }
+
+        const crypto = await import('node:crypto');
+        const timestamp = Math.floor(Date.now() / 1000).toString();
+        const stringToSign = `public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
+        const signature = crypto.createHash('sha1').update(stringToSign).digest('hex');
+
+        const formData = new URLSearchParams();
+        formData.set('public_id', publicId);
+        formData.set('api_key', apiKey);
+        formData.set('timestamp', timestamp);
+        formData.set('signature', signature);
+
+        const destroyRes = await fetch(
+          `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/${resourceType}/destroy`,
+          { method: 'POST', body: formData }
+        );
+        const destroyJson = await destroyRes.json();
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ deleted: destroyJson?.result === 'ok', result: destroyJson?.result }));
+      } catch (err: any) {
+        res.statusCode = 500;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ deleted: false, message: err?.message || 'Cloudinary delete failed' }));
       }
       return;
     }

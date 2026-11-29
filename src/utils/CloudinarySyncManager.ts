@@ -126,8 +126,6 @@ export class CloudinarySyncManager {
   ): Promise<CloudinarySyncResult> {
     const runtimeCfg = getCloudinaryRuntimeConfig();
     const cloudName = (overrideConfig?.cloudName ?? runtimeCfg.cloudName).trim();
-    const apiKey = (overrideConfig?.apiKey ?? runtimeCfg.apiKey ?? '').trim();
-    const apiSecret = (overrideConfig?.apiSecret ?? runtimeCfg.apiSecret ?? '').trim();
     const cleanFolder =
       (
         folderName ||
@@ -156,8 +154,6 @@ export class CloudinarySyncManager {
         cloudName,
         folder: cleanFolder,
       });
-      if (apiKey) params.set('apiKey', apiKey);
-      if (apiSecret) params.set('apiSecret', apiSecret);
 
       const resp = await fetch(`/api/cloudinary-folder?${params.toString()}`, {
         cache: 'no-store',
@@ -176,15 +172,11 @@ export class CloudinarySyncManager {
     if (
       rawResources.length === 0 &&
       typeof window !== 'undefined' &&
-      typeof window.AndroidApp?.fetchCloudinaryFolder === 'function' &&
-      apiKey &&
-      apiSecret
+      typeof window.AndroidApp?.fetchCloudinaryFolder === 'function'
     ) {
       try {
         const rawJson = window.AndroidApp.fetchCloudinaryFolder(
           cloudName,
-          apiKey,
-          apiSecret,
           cleanFolder
         );
         if (rawJson) {
