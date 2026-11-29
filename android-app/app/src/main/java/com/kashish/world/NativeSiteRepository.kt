@@ -39,16 +39,43 @@ data class NativeAppFeatures(
     val voiceNote: Boolean = true
 )
 
+data class NativeNameMeaning(
+    val char: String,
+    val title: String,
+    val desc: String
+)
+
 data class NativeSiteConfig(
     val name: String = "Kashish",
     val birthday: String = "2006-11-11",
     val homeMessage: String = "A private sanctuary crafted for every smile, memory, and quiet moment.",
+    val personalMessage: String = "My dearest Kashish, every moment with you is a treasure I hold close to my heart.",
     val lockPhotoUrl: String = "",
     val callPhoneNumber: String = "9817905531",
     val features: NativeAppFeatures = NativeAppFeatures(),
     val dynamicSlots: Map<String, List<NativeDynamicSlotItem>> = emptyMap(),
     val customTabs: List<NativeCustomTab> = emptyList(),
+    val compliments: List<String> = DEFAULT_COMPLIMENTS,
+    val nameMeanings: List<NativeNameMeaning> = DEFAULT_NAME_MEANINGS,
     val lastSyncedAtMs: Long = 0L
+)
+
+private val DEFAULT_COMPLIMENTS = listOf(
+    "Your smile lights up even the quietest days.",
+    "You make ordinary moments feel unforgettable.",
+    "Your kindness makes everyone around you feel special.",
+    "Every conversation with you is my favorite part of the day.",
+    "You have the warmest heart and the brightest soul."
+)
+
+private val DEFAULT_NAME_MEANINGS = listOf(
+    NativeNameMeaning("K", "Kindness", "The quiet grace and empathy with which you treat every living soul around you."),
+    NativeNameMeaning("A", "Adorable", "The effortless charm in your smile and the sweet way your laugh rings out."),
+    NativeNameMeaning("S", "Sunshine", "Warmth that chases away every cloud and turns ordinary days into gold."),
+    NativeNameMeaning("H", "Heartwarming", "Every moment with you feels like coming home to a safe, gentle place."),
+    NativeNameMeaning("I", "Irreplaceable", "One of a kind in every thought, word, and memory we share."),
+    NativeNameMeaning("S", "Serene", "A calm, peaceful presence that makes the whole world slow down."),
+    NativeNameMeaning("H", "Happiness", "Simply knowing you brings endless joy and quiet gratitude.")
 )
 
 object NativeSiteRepository {
@@ -115,6 +142,19 @@ object NativeSiteRepository {
                     .edit()
                     .putString(KEY_CONFIG_JSON, merged.toString())
                     .apply()
+
+                try {
+                    val dao = NativeAppDatabase.getInstance(appCtx).dao()
+                    kotlinx.coroutines.runBlocking {
+                        dao.upsertConfig(
+                            CachedSiteConfigEntity(
+                                configKey = KEY_CONFIG_JSON,
+                                jsonPayload = merged.toString(),
+                                updatedAtMs = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                } catch (_: Exception) {}
 
                 _siteConfig.value = parseMergedConfigJson(merged)
             } catch (_: Exception) {}
@@ -253,6 +293,29 @@ object NativeSiteRepository {
             }
         }
 
+        val parsedCompliments = mutableListOf<String>()
+        val compArr = obj.optJSONArray("compliments")
+        if (compArr != null) {
+            for (i in 0 until compArr.length()) {
+                val s = compArr.optString(i, "").trim()
+                if (s.isNotEmpty()) parsedCompliments.add(s)
+            }
+        }
+
+        val parsedMeanings = mutableListOf<NativeNameMeaning>()
+        val meanArr = obj.optJSONArray("nameMeanings")
+        if (meanArr != null) {
+            for (i in 0 until meanArr.length()) {
+                val m = meanArr.optJSONObject(i) ?: continue
+                val ch = m.optString("char", "").trim()
+                val title = m.optString("title", "").trim()
+                val desc = m.optString("desc", "").trim()
+                if (ch.isNotEmpty() && title.isNotEmpty()) {
+                    parsedMeanings.add(NativeNameMeaning(ch, title, desc))
+                }
+            }
+        }
+
         return NativeSiteConfig(
             name = obj.optString("name", "Kashish").ifBlank { "Kashish" },
             birthday = obj.optString("birthday", "2006-11-11").ifBlank { "2006-11-11" },
@@ -260,11 +323,17 @@ object NativeSiteRepository {
                 "homeMessage",
                 "A private sanctuary crafted for every smile, memory, and quiet moment."
             ).ifBlank { "A private sanctuary crafted for every smile, memory, and quiet moment." },
+            personalMessage = obj.optString(
+                "personalMessage",
+                "My dearest Kashish, every moment with you is a treasure I hold close to my heart."
+            ).ifBlank { "My dearest Kashish, every moment with you is a treasure I hold close to my heart." },
             lockPhotoUrl = obj.optString("lockPhotoUrl", ""),
             callPhoneNumber = obj.optString("callPhoneNumber", "9817905531").ifBlank { "9817905531" },
             features = features,
             dynamicSlots = slotsMap,
             customTabs = tabs,
+            compliments = if (parsedCompliments.isNotEmpty()) parsedCompliments else DEFAULT_COMPLIMENTS,
+            nameMeanings = if (parsedMeanings.isNotEmpty()) parsedMeanings else DEFAULT_NAME_MEANINGS,
             lastSyncedAtMs = obj.optLong("lastSyncedAtMs", 0L)
         )
     }

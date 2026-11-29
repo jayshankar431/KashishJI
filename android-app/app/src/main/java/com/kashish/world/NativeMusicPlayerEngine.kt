@@ -26,6 +26,9 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
@@ -49,9 +52,22 @@ import java.util.concurrent.atomic.AtomicReference
  * - Parallel-racing multi-client InnerTube stream resolver with 18-min URL cache + chunk pre-warming
  * - Zero JS bridge chatter while app is backgrounded to eliminate CPU usage during heavy multitasking
  */
+data class NativePlaybackState(
+    val videoId: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val thumbnail: String = "",
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false,
+    val currentPosSec: Double = 0.0,
+    val durationSec: Double = 0.0
+)
+
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
 @Suppress("UnsafeOptInUsageError")
 object NativeMusicPlayerEngine {
+    private val _playbackStateFlow = MutableStateFlow(NativePlaybackState())
+    val playbackStateFlow: StateFlow<NativePlaybackState> = _playbackStateFlow.asStateFlow()
     private const val TAG = "NativeMusicEngine"
     private const val AUDIO_CACHE_MAX_BYTES = 150L * 1024L * 1024L // 150 MB native audio disk cache
     private const val STREAM_URL_TTL_MS = 30L * 60L * 1000L // 30 minutes
@@ -329,6 +345,20 @@ object NativeMusicPlayerEngine {
     }
 
     private fun emitStateToWebView(state: String, errorMsg: String = "") {
+        val p = exoPlayer
+        val posSec = ((p?.currentPosition ?: 0L).toDouble() / 1000.0).coerceAtLeast(0.0)
+        val durMs = p?.duration ?: C.TIME_UNSET
+        val durSec = if (durMs > 0L && durMs != C.TIME_UNSET) durMs.toDouble() / 1000.0 else 0.0
+        _playbackStateFlow.value = NativePlaybackState(
+            videoId = currentVideoId,
+            title = currentTitle,
+            artist = currentArtist,
+            thumbnail = currentThumbnail,
+            isPlaying = p?.isPlaying == true,
+            isBuffering = state == "buffering" || p?.playbackState == Player.STATE_BUFFERING,
+            currentPosSec = posSec,
+            durationSec = durSec
+        )
         val now = android.os.SystemClock.elapsedRealtime()
         if (state != "playing" && errorMsg.isEmpty() && state == lastEmittedState && currentVideoId == lastEmittedVideoId && (now - lastEmittedTimeMs) < 250L) {
             return
@@ -336,10 +366,6 @@ object NativeMusicPlayerEngine {
         lastEmittedState = state
         lastEmittedVideoId = currentVideoId
         lastEmittedTimeMs = now
-        val p = exoPlayer
-        val posSec = ((p?.currentPosition ?: 0L).toDouble() / 1000.0).coerceAtLeast(0.0)
-        val durMs = p?.duration ?: C.TIME_UNSET
-        val durSec = if (durMs > 0L && durMs != C.TIME_UNSET) durMs.toDouble() / 1000.0 else 0.0
         val payload = JSONObject().apply {
             put("videoId", currentVideoId)
             put("state", state)

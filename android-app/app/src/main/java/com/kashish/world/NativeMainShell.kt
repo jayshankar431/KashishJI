@@ -28,11 +28,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,7 +50,7 @@ fun NativeMainShell(
     onOpenAdmin: () -> Unit
 ) {
     val context = LocalContext.current
-    val site by NativeSiteRepository.siteConfig.collectAsState()
+    val site by NativeSiteRepository.siteConfig.collectAsStateWithLifecycle()
     var pendingMusicQuery by remember { mutableStateOf("") }
 
     Scaffold(
@@ -125,7 +125,7 @@ fun NativeMainShell(
                     )
                 )
                 NavigationBarItem(
-                    selected = activeTab == "rooms",
+                    selected = activeTab in setOf("rooms", "games", "name-game", "gallery", "secret-letter", "theme"),
                     onClick = { onSelectTab("rooms") },
                     icon = { Icon(Icons.Rounded.Apps, contentDescription = "Rooms") },
                     label = { Text("Rooms", fontSize = 11.sp, fontWeight = FontWeight.SemiBold) },
@@ -145,6 +145,13 @@ fun NativeMainShell(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
+            val handleNavigateTarget: (String) -> Unit = { target ->
+                when (target) {
+                    "home", "melodies", "rooms", "games", "name-game", "gallery", "secret-letter", "theme" -> onSelectTab(target)
+                    else -> onOpenWebSubRoom(target)
+                }
+            }
+
             when (activeTab) {
                 "melodies" -> NativeMusicPlayerScreen(
                     initialSearchQuery = pendingMusicQuery,
@@ -152,22 +159,50 @@ fun NativeMainShell(
                 )
                 "rooms" -> NativeRoomsScreen(
                     site = site,
-                    onOpenSubRoom = onOpenWebSubRoom,
+                    onOpenSubRoom = handleNavigateTarget,
                     onPlayMusicQuery = { q ->
                         pendingMusicQuery = q
                         onSelectTab("melodies")
                     }
                 )
+                "games" -> NativeGamesScreen(
+                    site = site,
+                    onBack = { onSelectTab("rooms") },
+                    onNavigateTab = handleNavigateTarget,
+                    onPlayMusicQuery = { q ->
+                        pendingMusicQuery = q
+                        onSelectTab("melodies")
+                    }
+                )
+                "name-game" -> NativeNameGameScreen(
+                    site = site,
+                    onBack = { onSelectTab("rooms") },
+                    onNavigateTab = handleNavigateTarget,
+                    onPlayMusicQuery = { q ->
+                        pendingMusicQuery = q
+                        onSelectTab("melodies")
+                    }
+                )
+                "gallery" -> NativeGalleryScreen(
+                    site = site,
+                    onBack = { onSelectTab("rooms") }
+                )
+                "secret-letter" -> NativeSecretLetterScreen(
+                    site = site,
+                    onBack = { onSelectTab("rooms") },
+                    onNavigateTab = handleNavigateTarget,
+                    onPlayMusicQuery = { q ->
+                        pendingMusicQuery = q
+                        onSelectTab("melodies")
+                    }
+                )
+                "theme" -> NativeThemeScreen(
+                    onBack = { onSelectTab("rooms") }
+                )
                 else -> NativeHomeScreen(
                     site = site,
                     isActive = activeTab == "home",
-                    onNavigateTab = { target ->
-                        if (target == "home" || target == "melodies" || target == "rooms") {
-                            onSelectTab(target)
-                        } else {
-                            onOpenWebSubRoom(target)
-                        }
-                    },
+                    onNavigateTab = handleNavigateTarget,
                     onPlayMusicQuery = { q ->
                         pendingMusicQuery = q
                         onSelectTab("melodies")

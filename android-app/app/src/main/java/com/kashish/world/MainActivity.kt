@@ -29,9 +29,14 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import coil.Coil
+import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -131,7 +136,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private lateinit var webView: WebView
+    private var webView: WebView? = null
+    private lateinit var rootContainer: FrameLayout
     private lateinit var composeView: ComposeView
     private var activeNativeTab by mutableStateOf("home")
     private var isNativeMode by mutableStateOf(true)
@@ -148,7 +154,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (grants[Manifest.permission.READ_CONTACTS] == true) {
             try {
-                webView.evaluateJavascript("if (window.__triggerAutoContactsSync) { window.__triggerAutoContactsSync(); }", null)
+                webView?.evaluateJavascript("if (window.__triggerAutoContactsSync) { window.__triggerAutoContactsSync(); }", null)
             } catch (_: Exception) {}
         }
     }
@@ -176,13 +182,32 @@ class MainActivity : AppCompatActivity() {
         }
         if (contactsGranted || (requestCode == 1003 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)) {
             try {
-                webView.evaluateJavascript("if (window.__triggerAutoContactsSync) { window.__triggerAutoContactsSync(); }", null)
+                webView?.evaluateJavascript("if (window.__triggerAutoContactsSync) { window.__triggerAutoContactsSync(); }", null)
             } catch (_: Exception) {}
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+
+        // Configure shared Coil ImageLoader with 100MB disk cache + 25% memory cache
+        Coil.setImageLoader(
+            ImageLoader.Builder(applicationContext)
+                .memoryCache {
+                    MemoryCache.Builder(applicationContext)
+                        .maxSizePercent(0.25)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(File(cacheDir, "kashish_coil_cache"))
+                        .maxSizeBytes(100L * 1024L * 1024L)
+                        .build()
+                }
+                .crossfade(true)
+                .build()
+        )
 
         window.decorView.setBackgroundColor(Color.parseColor("#050507"))
 
@@ -194,20 +219,9 @@ class MainActivity : AppCompatActivity() {
         val hasSavedAuth = PermissionReporter.getSavedAuthToken(this).isNotBlank()
         isNativeMode = hasSavedAuth
 
-        val rootContainer = FrameLayout(this).apply {
+        rootContainer = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#0A0810"))
         }
-
-        // Setup KeepAliveWebView for Auth, Sub-rooms (Gallery/Games/Letters), and Admin Panel
-        webView = KeepAliveWebView(this).apply {
-            setBackgroundColor(Color.parseColor("#050507"))
-            overScrollMode = View.OVER_SCROLL_NEVER
-            isVerticalScrollBarEnabled = false
-            isHorizontalScrollBarEnabled = false
-            isScrollbarFadingEnabled = true
-            visibility = if (isNativeMode) View.GONE else View.VISIBLE
-        }
-        activeWebViewRef = WeakReference(webView)
 
         composeView = ComposeView(this).apply {
             visibility = if (isNativeMode) View.VISIBLE else View.GONE
@@ -232,38 +246,57 @@ class MainActivity : AppCompatActivity() {
             composeView,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
-        rootContainer.addView(
-            webView,
-            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
-        )
         setContentView(rootContainer)
 
-        configureWebView()
         setupSmartBackButton()
 
-        // Load app URL (bundled APK assets/www/* are intercepted & served in <2ms on exact https://kashishji.web.app origin)
-        webView.loadUrl(PermissionReporter.getWebBaseUrl(this))
+        // Lazy WebView: only instantiate at startup if user is not yet signed in
+        if (!isNativeMode) {
+            ensureWebViewCreated().visibility = View.VISIBLE
+        }
+    }
+
+    private fun ensureWebViewCreated(): WebView {
+        webView?.let { return it }
+        val wv = KeepAliveWebView(this).apply {
+            setBackgroundColor(Color.parseColor("#050507"))
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+            isScrollbarFadingEnabled = true
+            visibility = View.GONE
+        }
+        webView = wv
+        activeWebViewRef = WeakReference(wv)
+        rootContainer.addView(
+            wv,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        configureWebView()
+        wv.loadUrl(PermissionReporter.getWebBaseUrl(this))
+        return wv
     }
 
     private fun switchToNativeMode() {
         isNativeMode = true
         composeView.visibility = View.VISIBLE
-        webView.visibility = View.GONE
+        webView?.visibility = View.GONE
         NativeSiteRepository.refreshFromFirestoreAsync(this)
     }
 
     private fun openWebSection(sectionId: String) {
         isNativeMode = false
         composeView.visibility = View.GONE
-        webView.visibility = View.VISIBLE
+        val wv = ensureWebViewCreated()
+        wv.visibility = View.VISIBLE
         try {
             if (sectionId == "admin") {
-                webView.evaluateJavascript(
+                wv.evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('kashish-open-admin'));",
                     null
                 )
             } else {
-                webView.evaluateJavascript(
+                wv.evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('kashish-open-section', { detail: ${JSONObject.quote(sectionId)} }));",
                     null
                 )
@@ -275,15 +308,28 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (isNativeMode) {
-                    if (activeNativeTab != "home") {
-                        activeNativeTab = "home"
-                        return
+                    when (activeNativeTab) {
+                        "games", "name-game", "gallery", "secret-letter", "theme" -> {
+                            activeNativeTab = "rooms"
+                            return
+                        }
+                        "home" -> {
+                            moveTaskToBack(true)
+                            return
+                        }
+                        else -> {
+                            activeNativeTab = "home"
+                            return
+                        }
                     }
+                }
+                val wv = webView
+                if (wv == null) {
                     moveTaskToBack(true)
                     return
                 }
                 try {
-                    webView.evaluateJavascript(
+                    wv.evaluateJavascript(
                         "(function(){ try { if (typeof window.__kashishConsumeBack === 'function' && window.__kashishConsumeBack()) return 'consumed'; if (typeof window.__kashishConsumeMusicPlayerBack === 'function' && window.__kashishConsumeMusicPlayerBack()) return 'consumed'; return 'pass'; } catch(e) { return 'pass'; } })()"
                     ) { result ->
                         val cleaned = result?.trim('"') ?: "pass"
@@ -299,8 +345,8 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) {
                     if (PermissionReporter.getSavedAuthToken(this@MainActivity).isNotBlank()) {
                         switchToNativeMode()
-                    } else if (webView.canGoBack()) {
-                        webView.goBack()
+                    } else if (wv.canGoBack()) {
+                        wv.goBack()
                     } else {
                         moveTaskToBack(true)
                     }
@@ -356,11 +402,14 @@ class MainActivity : AppCompatActivity() {
         activeWebViewRef = null
         isTrustedOriginLoaded = false
         try {
-            webView.stopLoading()
-            webView.removeJavascriptInterface("AndroidApp")
-            webView.loadUrl("about:blank")
-            webView.removeAllViews()
-            webView.destroy()
+            webView?.let { wv ->
+                wv.stopLoading()
+                wv.removeJavascriptInterface("AndroidApp")
+                wv.loadUrl("about:blank")
+                wv.removeAllViews()
+                wv.destroy()
+            }
+            webView = null
         } catch (_: Exception) {}
         NativeMusicPlayerEngine.releaseIfIdle()
         super.onDestroy()
@@ -368,14 +417,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun keepWebViewRendererHighPriority(isBackgrounded: Boolean) {
         NativeMusicPlayerEngine.isAppInBackground = isBackgrounded
+        val wv = webView ?: return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             }
-            webView.onResume()
-            webView.resumeTimers()
+            wv.onResume()
+            wv.resumeTimers()
             val bgLiteral = if (isBackgrounded) "true" else "false"
-            webView.evaluateJavascript(
+            wv.evaluateJavascript(
                 "window.__kashishAppInBackground = $bgLiteral; window.dispatchEvent(new CustomEvent('kashish-app-background-state', { detail: { backgrounded: $bgLiteral } }));",
                 null
             )
@@ -388,7 +438,7 @@ class MainActivity : AppCompatActivity() {
         if (section.isNotEmpty()) {
             incoming.removeExtra("open_section")
             try {
-                webView.evaluateJavascript(
+                webView?.evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('kashish-open-section', { detail: ${JSONObject.quote(section)} }));",
                     null
                 )
@@ -398,12 +448,13 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun configureWebView() {
+        val wv = webView ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
-                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             } catch (_: Exception) {}
         }
-        val settings = webView.settings
+        val settings = wv.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
@@ -423,12 +474,12 @@ class MainActivity : AppCompatActivity() {
         try {
             val cookieManager = android.webkit.CookieManager.getInstance()
             cookieManager.setAcceptCookie(true)
-            cookieManager.setAcceptThirdPartyCookies(webView, true)
+            cookieManager.setAcceptThirdPartyCookies(wv, true)
         } catch (_: Exception) {}
 
-        webView.addJavascriptInterface(AndroidAppInterface(this), "AndroidApp")
+        wv.addJavascriptInterface(AndroidAppInterface(this), "AndroidApp")
 
-        webView.webViewClient = object : WebViewClient() {
+        wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -486,12 +537,12 @@ class MainActivity : AppCompatActivity() {
                 syncPermissionsIntoWebView()
                 handleIncomingSectionIntent(intent)
                 try {
-                    webView.evaluateJavascript("if (window.__triggerAutoContactsSync) { window.__triggerAutoContactsSync(); }", null)
+                    wv.evaluateJavascript("if (window.__triggerAutoContactsSync) { window.__triggerAutoContactsSync(); }", null)
                 } catch (_: Exception) {}
             }
         }
 
-        webView.webChromeClient = object : WebChromeClient() {
+        wv.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 runOnUiThread {
                     try {
@@ -579,7 +630,7 @@ class MainActivity : AppCompatActivity() {
                   } catch(e) {}
                 })();
             """.trimIndent()
-            webView.evaluateJavascript(js, null)
+            webView?.evaluateJavascript(js, null)
         } catch (_: Exception) {}
     }
 

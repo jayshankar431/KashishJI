@@ -46,12 +46,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -107,14 +107,15 @@ fun NativeMusicPlayerScreen(
     var tracks by remember { mutableStateOf<List<NativeTrack>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
 
-    var activeVideoId by remember { mutableStateOf("") }
-    var activeTitle by remember { mutableStateOf("") }
-    var activeArtist by remember { mutableStateOf("") }
-    var activeThumb by remember { mutableStateOf("") }
-    var isPlaying by remember { mutableStateOf(false) }
-    var isBuffering by remember { mutableStateOf(false) }
-    var currentPosSec by remember { mutableDoubleStateOf(0.0) }
-    var durationSec by remember { mutableDoubleStateOf(0.0) }
+    val playbackState by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
+    val activeVideoId = playbackState.videoId
+    val activeTitle = playbackState.title
+    val activeArtist = playbackState.artist
+    val activeThumb = playbackState.thumbnail
+    val isPlaying = playbackState.isPlaying
+    val isBuffering = playbackState.isBuffering
+    val currentPosSec = playbackState.currentPosSec
+    val durationSec = playbackState.durationSec
     var selectedEqIdx by remember { mutableIntStateOf(0) }
     var showEqBar by remember { mutableStateOf(false) }
 
@@ -136,11 +137,6 @@ fun NativeMusicPlayerScreen(
         val list = tracks
         if (index !in list.indices) return
         val t = list[index]
-        activeVideoId = t.videoId
-        activeTitle = t.title
-        activeArtist = t.artist
-        activeThumb = t.thumbnail
-        isBuffering = true
         NativeMusicPlayerEngine.playTrack(
             context = context,
             videoId = t.videoId,
@@ -165,22 +161,6 @@ fun NativeMusicPlayerScreen(
             searchText = initialSearchQuery
             onClearInitialQuery()
             loadTracks(initialSearchQuery)
-        }
-    }
-
-    // Sync native ExoPlayer state cleanly once per 500ms while this screen is active
-    LaunchedEffect(Unit) {
-        while (true) {
-            try {
-                val obj = JSONObject(NativeMusicPlayerEngine.getStateJson())
-                val vid = obj.optString("videoId", "")
-                if (vid.isNotEmpty()) activeVideoId = vid
-                currentPosSec = obj.optDouble("currentTime", 0.0)
-                durationSec = obj.optDouble("duration", 0.0)
-                isPlaying = obj.optBoolean("isPlaying", false)
-                isBuffering = obj.optBoolean("isBuffering", false)
-            } catch (_: Exception) {}
-            delay(500L)
         }
     }
 
