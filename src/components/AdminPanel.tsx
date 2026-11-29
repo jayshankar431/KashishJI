@@ -35,12 +35,16 @@ import {
   syncContactsToCloud,
   parseClickedActionResponses,
   isNativeApp,
+  ensureBridgeMessageRelay,
+  getCurrentNavigationState,
   postToAndroidBridge,
   requestAndroidBridge,
   requestNativeBridgeState,
   subscribeAndroidBridgeMessages,
   getCachedNativeBridgeState,
+  runAdminBridgeBiDirectionalTest,
   AndroidNativeBridgeState,
+  AdminBridgeTestReport,
 } from '../androidBridge';
 import {
   useSite,
@@ -269,15 +273,43 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     getCachedNativeBridgeState()
   );
   const [nativeBridgeBusy, setNativeBridgeBusy] = useState<boolean>(false);
+  const [bridgeTestReport, setBridgeTestReport] = useState<AdminBridgeTestReport | null>(null);
+  const activeSectionRef = useRef(activeSection);
+  activeSectionRef.current = activeSection;
 
   useEffect(() => {
     if (!isOpen || !runningInAndroidApk) return;
     let active = true;
 
-    postToAndroidBridge('ADMIN_PANEL_READY', { section: activeSection });
+    ensureBridgeMessageRelay();
+    const currentNav = getCurrentNavigationState();
+    postToAndroidBridge('ADMIN_PANEL_READY', {
+      section: activeSectionRef.current,
+      navigationState: currentNav.hash || '#admin',
+    });
+    postToAndroidBridge('ADMIN_PANEL_OPENED', {
+      section: activeSectionRef.current,
+      source: 'admin_panel_mount',
+      navigationState: currentNav.hash || '#admin',
+    });
     void requestNativeBridgeState().then((state) => {
       if (active && state) setNativeBridgeState(state);
     });
+
+    const onNavSync = () => {
+      if (!active) return;
+      ensureBridgeMessageRelay();
+      const nav = getCurrentNavigationState();
+      if (!nav.hash || nav.hash === '#admin' || nav.hash.startsWith('#admin?')) {
+        postToAndroidBridge('ADMIN_PANEL_OPENED', {
+          section: activeSectionRef.current,
+          source: 'admin_panel_navigation_sync',
+          navigationState: `${nav.pathname}${nav.search}${nav.hash}`,
+        });
+      }
+    };
+    window.addEventListener('hashchange', onNavSync);
+    window.addEventListener('popstate', onNavSync);
 
     const unsub = subscribeAndroidBridgeMessages((msg) => {
       if (!active) return;
@@ -296,9 +328,21 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
     return () => {
       active = false;
+      window.removeEventListener('hashchange', onNavSync);
+      window.removeEventListener('popstate', onNavSync);
       unsub();
     };
   }, [isOpen, runningInAndroidApk]);
+
+  useEffect(() => {
+    if (!isOpen || !runningInAndroidApk) return;
+    const nav = getCurrentNavigationState();
+    postToAndroidBridge('ADMIN_PANEL_OPENED', {
+      section: activeSection,
+      source: 'admin_section_change',
+      navigationState: `${nav.pathname}${nav.search}${nav.hash || '#admin'}`,
+    });
+  }, [activeSection, isOpen, runningInAndroidApk]);
 
   // Auth State
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(() => auth.currentUser);
@@ -3107,7 +3151,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                 <div className={`p-3.5 sm:p-4 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3`}>
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-bold text-[12.5px] flex items-center gap-2">
+                      <div className="font-bold text-[12.5px] flex items-center gap-2 flex-wrap">
                         <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
                         <span>Android APK WebView Bridge</span>
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -3140,6 +3184,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       >
                         <RefreshCw className={`w-3.5 h-3.5 ${nativeBridgeBusy ? 'animate-spin' : ''}`} />
                         <span>Refresh Status</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={nativeBridgeBusy}
+                        onClick={async () => {
+                          setNativeBridgeBusy(true);
+                          try {
+                            const report = await runAdminBridgeBiDirectionalTest({
+                              onNavigate: () => {
+                                setActiveSection('settings');
+                                setActiveSection('dashboard');
+                              },
+                            });
+                            setBridgeTestReport(report);
+                            const refreshed = await requestNativeBridgeState();
+                            if (refreshed) setNativeBridgeState(refreshed);
+                            if (report.ok) {
+                              notifyStatus(
+                                `Bi-directional bridge test passed (${report.steps.length}/${report.steps.length} checks in ${report.durationMs}ms).`
+                              );
+                            } else {
+                              notifyStatus('Bi-directional bridge test reported one or more failed checks.', true);
+                            }
+                          } finally {
+                            setNativeBridgeBusy(false);
+                          }
+                        }}
+                        className={btnSecondary}
+                      >
+                        <Activity className="w-3.5 h-3.5" />
+                        <span>Run Bridge Test</span>
                       </button>
                       <button
                         type="button"
@@ -3182,7 +3257,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       <button
                         type="button"
                         onClick={() => {
-                          postToAndroidBridge('CLOSE_ADMIN_PANEL');
+                          postToAndroidBridge('CLOSE_ADMIN_PANEL', { reason: 'dashboard_return_button' });
                           onClose();
                         }}
                         className={btnSecondary}
@@ -3191,6 +3266,40 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                       </button>
                     </div>
                   </div>
+                  {bridgeTestReport && (
+                    <div className={`mt-2 p-2.5 rounded-xl border ${borderCol} text-[11px] space-y-1.5`}>
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                        <span className={bridgeTestReport.ok ? 'text-emerald-400' : 'text-rose-400'}>
+                          {bridgeTestReport.ok ? 'PASS' : 'FAILED'} · {bridgeTestReport.steps.filter((s) => s.passed).length}/{bridgeTestReport.steps.length} checks ({bridgeTestReport.transport}, {bridgeTestReport.durationMs}ms)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setBridgeTestReport(null)}
+                          className={`${textMuted} hover:underline text-[10.5px]`}
+                        >
+                          Dismiss
+                        </button>
+                      </div>
+                      <div className="grid gap-1 sm:grid-cols-2">
+                        {bridgeTestReport.steps.map((step) => (
+                          <div
+                            key={step.id}
+                            className={`px-2 py-1 rounded-lg border ${borderCol} flex items-start gap-1.5`}
+                          >
+                            {step.passed ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                            ) : (
+                              <X className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
+                            )}
+                            <div className="min-w-0">
+                              <div className="font-semibold truncate">{step.label}</div>
+                              <div className={`${textMuted} text-[10px] break-words`}>{step.detail}</div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 

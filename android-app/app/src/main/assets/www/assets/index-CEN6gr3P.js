@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/AdminPanel-Cpvd30SA.js","assets/rolldown-runtime-CuZPuSbt.js","assets/vendor-icons-DvDqPPWX.js","assets/vendor-firebase-zQSCo761.js","assets/vendor-motion-CzZNkbN0.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/AdminPanel-Dp-QG2mE.js","assets/rolldown-runtime-CuZPuSbt.js","assets/vendor-icons-DvDqPPWX.js","assets/vendor-firebase-zQSCo761.js","assets/vendor-motion-CzZNkbN0.js"])))=>i.map(i=>d[i]);
 import { n as __toESM } from "./rolldown-runtime-CuZPuSbt.js";
 import { n as require_react_dom, t as require_client } from "./vendor-react-C5sHkshM.js";
 import { $ as Library, A as Quote, At as ChevronDown, B as Minimize2, Bt as require_react, Ct as Compass, D as Repeat, Dt as CircleCheck, E as RotateCcw, Et as CircleQuestionMark, F as Pause, G as Maximize2, I as PartyPopper, J as LogIn, K as Mail, L as Palette, Lt as ArrowUpLeft, M as Plus, Mt as Camera, N as Play, Nt as Calendar, O as Repeat1, Ot as ChevronUp, P as Phone, Pt as Cake, Q as ListMusic, R as Music, Rt as ArrowLeft, S as ShieldAlert, T as Search, Tt as CircleStop, U as MessageCircle, V as Mic, X as LockOpen, Y as Lock, Z as LoaderCircle, _ as SlidersVertical, _t as EyeOff, a as Volume2, b as Shuffle, bt as Download, ct as House, d as Trash2, dt as Gamepad2, et as LayoutGrid, f as Sun, ft as FolderPlus, gt as Eye, h as Smile, i as X, it as Info, j as Podcast, jt as Check, k as RefreshCw, kt as ChevronRight, l as Upload, lt as Heart, m as Sparkles, mt as Film, n as ZoomIn, nt as Layers, o as User, ot as Images, p as Star, pt as Flame, q as LogOut, r as Zap, rt as KeyRound, s as UserPlus, t as ZoomOut, u as Trophy, ut as Gift, v as SkipForward, vt as ExternalLink, w as Send, wt as Clock, x as ShieldCheck, xt as Disc3, y as SkipBack, yt as Droplets, z as Moon } from "./vendor-icons-DvDqPPWX.js";
@@ -73,7 +73,7 @@ var db = (() => {
 //#region src/androidBridge.ts
 function isNativeApp() {
 	if (typeof window === "undefined") return false;
-	return window.isNativeApp === true || !!window.AndroidApp;
+	return window.isNativeApp === true || !!window.AndroidApp || typeof window.KashishNativeBridge?.postMessage === "function";
 }
 function getInstalledAppVersion() {
 	try {
@@ -1406,8 +1406,26 @@ var bridgeSubscribers = /* @__PURE__ */ new Set();
 var pendingBridgeRequests = /* @__PURE__ */ new Map();
 var bridgeRequestCounter = 0;
 var bridgeRelayInstalled = false;
-var nativeBridgePortAttached = false;
+var attachedBridgePortRef = null;
 var latestNativeBridgeState = null;
+function getCurrentNavigationState() {
+	if (typeof window === "undefined") return {
+		href: "",
+		pathname: "/",
+		search: "",
+		hash: "",
+		title: "",
+		timestamp: Date.now()
+	};
+	return {
+		href: String(window.location.href || ""),
+		pathname: String(window.location.pathname || "/"),
+		search: String(window.location.search || ""),
+		hash: String(window.location.hash || ""),
+		title: typeof document !== "undefined" ? String(document.title || "") : "",
+		timestamp: Date.now()
+	};
+}
 function parseNativeBridgeEnvelope(raw) {
 	let obj = raw;
 	if (typeof raw === "string") try {
@@ -1438,6 +1456,11 @@ function handleIncomingNativeBridgeEnvelope(msg) {
 			deviceName: String(stats.deviceName || getFriendlyDeviceName()),
 			activeTheme: String(stats.activeTheme || "default"),
 			activeNativeTab: String(stats.activeNativeTab || "home"),
+			isAdminWebViewOpen: typeof stats.isAdminWebViewOpen === "boolean" ? stats.isAdminWebViewOpen : void 0,
+			lastBridgeEvent: typeof stats.lastBridgeEvent === "string" ? stats.lastBridgeEvent : void 0,
+			lastBridgeEventAtMs: typeof stats.lastBridgeEventAtMs === "number" ? stats.lastBridgeEventAtMs : void 0,
+			adminOpenedAckCount: typeof stats.adminOpenedAckCount === "number" ? stats.adminOpenedAckCount : void 0,
+			adminClosedAckCount: typeof stats.adminClosedAckCount === "number" ? stats.adminClosedAckCount : void 0,
 			bundledFrontend: Boolean(stats.bundledFrontend),
 			hasAdminPanelBundle: Boolean(stats.hasAdminPanelBundle),
 			audioCacheMb: Number(stats.audioCacheMb || 0),
@@ -1463,6 +1486,26 @@ function handleIncomingNativeBridgeEnvelope(msg) {
 		} catch {}
 	});
 }
+function attachKashishNativeBridgePort() {
+	if (typeof window === "undefined" || !window.KashishNativeBridge) return;
+	const currentPort = window.KashishNativeBridge;
+	if (attachedBridgePortRef === currentPort) return;
+	attachedBridgePortRef = currentPort;
+	const forwardToWindowPostMessage = (event) => {
+		const parsed = parseNativeBridgeEnvelope(event?.data);
+		if (!parsed) return;
+		try {
+			const targetOrigin = window.location.origin && window.location.origin !== "null" ? window.location.origin : "*";
+			window.postMessage(parsed, targetOrigin);
+		} catch {
+			handleIncomingNativeBridgeEnvelope(parsed);
+		}
+	};
+	try {
+		if (typeof currentPort.addEventListener === "function") currentPort.addEventListener("message", forwardToWindowPostMessage);
+		else currentPort.onmessage = forwardToWindowPostMessage;
+	} catch {}
+}
 function ensureBridgeMessageRelay() {
 	if (typeof window === "undefined") return;
 	if (!bridgeRelayInstalled) {
@@ -1473,24 +1516,14 @@ function ensureBridgeMessageRelay() {
 			if (!parsed) return;
 			handleIncomingNativeBridgeEnvelope(parsed);
 		});
-	}
-	if (!nativeBridgePortAttached && window.KashishNativeBridge) {
-		nativeBridgePortAttached = true;
-		const forwardToWindowPostMessage = (event) => {
-			const parsed = parseNativeBridgeEnvelope(event?.data);
-			if (!parsed) return;
-			try {
-				const targetOrigin = window.location.origin && window.location.origin !== "null" ? window.location.origin : "*";
-				window.postMessage(parsed, targetOrigin);
-			} catch {
-				handleIncomingNativeBridgeEnvelope(parsed);
-			}
+		const rebindOnNavigation = () => {
+			attachKashishNativeBridgePort();
 		};
-		try {
-			if (typeof window.KashishNativeBridge.addEventListener === "function") window.KashishNativeBridge.addEventListener("message", forwardToWindowPostMessage);
-			else window.KashishNativeBridge.onmessage = forwardToWindowPostMessage;
-		} catch {}
+		window.addEventListener("hashchange", rebindOnNavigation);
+		window.addEventListener("popstate", rebindOnNavigation);
+		window.addEventListener("pageshow", rebindOnNavigation);
 	}
+	attachKashishNativeBridgePort();
 }
 function hasBiDirectionalPostMessageBridge() {
 	if (typeof window === "undefined") return false;
@@ -1499,12 +1532,18 @@ function hasBiDirectionalPostMessageBridge() {
 function postToAndroidBridge(type, payload, requestId) {
 	if (typeof window === "undefined") return false;
 	ensureBridgeMessageRelay();
+	const navSnapshot = getCurrentNavigationState();
+	const enrichedPayload = {
+		...payload || {},
+		navigationState: payload && typeof payload.navigationState === "string" && payload.navigationState || `${navSnapshot.pathname}${navSnapshot.search}${navSnapshot.hash}`,
+		hash: navSnapshot.hash
+	};
 	const envelope = JSON.stringify({
 		source: ANDROID_BRIDGE_WEB_SOURCE,
 		type,
 		requestId: requestId || void 0,
 		timestamp: Date.now(),
-		payload: payload || {}
+		payload: enrichedPayload
 	});
 	try {
 		if (typeof window.KashishNativeBridge?.postMessage === "function") {
@@ -1568,6 +1607,11 @@ async function requestNativeBridgeState() {
 			deviceName: String(res?.deviceName || getFriendlyDeviceName()),
 			activeTheme: String(res?.activeTheme || "default"),
 			activeNativeTab: String(res?.activeNativeTab || "home"),
+			isAdminWebViewOpen: typeof res?.isAdminWebViewOpen === "boolean" ? res.isAdminWebViewOpen : void 0,
+			lastBridgeEvent: typeof res?.lastBridgeEvent === "string" ? res.lastBridgeEvent : void 0,
+			lastBridgeEventAtMs: typeof res?.lastBridgeEventAtMs === "number" ? res.lastBridgeEventAtMs : void 0,
+			adminOpenedAckCount: typeof res?.adminOpenedAckCount === "number" ? res.adminOpenedAckCount : void 0,
+			adminClosedAckCount: typeof res?.adminClosedAckCount === "number" ? res.adminClosedAckCount : void 0,
 			bundledFrontend: Boolean(res?.bundledFrontend),
 			hasAdminPanelBundle: Boolean(res?.hasAdminPanelBundle),
 			audioCacheMb: Number(res?.audioCacheMb || 0),
@@ -1596,6 +1640,102 @@ async function requestNativeBridgeState() {
 			bridgeTransport: "js-interface"
 		};
 	}
+}
+async function runAdminBridgeBiDirectionalTest(options) {
+	const startedAt = Date.now();
+	const timeoutMs = options?.timeoutMs ?? 4500;
+	const steps = [];
+	const transport = typeof window !== "undefined" && typeof window.KashishNativeBridge?.postMessage === "function" ? "web-message-listener" : typeof window !== "undefined" && typeof window.AndroidApp?.postMessage === "function" ? "js-interface" : "web";
+	const recordStep = async (id, label, fn) => {
+		const t0 = Date.now();
+		try {
+			const detail = await fn();
+			steps.push({
+				id,
+				label,
+				passed: true,
+				durationMs: Date.now() - t0,
+				detail
+			});
+			return true;
+		} catch (err) {
+			steps.push({
+				id,
+				label,
+				passed: false,
+				durationMs: Date.now() - t0,
+				detail: err?.message || "Step failed"
+			});
+			return false;
+		}
+	};
+	await recordStep("bridge_transport", "Verify WebView postMessage Transport", async () => {
+		ensureBridgeMessageRelay();
+		if (!hasBiDirectionalPostMessageBridge()) throw new Error("KashishNativeBridge / AndroidApp.postMessage unavailable");
+		return `Relay attached via ${transport}`;
+	});
+	await recordStep("ping_pong", "Handshake PING -> PONG", async () => {
+		const res = await requestAndroidBridge("PING", { probe: "admin_bridge_test" }, timeoutMs);
+		if (res?.ok !== true) throw new Error(`Unexpected PING response: ${JSON.stringify(res || {})}`);
+		return "Native host replied PONG (ok=true)";
+	});
+	await recordStep("admin_opened_pre_nav", "Pre-Nav ADMIN_PANEL_OPENED -> ACK", async () => {
+		const nav = getCurrentNavigationState();
+		const res = await requestAndroidBridge("ADMIN_PANEL_OPENED", {
+			source: "bidirectional_test_pre_nav",
+			navigationState: `${nav.pathname}${nav.search}${nav.hash || "#admin"}`
+		}, timeoutMs);
+		if (!(res?.ok === true || res?.ackEvent === "ADMIN_PANEL_OPENED" || res?.isAdminWebViewOpen === true || res?.isAuthorizedAdmin === true)) throw new Error(`Native host did not acknowledge ADMIN_PANEL_OPENED: ${JSON.stringify(res || {})}`);
+		return `ACK received (isAdminWebViewOpen=${String(res?.isAdminWebViewOpen ?? true)}, count=${res?.adminOpenedAckCount ?? 1})`;
+	});
+	const savedPath = typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}${window.location.hash}` : "/";
+	await recordStep("navigation_state_change", "Simulate SPA Navigation State Change", async () => {
+		if (typeof window === "undefined") throw new Error("Window unavailable");
+		const testUrl = `${window.location.pathname}${window.location.search}#admin?bridgeNavTest=${Date.now()}`;
+		window.history.pushState({
+			tab: "admin",
+			bridgeTest: true
+		}, "", testUrl);
+		window.dispatchEvent(new Event("hashchange"));
+		window.dispatchEvent(new PopStateEvent("popstate", { state: {
+			tab: "admin",
+			bridgeTest: true
+		} }));
+		if (options?.onNavigate) await options.onNavigate();
+		ensureBridgeMessageRelay();
+		const afterNav = getCurrentNavigationState();
+		return `Navigated to ${afterNav.pathname}${afterNav.hash}`;
+	});
+	await recordStep("admin_opened_post_nav", "Post-Nav ADMIN_PANEL_OPENED -> ACK", async () => {
+		const nav = getCurrentNavigationState();
+		const navPath = `${nav.pathname}${nav.search}${nav.hash}`;
+		const res = await requestAndroidBridge("ADMIN_PANEL_OPENED", {
+			source: "bidirectional_test_post_nav",
+			navigationState: navPath
+		}, timeoutMs);
+		if (!(res?.ok === true || res?.ackEvent === "ADMIN_PANEL_OPENED" || res?.isAdminWebViewOpen === true)) throw new Error(`Post-nav ADMIN_PANEL_OPENED failed: ${JSON.stringify(res || {})}`);
+		return `Native received post-nav ADMIN_PANEL_OPENED (${nav.hash || navPath})`;
+	});
+	await recordStep("close_admin_post_nav", "Post-Nav CLOSE_ADMIN_PANEL -> ACK", async () => {
+		const nav = getCurrentNavigationState();
+		const res = await requestAndroidBridge("CLOSE_ADMIN_PANEL", {
+			dryRun: true,
+			reason: "bidirectional_test_post_nav",
+			navigationState: `${nav.pathname}${nav.search}${nav.hash}`
+		}, timeoutMs);
+		if (res?.ok !== true) throw new Error(`Post-nav CLOSE_ADMIN_PANEL failed: ${JSON.stringify(res || {})}`);
+		return `Native received post-nav CLOSE_ADMIN_PANEL (ackEvent=${res?.ackEvent || "CLOSE_ADMIN_PANEL"})`;
+	});
+	if (typeof window !== "undefined") try {
+		window.history.replaceState({ tab: "admin" }, "", savedPath);
+	} catch {}
+	return {
+		ok: steps.every((s) => s.passed),
+		transport,
+		durationMs: Date.now() - startedAt,
+		testedAt: Date.now(),
+		steps
+	};
 }
 //#endregion
 //#region src/config.ts
@@ -19763,7 +19903,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 };
 //#endregion
 //#region src/App.tsx
-var AdminPanel = (0, import_react.lazy)(() => __vitePreload(() => import("./AdminPanel-Cpvd30SA.js").then((m) => ({ default: m.AdminPanel })), __vite__mapDeps([0,1,2,3,4])));
+var AdminPanel = (0, import_react.lazy)(() => __vitePreload(() => import("./AdminPanel-Dp-QG2mE.js").then((m) => ({ default: m.AdminPanel })), __vite__mapDeps([0,1,2,3,4])));
 var SectionSuspenseFallback = () => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 	className: "min-h-[45vh] flex flex-col items-center justify-center gap-3 py-12 select-none",
 	children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Heart, { className: "w-8 h-8 text-rose-500 fill-rose-500 animate-heartbeat" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
@@ -20116,14 +20256,17 @@ function App() {
 			}
 		} catch {}
 		if (typeof window !== "undefined") {
-			window.history.replaceState({
-				tab: "home",
-				isUnlocked: true
-			}, "", window.location.pathname);
-			if (activeTab !== "home") window.history.pushState({
-				tab: activeTab,
-				isUnlocked: true
-			}, "", `#${activeTab}`);
+			const currentHash = window.location.hash || "";
+			if (!(currentHash === "#admin" || currentHash.startsWith("#admin?") || isAdminOpenRef.current)) {
+				window.history.replaceState({
+					tab: "home",
+					isUnlocked: true
+				}, "", window.location.pathname);
+				if (activeTab !== "home") window.history.pushState({
+					tab: activeTab,
+					isUnlocked: true
+				}, "", `#${activeTab}`);
+			}
 		}
 		incrementStat("unlocks");
 		trackSectionVisit("home");
@@ -20142,51 +20285,124 @@ function App() {
 		}[appThemeRef.current] || "default", (resolved) => setAppTheme(resolved), origin);
 	}, []);
 	const handleOpenThemeModal = (0, import_react.useCallback)(() => setIsThemeModalOpen(true), []);
-	const closeAdminPanel = (0, import_react.useCallback)(() => {
+	const suppressNextClosePostRef = (0, import_react.useRef)(false);
+	const lastReportedAdminOpenRef = (0, import_react.useRef)(null);
+	const isAdminHashActive = () => {
+		if (typeof window === "undefined") return false;
+		const h = window.location.hash || "";
+		return h === "#admin" || h.startsWith("#admin?");
+	};
+	const closeAdminPanel = (0, import_react.useCallback)((options) => {
+		const wasOpen = isAdminOpenRef.current;
+		if (options?.skipNativeNotify) suppressNextClosePostRef.current = true;
 		setIsAdminOpen(false);
+		isAdminOpenRef.current = false;
 		if (typeof window !== "undefined") {
-			if (window.location.hash === "#admin") try {
+			if (isAdminHashActive()) try {
 				const cleanUrl = `${window.location.pathname}${window.location.search}`;
 				window.history.replaceState(null, "", cleanUrl);
 			} catch {}
-			if (isNativeApp()) {
-				if (!postToAndroidBridge("CLOSE_ADMIN_PANEL")) try {
+			if (isNativeApp() && !options?.skipNativeNotify) {
+				lastReportedAdminOpenRef.current = false;
+				if (!postToAndroidBridge("CLOSE_ADMIN_PANEL", {
+					reason: options?.reason || (wasOpen ? "user_close" : "sync_close"),
+					navigationState: getCurrentNavigationState().hash || window.location.pathname
+				})) try {
 					window.AndroidApp?.returnToNativeShell?.();
 				} catch {}
 			}
 		}
 	}, []);
-	const handleOpenAdmin = (0, import_react.useCallback)(() => {
+	const handleOpenAdmin = (0, import_react.useCallback)((source = "open_handler") => {
 		const email = auth.currentUser?.email?.toLowerCase();
 		if (email && email !== "jayshankar431@gmail.com".toLowerCase()) return;
 		if (!email && !isNativeApp()) return;
 		setIsAdminOpen(true);
-		if (isNativeApp()) postToAndroidBridge("ADMIN_PANEL_OPENED");
+		isAdminOpenRef.current = true;
+		if (typeof window !== "undefined" && !isAdminHashActive()) try {
+			window.history.pushState({
+				tab: activeTabRef.current,
+				admin: true
+			}, "", "#admin");
+		} catch {}
+		if (isNativeApp()) {
+			lastReportedAdminOpenRef.current = true;
+			postToAndroidBridge("ADMIN_PANEL_OPENED", {
+				source,
+				navigationState: getCurrentNavigationState().hash || "#admin"
+			});
+		}
 	}, []);
 	(0, import_react.useEffect)(() => {
-		const syncAdminHash = () => {
-			if (typeof window === "undefined" || window.location.hash !== "#admin") return;
+		const syncAdminFromNavigation = () => {
+			if (typeof window === "undefined") return;
+			const onAdminHash = isAdminHashActive();
 			const email = authUser?.email?.toLowerCase();
-			if (email === "jayshankar431@gmail.com".toLowerCase() || !email && isNativeApp()) setIsAdminOpen(true);
+			const canOpenAdmin = email === "jayshankar431@gmail.com".toLowerCase() || !email && isNativeApp();
+			if (onAdminHash && canOpenAdmin) {
+				if (!isAdminOpenRef.current) {
+					setIsAdminOpen(true);
+					isAdminOpenRef.current = true;
+				}
+				if (isNativeApp()) {
+					lastReportedAdminOpenRef.current = true;
+					postToAndroidBridge("ADMIN_PANEL_OPENED", {
+						source: "navigation_sync",
+						navigationState: getCurrentNavigationState().hash || "#admin"
+					});
+				}
+			} else if (!onAdminHash && isAdminOpenRef.current) closeAdminPanel({ reason: "navigation_state_change" });
 		};
-		syncAdminHash();
-		window.addEventListener("hashchange", syncAdminHash);
-		return () => window.removeEventListener("hashchange", syncAdminHash);
-	}, [authUser?.email]);
+		syncAdminFromNavigation();
+		window.addEventListener("hashchange", syncAdminFromNavigation);
+		window.addEventListener("popstate", syncAdminFromNavigation);
+		return () => {
+			window.removeEventListener("hashchange", syncAdminFromNavigation);
+			window.removeEventListener("popstate", syncAdminFromNavigation);
+		};
+	}, [authUser?.email, closeAdminPanel]);
 	(0, import_react.useEffect)(() => {
-		const onNativeOpenAdmin = () => handleOpenAdmin();
+		if (!isNativeApp()) return;
+		if (isAdminOpen) {
+			if (lastReportedAdminOpenRef.current !== true) {
+				lastReportedAdminOpenRef.current = true;
+				postToAndroidBridge("ADMIN_PANEL_OPENED", {
+					source: "state_transition",
+					navigationState: getCurrentNavigationState().hash || "#admin"
+				});
+			}
+		} else if (lastReportedAdminOpenRef.current === true) {
+			lastReportedAdminOpenRef.current = false;
+			if (suppressNextClosePostRef.current) suppressNextClosePostRef.current = false;
+			else postToAndroidBridge("CLOSE_ADMIN_PANEL", {
+				reason: "state_transition",
+				navigationState: getCurrentNavigationState().hash || window.location.pathname
+			});
+		}
+	}, [isAdminOpen]);
+	(0, import_react.useEffect)(() => {
+		const onNativeOpenAdmin = () => handleOpenAdmin("custom_event");
 		window.addEventListener("kashish-open-admin", onNativeOpenAdmin);
 		ensureBridgeMessageRelay();
-		if (isNativeApp()) postToAndroidBridge("WEB_APP_READY");
+		if (isNativeApp()) postToAndroidBridge("WEB_APP_READY", { isAdminOpen: isAdminOpenRef.current });
 		const unsubBridge = subscribeAndroidBridgeMessages((msg) => {
 			if (msg.type === "OPEN_ADMIN_PANEL") {
 				const currentEmail = auth.currentUser?.email?.toLowerCase();
 				if (!currentEmail || currentEmail === "jayshankar431@gmail.com".toLowerCase()) {
 					setIsAdminOpen(true);
-					postToAndroidBridge("ADMIN_PANEL_OPENED");
+					isAdminOpenRef.current = true;
+					lastReportedAdminOpenRef.current = true;
+					postToAndroidBridge("ADMIN_PANEL_OPENED", {
+						source: "native_open_command",
+						navigationState: getCurrentNavigationState().hash || "#admin"
+					});
 				}
-			} else if (msg.type === "CLOSE_ADMIN_PANEL") setIsAdminOpen(false);
-			else if (msg.type === "NATIVE_THEME_CHANGED") {
+			} else if (msg.type === "CLOSE_ADMIN_PANEL") {
+				if (!msg.payload?.dryRun) closeAdminPanel({
+					skipNativeNotify: true,
+					reason: "native_close_command"
+				});
+			} else if (msg.type === "NATIVE_THEME_CHANGED") {
 				const nextTheme = String(msg.payload?.themeId || "").trim();
 				if (nextTheme === "default" || nextTheme === "liquid-glass" || nextTheme === "glass" || nextTheme === "light" || nextTheme === "pastel") setAppTheme(nextTheme);
 			}
@@ -20195,7 +20411,7 @@ function App() {
 			window.removeEventListener("kashish-open-admin", onNativeOpenAdmin);
 			unsubBridge();
 		};
-	}, [handleOpenAdmin]);
+	}, [handleOpenAdmin, closeAdminPanel]);
 	const handleLockAgain = (0, import_react.useCallback)(async () => {
 		try {
 			await signOut(auth);
@@ -20217,6 +20433,7 @@ function App() {
 		resetScrollToTopInstant();
 	}, [activeTab, resetScrollToTopInstant]);
 	const handleTabSelect = (0, import_react.useCallback)((tab, updateHistory = true, direction = "forward") => {
+		if (isAdminOpenRef.current) closeAdminPanel({ reason: "tab_navigation" });
 		if (tab === activeTabRef.current) {
 			window.scrollTo(0, 0);
 			return;
@@ -20291,19 +20508,22 @@ function App() {
 		};
 		window.__kashishConsumeBack = consumeGlobalBack;
 		const currentTab = activeTab;
-		if (currentTab !== "home") {
-			window.history.replaceState({
+		const initialHash = window.location.hash || "";
+		if (!(initialHash === "#admin" || initialHash.startsWith("#admin?") || isAdminOpenRef.current)) {
+			if (currentTab !== "home") {
+				window.history.replaceState({
+					tab: "home",
+					isUnlocked: true
+				}, "", window.location.pathname);
+				window.history.pushState({
+					tab: currentTab,
+					isUnlocked: true
+				}, "", `#${currentTab}`);
+			} else window.history.replaceState({
 				tab: "home",
 				isUnlocked: true
 			}, "", window.location.pathname);
-			window.history.pushState({
-				tab: currentTab,
-				isUnlocked: true
-			}, "", `#${currentTab}`);
-		} else window.history.replaceState({
-			tab: "home",
-			isUnlocked: true
-		}, "", window.location.pathname);
+		}
 		const handlePopState = (event) => {
 			if (window.__kashishCompulsoryOverlayOpen === true) {
 				triggerHaptic(35);
@@ -20314,14 +20534,16 @@ function App() {
 				return;
 			}
 			if (isAdminOpenRef.current) {
+				if (event.state?.bridgeTest) return;
 				if (typeof window.__kashishConsumeAdminBack === "function" && window.__kashishConsumeAdminBack()) {
 					window.history.pushState({
 						tab: activeTabRef.current,
-						isUnlocked: true
-					}, "", `#${activeTabRef.current}`);
+						isUnlocked: true,
+						admin: true
+					}, "", "#admin");
 					return;
 				}
-				closeAdminPanel();
+				closeAdminPanel({ reason: "popstate_back" });
 				window.history.pushState({
 					tab: activeTabRef.current,
 					isUnlocked: true
@@ -21138,4 +21360,4 @@ if (typeof window !== "undefined" && (window.isNativeApp === true || !!window.An
 }
 (0, import_client.createRoot)(document.getElementById("root")).render(/* @__PURE__ */ (0, import_jsx_runtime.jsx)(SiteContentProvider, { children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(App, {}) }));
 //#endregion
-export { firebaseConfig as C, db as S, syncContactsToCloud as _, useSite as a, ADMIN_EMAIL as b, getCachedNativeBridgeState as c, postToAndroidBridge as d, requestAndroidBridge as f, syncCloudinaryFolderToGallery as g, subscribeAndroidBridgeMessages as h, DEFAULT_SAVED_SOUNDS as i, isNativeApp as l, resolveFirestoreMediaUrl as m, OVERLAY_THEMES as n, deleteFirestoreMediaChunks as o, requestNativeBridgeState as p, DEFAULT_NAME_MEANINGS as r, fetchLatestReleaseApkInfo as s, OVERLAY_FONTS as t, parseClickedActionResponses as u, testCloudinaryConnection as v, auth as x, uploadFileToFirebaseStorage as y };
+export { ADMIN_EMAIL as C, firebaseConfig as E, uploadFileToFirebaseStorage as S, db as T, runAdminBridgeBiDirectionalTest as _, useSite as a, syncContactsToCloud as b, fetchLatestReleaseApkInfo as c, isNativeApp as d, parseClickedActionResponses as f, resolveFirestoreMediaUrl as g, requestNativeBridgeState as h, DEFAULT_SAVED_SOUNDS as i, getCachedNativeBridgeState as l, requestAndroidBridge as m, OVERLAY_THEMES as n, deleteFirestoreMediaChunks as o, postToAndroidBridge as p, DEFAULT_NAME_MEANINGS as r, ensureBridgeMessageRelay as s, OVERLAY_FONTS as t, getCurrentNavigationState as u, subscribeAndroidBridgeMessages as v, auth as w, testCloudinaryConnection as x, syncCloudinaryFolderToGallery as y };

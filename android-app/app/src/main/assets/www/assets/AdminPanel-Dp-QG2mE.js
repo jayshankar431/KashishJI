@@ -2,7 +2,7 @@ import { n as __toESM } from "./rolldown-runtime-CuZPuSbt.js";
 import { Bt as require_react, C as Settings, Ft as BookUser, H as MessageSquare, It as Bell, K as Mail, P as Phone, St as Copy, T as Search, W as Menu, _ as SlidersVertical, at as Inbox, bt as Download, c as UserCheck, d as Trash2, f as Sun, g as Smartphone, ht as FilePen, i as X, jt as Check, k as RefreshCw, nt as Layers, p as Star, q as LogOut, st as Image, tt as LayoutDashboard, z as Moon, zt as Activity } from "./vendor-icons-DvDqPPWX.js";
 import { A as sendEmailVerification, M as signInWithEmailAndPassword, N as signOut, O as onAuthStateChanged, P as updatePassword, _ as collection, c as onSnapshot, f as query, g as writeBatch, i as deleteDoc, l as orderBy, m as updateDoc, o as getDocs, p as setDoc, r as addDoc, s as limit, v as deleteField, y as doc } from "./vendor-firebase-zQSCo761.js";
 import { r as require_jsx_runtime } from "./vendor-motion-CzZNkbN0.js";
-import { C as firebaseConfig, S as db, _ as syncContactsToCloud, a as useSite, b as ADMIN_EMAIL, c as getCachedNativeBridgeState, d as postToAndroidBridge, f as requestAndroidBridge, g as syncCloudinaryFolderToGallery, h as subscribeAndroidBridgeMessages, i as DEFAULT_SAVED_SOUNDS, l as isNativeApp, m as resolveFirestoreMediaUrl, n as OVERLAY_THEMES, o as deleteFirestoreMediaChunks, p as requestNativeBridgeState, r as DEFAULT_NAME_MEANINGS, s as fetchLatestReleaseApkInfo, t as OVERLAY_FONTS, u as parseClickedActionResponses, v as testCloudinaryConnection, x as auth, y as uploadFileToFirebaseStorage } from "./index-e43XfDv_.js";
+import { C as ADMIN_EMAIL, E as firebaseConfig, S as uploadFileToFirebaseStorage, T as db, _ as runAdminBridgeBiDirectionalTest, a as useSite, b as syncContactsToCloud, c as fetchLatestReleaseApkInfo, d as isNativeApp, f as parseClickedActionResponses, g as resolveFirestoreMediaUrl, h as requestNativeBridgeState, i as DEFAULT_SAVED_SOUNDS, l as getCachedNativeBridgeState, m as requestAndroidBridge, n as OVERLAY_THEMES, o as deleteFirestoreMediaChunks, p as postToAndroidBridge, r as DEFAULT_NAME_MEANINGS, s as ensureBridgeMessageRelay, t as OVERLAY_FONTS, u as getCurrentNavigationState, v as subscribeAndroidBridgeMessages, w as auth, x as testCloudinaryConnection, y as syncCloudinaryFolderToGallery } from "./index-CEN6gr3P.js";
 //#region src/services/audioCache.ts
 var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
 /**
@@ -343,13 +343,38 @@ var AdminPanel = ({ isOpen, onClose }) => {
 	const runningInAndroidApk = isNativeApp();
 	const [nativeBridgeState, setNativeBridgeState] = (0, import_react.useState)(() => getCachedNativeBridgeState());
 	const [nativeBridgeBusy, setNativeBridgeBusy] = (0, import_react.useState)(false);
+	const [bridgeTestReport, setBridgeTestReport] = (0, import_react.useState)(null);
+	const activeSectionRef = (0, import_react.useRef)(activeSection);
+	activeSectionRef.current = activeSection;
 	(0, import_react.useEffect)(() => {
 		if (!isOpen || !runningInAndroidApk) return;
 		let active = true;
-		postToAndroidBridge("ADMIN_PANEL_READY", { section: activeSection });
+		ensureBridgeMessageRelay();
+		const currentNav = getCurrentNavigationState();
+		postToAndroidBridge("ADMIN_PANEL_READY", {
+			section: activeSectionRef.current,
+			navigationState: currentNav.hash || "#admin"
+		});
+		postToAndroidBridge("ADMIN_PANEL_OPENED", {
+			section: activeSectionRef.current,
+			source: "admin_panel_mount",
+			navigationState: currentNav.hash || "#admin"
+		});
 		requestNativeBridgeState().then((state) => {
 			if (active && state) setNativeBridgeState(state);
 		});
+		const onNavSync = () => {
+			if (!active) return;
+			ensureBridgeMessageRelay();
+			const nav = getCurrentNavigationState();
+			if (!nav.hash || nav.hash === "#admin" || nav.hash.startsWith("#admin?")) postToAndroidBridge("ADMIN_PANEL_OPENED", {
+				section: activeSectionRef.current,
+				source: "admin_panel_navigation_sync",
+				navigationState: `${nav.pathname}${nav.search}${nav.hash}`
+			});
+		};
+		window.addEventListener("hashchange", onNavSync);
+		window.addEventListener("popstate", onNavSync);
 		const unsub = subscribeAndroidBridgeMessages((msg) => {
 			if (!active) return;
 			if (msg.type === "NATIVE_STATE" || msg.type === "OPEN_ADMIN_PANEL" || msg.type === "NATIVE_CACHES_CLEARED" || msg.type === "PERMISSIONS_UPDATED") {
@@ -359,9 +384,24 @@ var AdminPanel = ({ isOpen, onClose }) => {
 		});
 		return () => {
 			active = false;
+			window.removeEventListener("hashchange", onNavSync);
+			window.removeEventListener("popstate", onNavSync);
 			unsub();
 		};
 	}, [isOpen, runningInAndroidApk]);
+	(0, import_react.useEffect)(() => {
+		if (!isOpen || !runningInAndroidApk) return;
+		const nav = getCurrentNavigationState();
+		postToAndroidBridge("ADMIN_PANEL_OPENED", {
+			section: activeSection,
+			source: "admin_section_change",
+			navigationState: `${nav.pathname}${nav.search}${nav.hash || "#admin"}`
+		});
+	}, [
+		activeSection,
+		isOpen,
+		runningInAndroidApk
+	]);
 	const [currentUser, setCurrentUser] = (0, import_react.useState)(() => auth.currentUser);
 	const [loginEmail, setLoginEmail] = (0, import_react.useState)(ADMIN_EMAIL);
 	const [loginPass, setLoginPass] = (0, import_react.useState)("");
@@ -2821,14 +2861,14 @@ var AdminPanel = ({ isOpen, onClose }) => {
 											})]
 										}, i))
 									}),
-									runningInAndroidApk && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									runningInAndroidApk && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 										className: `p-3.5 sm:p-4 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3`,
-										children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 											className: "flex flex-wrap items-center justify-between gap-2",
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 												className: "min-w-0",
 												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-													className: "font-bold text-[12.5px] flex items-center gap-2",
+													className: "font-bold text-[12.5px] flex items-center gap-2 flex-wrap",
 													children: [
 														/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Smartphone, { className: "w-4 h-4 text-emerald-400 shrink-0" }),
 														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Android APK WebView Bridge" }),
@@ -2859,6 +2899,28 @@ var AdminPanel = ({ isOpen, onClose }) => {
 														},
 														className: btnSecondary,
 														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: `w-3.5 h-3.5 ${nativeBridgeBusy ? "animate-spin" : ""}` }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Refresh Status" })]
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+														type: "button",
+														disabled: nativeBridgeBusy,
+														onClick: async () => {
+															setNativeBridgeBusy(true);
+															try {
+																const report = await runAdminBridgeBiDirectionalTest({ onNavigate: () => {
+																	setActiveSection("settings");
+																	setActiveSection("dashboard");
+																} });
+																setBridgeTestReport(report);
+																const refreshed = await requestNativeBridgeState();
+																if (refreshed) setNativeBridgeState(refreshed);
+																if (report.ok) notifyStatus(`Bi-directional bridge test passed (${report.steps.length}/${report.steps.length} checks in ${report.durationMs}ms).`);
+																else notifyStatus("Bi-directional bridge test reported one or more failed checks.", true);
+															} finally {
+																setNativeBridgeBusy(false);
+															}
+														},
+														className: btnSecondary,
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Activity, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Run Bridge Test" })]
 													}),
 													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 														type: "button",
@@ -2899,7 +2961,7 @@ var AdminPanel = ({ isOpen, onClose }) => {
 													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 														type: "button",
 														onClick: () => {
-															postToAndroidBridge("CLOSE_ADMIN_PANEL");
+															postToAndroidBridge("CLOSE_ADMIN_PANEL", { reason: "dashboard_return_button" });
 															onClose();
 														},
 														className: btnSecondary,
@@ -2907,7 +2969,47 @@ var AdminPanel = ({ isOpen, onClose }) => {
 													})
 												]
 											})]
-										})
+										}), bridgeTestReport && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: `mt-2 p-2.5 rounded-xl border ${borderCol} text-[11px] space-y-1.5`,
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex flex-wrap items-center justify-between gap-2 font-semibold",
+												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+													className: bridgeTestReport.ok ? "text-emerald-400" : "text-rose-400",
+													children: [
+														bridgeTestReport.ok ? "PASS" : "FAILED",
+														" · ",
+														bridgeTestReport.steps.filter((s) => s.passed).length,
+														"/",
+														bridgeTestReport.steps.length,
+														" checks (",
+														bridgeTestReport.transport,
+														", ",
+														bridgeTestReport.durationMs,
+														"ms)"
+													]
+												}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+													type: "button",
+													onClick: () => setBridgeTestReport(null),
+													className: `${textMuted} hover:underline text-[10.5px]`,
+													children: "Dismiss"
+												})]
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+												className: "grid gap-1 sm:grid-cols-2",
+												children: bridgeTestReport.steps.map((step) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+													className: `px-2 py-1 rounded-lg border ${borderCol} flex items-start gap-1.5`,
+													children: [step.passed ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Check, { className: "w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X, { className: "w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+														className: "min-w-0",
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+															className: "font-semibold truncate",
+															children: step.label
+														}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+															className: `${textMuted} text-[10px] break-words`,
+															children: step.detail
+														})]
+													})]
+												}, step.id))
+											})]
+										})]
 									}),
 									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 										className: `rounded-[14px] overflow-hidden border ${borderCol}`,

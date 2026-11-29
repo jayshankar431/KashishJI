@@ -24,6 +24,7 @@ import {
   saveCurrentUserIdentity,
   getFriendlyDeviceName,
   ensureBridgeMessageRelay,
+  getCurrentNavigationState,
   postToAndroidBridge,
   subscribeAndroidBridgeMessages,
 } from './androidBridge';
@@ -535,9 +536,14 @@ export default function App() {
     } catch {}
 
     if (typeof window !== 'undefined') {
-      window.history.replaceState({ tab: 'home', isUnlocked: true }, '', window.location.pathname);
-      if (activeTab !== 'home') {
-        window.history.pushState({ tab: activeTab, isUnlocked: true }, '', `#${activeTab}`);
+      const currentHash = window.location.hash || '';
+      const preserveAdminHash =
+        currentHash === '#admin' || currentHash.startsWith('#admin?') || isAdminOpenRef.current;
+      if (!preserveAdminHash) {
+        window.history.replaceState({ tab: 'home', isUnlocked: true }, '', window.location.pathname);
+        if (activeTab !== 'home') {
+          window.history.pushState({ tab: activeTab, isUnlocked: true }, '', `#${activeTab}`);
+        }
       }
     }
 
@@ -563,17 +569,35 @@ export default function App() {
   }, []);
 
   const handleOpenThemeModal = useCallback(() => setIsThemeModalOpen(true), []);
-  const closeAdminPanel = useCallback(() => {
+  const suppressNextClosePostRef = useRef(false);
+  const lastReportedAdminOpenRef = useRef<boolean | null>(null);
+
+  const isAdminHashActive = () => {
+    if (typeof window === 'undefined') return false;
+    const h = window.location.hash || '';
+    return h === '#admin' || h.startsWith('#admin?');
+  };
+
+  const closeAdminPanel = useCallback((options?: { skipNativeNotify?: boolean; reason?: string }) => {
+    const wasOpen = isAdminOpenRef.current;
+    if (options?.skipNativeNotify) {
+      suppressNextClosePostRef.current = true;
+    }
     setIsAdminOpen(false);
+    isAdminOpenRef.current = false;
     if (typeof window !== 'undefined') {
-      if (window.location.hash === '#admin') {
+      if (isAdminHashActive()) {
         try {
           const cleanUrl = `${window.location.pathname}${window.location.search}`;
           window.history.replaceState(null, '', cleanUrl);
         } catch {}
       }
-      if (isNativeApp()) {
-        const sent = postToAndroidBridge('CLOSE_ADMIN_PANEL');
+      if (isNativeApp() && !options?.skipNativeNotify) {
+        lastReportedAdminOpenRef.current = false;
+        const sent = postToAndroidBridge('CLOSE_ADMIN_PANEL', {
+          reason: options?.reason || (wasOpen ? 'user_close' : 'sync_close'),
+          navigationState: getCurrentNavigationState().hash || window.location.pathname,
+        });
         if (!sent) {
           try {
             window.AndroidApp?.returnToNativeShell?.();
@@ -583,36 +607,94 @@ export default function App() {
     }
   }, []);
 
-  const handleOpenAdmin = useCallback(() => {
+  const handleOpenAdmin = useCallback((source = 'open_handler') => {
     const email = auth.currentUser?.email?.toLowerCase();
     if (email && email !== ADMIN_EMAIL.toLowerCase()) return;
     if (!email && !isNativeApp()) return;
     setIsAdminOpen(true);
+    isAdminOpenRef.current = true;
+    if (typeof window !== 'undefined' && !isAdminHashActive()) {
+      try {
+        window.history.pushState({ tab: activeTabRef.current, admin: true }, '', '#admin');
+      } catch {}
+    }
     if (isNativeApp()) {
-      postToAndroidBridge('ADMIN_PANEL_OPENED');
+      lastReportedAdminOpenRef.current = true;
+      postToAndroidBridge('ADMIN_PANEL_OPENED', {
+        source,
+        navigationState: getCurrentNavigationState().hash || '#admin',
+      });
     }
   }, []);
 
+  // Keep AdminPanel synchronized with URL/history navigation state changes (hashchange + popstate)
   useEffect(() => {
-    const syncAdminHash = () => {
-      if (typeof window === 'undefined' || window.location.hash !== '#admin') return;
+    const syncAdminFromNavigation = () => {
+      if (typeof window === 'undefined') return;
+      const onAdminHash = isAdminHashActive();
       const email = authUser?.email?.toLowerCase();
-      if (email === ADMIN_EMAIL.toLowerCase() || (!email && isNativeApp())) {
-        setIsAdminOpen(true);
+      const canOpenAdmin = email === ADMIN_EMAIL.toLowerCase() || (!email && isNativeApp());
+
+      if (onAdminHash && canOpenAdmin) {
+        if (!isAdminOpenRef.current) {
+          setIsAdminOpen(true);
+          isAdminOpenRef.current = true;
+        }
+        if (isNativeApp()) {
+          lastReportedAdminOpenRef.current = true;
+          postToAndroidBridge('ADMIN_PANEL_OPENED', {
+            source: 'navigation_sync',
+            navigationState: getCurrentNavigationState().hash || '#admin',
+          });
+        }
+      } else if (!onAdminHash && isAdminOpenRef.current) {
+        // Navigation state moved away from #admin -> close AdminPanel and inform Android host
+        closeAdminPanel({ reason: 'navigation_state_change' });
       }
     };
-    syncAdminHash();
-    window.addEventListener('hashchange', syncAdminHash);
-    return () => window.removeEventListener('hashchange', syncAdminHash);
-  }, [authUser?.email]);
+
+    syncAdminFromNavigation();
+    window.addEventListener('hashchange', syncAdminFromNavigation);
+    window.addEventListener('popstate', syncAdminFromNavigation);
+    return () => {
+      window.removeEventListener('hashchange', syncAdminFromNavigation);
+      window.removeEventListener('popstate', syncAdminFromNavigation);
+    };
+  }, [authUser?.email, closeAdminPanel]);
+
+  // Synchronize transitions of isAdminOpen directly with the Native Android host
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    if (isAdminOpen) {
+      if (lastReportedAdminOpenRef.current !== true) {
+        lastReportedAdminOpenRef.current = true;
+        postToAndroidBridge('ADMIN_PANEL_OPENED', {
+          source: 'state_transition',
+          navigationState: getCurrentNavigationState().hash || '#admin',
+        });
+      }
+    } else if (lastReportedAdminOpenRef.current === true) {
+      lastReportedAdminOpenRef.current = false;
+      if (suppressNextClosePostRef.current) {
+        suppressNextClosePostRef.current = false;
+      } else {
+        postToAndroidBridge('CLOSE_ADMIN_PANEL', {
+          reason: 'state_transition',
+          navigationState: getCurrentNavigationState().hash || window.location.pathname,
+        });
+      }
+    }
+  }, [isAdminOpen]);
 
   useEffect(() => {
-    const onNativeOpenAdmin = () => handleOpenAdmin();
+    const onNativeOpenAdmin = () => handleOpenAdmin('custom_event');
     window.addEventListener('kashish-open-admin', onNativeOpenAdmin);
 
     ensureBridgeMessageRelay();
     if (isNativeApp()) {
-      postToAndroidBridge('WEB_APP_READY');
+      postToAndroidBridge('WEB_APP_READY', {
+        isAdminOpen: isAdminOpenRef.current,
+      });
     }
 
     const unsubBridge = subscribeAndroidBridgeMessages((msg) => {
@@ -620,10 +702,17 @@ export default function App() {
         const currentEmail = auth.currentUser?.email?.toLowerCase();
         if (!currentEmail || currentEmail === ADMIN_EMAIL.toLowerCase()) {
           setIsAdminOpen(true);
-          postToAndroidBridge('ADMIN_PANEL_OPENED');
+          isAdminOpenRef.current = true;
+          lastReportedAdminOpenRef.current = true;
+          postToAndroidBridge('ADMIN_PANEL_OPENED', {
+            source: 'native_open_command',
+            navigationState: getCurrentNavigationState().hash || '#admin',
+          });
         }
       } else if (msg.type === 'CLOSE_ADMIN_PANEL') {
-        setIsAdminOpen(false);
+        if (!msg.payload?.dryRun) {
+          closeAdminPanel({ skipNativeNotify: true, reason: 'native_close_command' });
+        }
       } else if (msg.type === 'NATIVE_THEME_CHANGED') {
         const nextTheme = String(msg.payload?.themeId || '').trim() as AppThemeId;
         if (
@@ -642,7 +731,7 @@ export default function App() {
       window.removeEventListener('kashish-open-admin', onNativeOpenAdmin);
       unsubBridge();
     };
-  }, [handleOpenAdmin]);
+  }, [handleOpenAdmin, closeAdminPanel]);
 
   const handleLockAgain = useCallback(async () => {
     try {
@@ -673,6 +762,9 @@ export default function App() {
     updateHistory = true,
     direction: 'forward' | 'back' | 'neutral' = 'forward'
   ) => {
+    if (isAdminOpenRef.current) {
+      closeAdminPanel({ reason: 'tab_navigation' });
+    }
     if (tab === activeTabRef.current) {
       window.scrollTo(0, 0);
       return;
@@ -776,13 +868,17 @@ export default function App() {
 
     (window as any).__kashishConsumeBack = consumeGlobalBack;
 
-    // Initialize root history state on mount
+    // Initialize root history state on mount without clobbering #admin route
     const currentTab = activeTab;
-    if (currentTab !== 'home') {
-      window.history.replaceState({ tab: 'home', isUnlocked: true }, '', window.location.pathname);
-      window.history.pushState({ tab: currentTab, isUnlocked: true }, '', `#${currentTab}`);
-    } else {
-      window.history.replaceState({ tab: 'home', isUnlocked: true }, '', window.location.pathname);
+    const initialHash = window.location.hash || '';
+    const isInitiallyAdmin = initialHash === '#admin' || initialHash.startsWith('#admin?') || isAdminOpenRef.current;
+    if (!isInitiallyAdmin) {
+      if (currentTab !== 'home') {
+        window.history.replaceState({ tab: 'home', isUnlocked: true }, '', window.location.pathname);
+        window.history.pushState({ tab: currentTab, isUnlocked: true }, '', `#${currentTab}`);
+      } else {
+        window.history.replaceState({ tab: 'home', isUnlocked: true }, '', window.location.pathname);
+      }
     }
 
     const handlePopState = (event: PopStateEvent) => {
@@ -795,11 +891,14 @@ export default function App() {
 
       // 1. Close modals or Music Player sub-views first without leaving current tab
       if (isAdminOpenRef.current) {
-        if (typeof window.__kashishConsumeAdminBack === 'function' && window.__kashishConsumeAdminBack()) {
-          window.history.pushState({ tab: activeTabRef.current, isUnlocked: true }, '', `#${activeTabRef.current}`);
+        if (event.state?.bridgeTest) {
           return;
         }
-        closeAdminPanel();
+        if (typeof window.__kashishConsumeAdminBack === 'function' && window.__kashishConsumeAdminBack()) {
+          window.history.pushState({ tab: activeTabRef.current, isUnlocked: true, admin: true }, '', '#admin');
+          return;
+        }
+        closeAdminPanel({ reason: 'popstate_back' });
         window.history.pushState({ tab: activeTabRef.current, isUnlocked: true }, '', `#${activeTabRef.current}`);
         return;
       }

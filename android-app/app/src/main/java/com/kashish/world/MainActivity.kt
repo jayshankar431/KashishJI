@@ -136,6 +136,12 @@ class MainActivity : AppCompatActivity() {
     private var pendingNativeAction by mutableStateOf("")
     private var isNativeMode by mutableStateOf(true)
     private var isAdminWebViewOpen: Boolean = false
+    private var lastBridgeEvent: String = ""
+    private var lastBridgeEventAtMs: Long = 0L
+    private var lastBridgeNavigationState: String = ""
+    private var adminOpenedAckCount: Int = 0
+    private var adminClosedAckCount: Int = 0
+    private var pendingWebPauseRunnable: Runnable? = null
     private var sessionOpenLogged: Boolean = false
     private var filePickerCallback: ValueCallback<Array<Uri>>? = null
     private var cameraImageUri: Uri? = null
@@ -343,13 +349,32 @@ class MainActivity : AppCompatActivity() {
         return wv
     }
 
-    private fun switchToNativeMode() {
+    private fun switchToNativeMode(notifyWeb: Boolean = true) {
+        pendingWebPauseRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingWebPauseRunnable = null
+        val wasAdminOpen = isAdminWebViewOpen
         isAdminWebViewOpen = false
         isNativeMode = true
         composeView.visibility = View.VISIBLE
         webView?.visibility = View.GONE
-        webView?.onPause()
-        webView?.pauseTimers()
+        if (notifyWeb && wasAdminOpen && isTrustedOriginLoaded) {
+            postMessageToWeb(
+                "CLOSE_ADMIN_PANEL",
+                JSONObject().put("reason", "native_switch")
+            )
+        }
+        val pauseTask = Runnable {
+            pendingWebPauseRunnable = null
+            if (isNativeMode && !isAdminWebViewOpen) {
+                try {
+                    webView?.onPause()
+                    webView?.pauseTimers()
+                } catch (_: Exception) {}
+            }
+        }
+        pendingWebPauseRunnable = pauseTask
+        // Brief yield allows pending ACTION_RESULT / CLOSE_ADMIN_PANEL postMessage ACKs to settle in WebView JS before pausing timers
+        mainHandler.postDelayed(pauseTask, 120L)
         val palette = KashishThemes.byId(NativeThemeStore.themeId.value)
         applySystemBarsAppearance(isDarkTheme = palette.isDark)
         NativeSiteRepository.refreshFromFirestoreAsync(this)
@@ -360,13 +385,15 @@ class MainActivity : AppCompatActivity() {
      * Only the configured verified administrator email may open the Admin Panel WebView.
      */
     private fun openAdminPanel() {
+        pendingWebPauseRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingWebPauseRunnable = null
         if (!PermissionReporter.refreshAdminState(this)) {
             android.widget.Toast.makeText(
                 this,
                 "Admin Panel is restricted to authorized administrator only.",
                 android.widget.Toast.LENGTH_SHORT
             ).show()
-            switchToNativeMode()
+            switchToNativeMode(notifyWeb = false)
             return
         }
         isAdminWebViewOpen = true
@@ -523,6 +550,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        pendingWebPauseRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingWebPauseRunnable = null
         filePickerCallback?.onReceiveValue(null)
         filePickerCallback = null
         activeWebViewRef?.clear()
@@ -797,6 +826,14 @@ class MainActivity : AppCompatActivity() {
             put("deviceName", DeviceNameResolver.getFriendlyDeviceName(this@MainActivity))
             put("activeTheme", NativeThemeStore.themeId.value)
             put("activeNativeTab", activeNativeTab)
+            put("isNativeMode", isNativeMode)
+            put("isAdminWebViewOpen", isAdminWebViewOpen)
+            put("lastBridgeEvent", lastBridgeEvent)
+            put("lastBridgeEventAtMs", lastBridgeEventAtMs)
+            put("lastBridgeNavigationState", lastBridgeNavigationState)
+            put("adminOpenedAckCount", adminOpenedAckCount)
+            put("adminClosedAckCount", adminClosedAckCount)
+            put("replyProxyActive", activeReplyProxy != null)
             put("bundledFrontend", LocalBundleAssetInterceptor.hasBundledFrontend(appCtx))
             put("hasAdminPanelBundle", LocalBundleAssetInterceptor.hasAdminPanelBundle(appCtx))
             put("audioCacheMb", Math.round(NativeMusicPlayerEngine.getAudioCacheSizeMb(appCtx) * 10.0) / 10.0)
@@ -853,6 +890,7 @@ class MainActivity : AppCompatActivity() {
         if (type.isEmpty()) return
         val requestId = msg.optString("requestId", "").trim().ifBlank { null }
         val payload = msg.optJSONObject("payload") ?: JSONObject()
+        val navState = payload.optString("navigationState", "").trim()
         val isAdmin = PermissionReporter.refreshAdminState(this)
 
         when (type) {
@@ -866,18 +904,61 @@ class MainActivity : AppCompatActivity() {
             "ADMIN_PANEL_READY", "REQUEST_NATIVE_STATE" -> {
                 if (type == "ADMIN_PANEL_READY" && isAdmin) {
                     isAdminWebViewOpen = true
+                    lastBridgeEvent = "ADMIN_PANEL_READY"
+                    lastBridgeEventAtMs = System.currentTimeMillis()
+                    if (navState.isNotEmpty()) lastBridgeNavigationState = navState
                 }
                 postMessageToWeb("NATIVE_STATE", buildNativeBridgeStateJson(), requestId)
             }
             "ADMIN_PANEL_OPENED" -> {
                 if (isAdmin) {
                     isAdminWebViewOpen = true
-                    postMessageToWeb("NATIVE_STATE", buildNativeBridgeStateJson(), requestId)
+                    lastBridgeEvent = "ADMIN_PANEL_OPENED"
+                    lastBridgeEventAtMs = System.currentTimeMillis()
+                    if (navState.isNotEmpty()) lastBridgeNavigationState = navState
+                    adminOpenedAckCount += 1
+                    postMessageToWeb(
+                        "NATIVE_STATE",
+                        buildNativeBridgeStateJson().apply {
+                            put("ok", true)
+                            put("ackEvent", "ADMIN_PANEL_OPENED")
+                            put("navigationState", navState)
+                        },
+                        requestId
+                    )
+                } else {
+                    postMessageToWeb(
+                        "ACTION_RESULT",
+                        JSONObject().apply {
+                            put("ok", false)
+                            put("ackEvent", "ADMIN_PANEL_OPENED")
+                            put("error", "unauthorized")
+                        },
+                        requestId
+                    )
                 }
             }
             "CLOSE_ADMIN_PANEL", "RETURN_TO_NATIVE" -> {
-                postMessageToWeb("ACTION_RESULT", JSONObject().put("ok", true), requestId)
-                switchToNativeMode()
+                val dryRun = payload.optBoolean("dryRun", false)
+                lastBridgeEvent = "CLOSE_ADMIN_PANEL"
+                lastBridgeEventAtMs = System.currentTimeMillis()
+                if (navState.isNotEmpty()) lastBridgeNavigationState = navState
+                adminClosedAckCount += 1
+                postMessageToWeb(
+                    "ACTION_RESULT",
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("ackEvent", "CLOSE_ADMIN_PANEL")
+                        put("dryRun", dryRun)
+                        put("isAdminWebViewOpen", if (dryRun) isAdminWebViewOpen else false)
+                        put("adminClosedAckCount", adminClosedAckCount)
+                        put("navigationState", navState)
+                    },
+                    requestId
+                )
+                if (!dryRun) {
+                    switchToNativeMode(notifyWeb = false)
+                }
             }
             "SYNC_NATIVE_CONFIG" -> {
                 if (!isAdmin) return
@@ -950,7 +1031,16 @@ class MainActivity : AppCompatActivity() {
                 postMessageToWeb("NATIVE_STATE", buildNativeBridgeStateJson(), requestId)
             }
             "PING" -> {
-                postMessageToWeb("PONG", JSONObject().put("ok", true), requestId)
+                postMessageToWeb(
+                    "PONG",
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("isAdminWebViewOpen", isAdminWebViewOpen)
+                        put("isNativeMode", isNativeMode)
+                        put("navigationState", navState)
+                    },
+                    requestId
+                )
             }
         }
     }
