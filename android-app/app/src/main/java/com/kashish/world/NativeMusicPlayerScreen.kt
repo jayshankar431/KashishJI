@@ -42,9 +42,13 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -91,7 +95,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -99,6 +105,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+
+enum class NativeRepeatMode { OFF, ALL, ONE }
 
 @Immutable
 data class NativeSongItem(
@@ -170,14 +178,41 @@ object NativeMusicSession {
     private val _eqState = MutableStateFlow(NativeEqState())
     val eqState: StateFlow<NativeEqState> = _eqState.asStateFlow()
 
+    private val _shuffleEnabled = MutableStateFlow(false)
+    val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
+
+    private val _repeatMode = MutableStateFlow(NativeRepeatMode.ALL)
+    val repeatMode: StateFlow<NativeRepeatMode> = _repeatMode.asStateFlow()
+
+    private val _sleepTimerSecLeft = MutableStateFlow(0)
+    val sleepTimerSecLeft: StateFlow<Int> = _sleepTimerSecLeft.asStateFlow()
+
+    private val _sleepAtEndOfTrack = MutableStateFlow(false)
+    val sleepAtEndOfTrack: StateFlow<Boolean> = _sleepAtEndOfTrack.asStateFlow()
+
+    private var sleepTimerJob: Job? = null
+    @Volatile
+    private var sessionAppContext: Context? = null
+
     private val attemptedQuickPickKeys = HashSet<String>()
     @Volatile
     private var eqInitialized = false
 
     fun initEq(context: Context) {
+        val appCtx = context.applicationContext
+        sessionAppContext = appCtx
+        NativeMusicPlayerEngine.onTrackEndedListener = {
+            handleTrackEnded(appCtx)
+        }
+        NativeMusicPlayerEngine.onSkipNextListener = {
+            skipNext(appCtx)
+        }
+        NativeMusicPlayerEngine.onSkipPreviousListener = {
+            skipPrevious(appCtx)
+        }
         if (eqInitialized) return
         eqInitialized = true
-        val prefs = context.applicationContext.getSharedPreferences(EQ_PREFS, Context.MODE_PRIVATE)
+        val prefs = appCtx.getSharedPreferences(EQ_PREFS, Context.MODE_PRIVATE)
         val bass = prefs.getInt("bass", 0).coerceIn(-12, 12)
         val mid = prefs.getInt("mid", 0).coerceIn(-12, 12)
         val treble = prefs.getInt("treble", 0).coerceIn(-12, 12)
@@ -186,12 +221,84 @@ object NativeMusicSession {
         val resolvedPreset = if (isFlat) "Flat" else savedPreset
         _eqState.value = NativeEqState(resolvedPreset, bass, mid, treble)
         NativeMusicPlayerEngine.applyEqualizer(
-            context.applicationContext,
+            appCtx,
             bass,
             mid,
             treble,
             resolvedPreset
         )
+    }
+
+    fun toggleShuffle() {
+        _shuffleEnabled.value = !_shuffleEnabled.value
+    }
+
+    fun cycleRepeatMode() {
+        _repeatMode.value = when (_repeatMode.value) {
+            NativeRepeatMode.OFF -> NativeRepeatMode.ALL
+            NativeRepeatMode.ALL -> NativeRepeatMode.ONE
+            NativeRepeatMode.ONE -> NativeRepeatMode.OFF
+        }
+    }
+
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        _sleepAtEndOfTrack.value = false
+        if (minutes <= 0) {
+            _sleepTimerSecLeft.value = 0
+            return
+        }
+        val totalSec = minutes * 60
+        _sleepTimerSecLeft.value = totalSec
+        sleepTimerJob = sessionScope.launch {
+            var remaining = totalSec
+            while (remaining > 0) {
+                delay(1_000L)
+                remaining--
+                _sleepTimerSecLeft.value = remaining
+            }
+            NativeMusicPlayerEngine.pause()
+        }
+    }
+
+    fun setSleepAtEndOfTrack() {
+        sleepTimerJob?.cancel()
+        _sleepTimerSecLeft.value = 0
+        _sleepAtEndOfTrack.value = true
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerJob?.cancel()
+        _sleepTimerSecLeft.value = 0
+        _sleepAtEndOfTrack.value = false
+    }
+
+    private fun handleTrackEnded(context: Context) {
+        if (_sleepAtEndOfTrack.value) {
+            _sleepAtEndOfTrack.value = false
+            NativeMusicPlayerEngine.pause()
+            return
+        }
+        when (_repeatMode.value) {
+            NativeRepeatMode.ONE -> {
+                NativeMusicPlayerEngine.seekTo(0.0)
+                NativeMusicPlayerEngine.resume()
+                return
+            }
+            NativeRepeatMode.OFF -> {
+                val list = _queue.value.ifEmpty { _quickPicks.value }
+                if (list.isEmpty()) return
+                val currentId = NativeMusicPlayerEngine.playbackStateFlow.value.videoId
+                val idx = list.indexOfFirst { it.videoId == currentId }
+                if (!_shuffleEnabled.value && (idx < 0 || idx >= list.lastIndex)) {
+                    return
+                }
+                skipNext(context)
+            }
+            NativeRepeatMode.ALL -> {
+                skipNext(context)
+            }
+        }
     }
 
     fun updateEq(context: Context, bassDb: Int, midDb: Int, trebleDb: Int, presetName: String) {
@@ -273,8 +380,13 @@ object NativeMusicSession {
         val list = _queue.value.ifEmpty { _quickPicks.value }
         if (list.isEmpty()) return
         val currentId = NativeMusicPlayerEngine.playbackStateFlow.value.videoId
-        val idx = list.indexOfFirst { it.videoId == currentId }
-        val next = list[(idx + 1) % list.size]
+        val next = if (_shuffleEnabled.value && list.size > 1) {
+            val candidates = list.filter { it.videoId != currentId }
+            candidates.randomOrNull() ?: list.first()
+        } else {
+            val idx = list.indexOfFirst { it.videoId == currentId }
+            list[(idx + 1) % list.size]
+        }
         playSong(context, next, list)
     }
 
@@ -1130,11 +1242,16 @@ fun NativeFullNowPlayingSheet(
     val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
     val queue by NativeMusicSession.queue.collectAsStateWithLifecycle()
     val eqState by NativeMusicSession.eqState.collectAsStateWithLifecycle()
+    val shuffleEnabled by NativeMusicSession.shuffleEnabled.collectAsStateWithLifecycle()
+    val repeatMode by NativeMusicSession.repeatMode.collectAsStateWithLifecycle()
+    val sleepSecLeft by NativeMusicSession.sleepTimerSecLeft.collectAsStateWithLifecycle()
+    val sleepAtEnd by NativeMusicSession.sleepAtEndOfTrack.collectAsStateWithLifecycle()
     val dao = remember(context) { NativeAppDatabase.getInstance(context).dao() }
     val favorites by dao.observeFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
     val isFav = favorites.any { it.videoId == playback.videoId }
 
     var activeBottomTab by remember { mutableStateOf("player") } // "player" | "upnext" | "lyrics"
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
     var lyricsText by remember(playback.videoId) { mutableStateOf<String?>(null) }
     var isLoadingLyrics by remember(playback.videoId) { mutableStateOf(false) }
 
@@ -1211,13 +1328,23 @@ fun NativeFullNowPlayingSheet(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 2.4.sp
                 )
-                IconButton(onClick = onOpenEqualizer) {
-                    Icon(
-                        imageVector = Icons.Rounded.Equalizer,
-                        contentDescription = "Equalizer",
-                        tint = if (eqState.preset != "Flat") Color(0xFFF43F5E) else Color.White,
-                        modifier = Modifier.size(23.dp)
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { showSleepTimerSheet = true }) {
+                        Icon(
+                            imageVector = Icons.Rounded.Timer,
+                            contentDescription = "Sleep Timer",
+                            tint = if (sleepSecLeft > 0 || sleepAtEnd) Color(0xFF06B6D4) else Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    IconButton(onClick = onOpenEqualizer) {
+                        Icon(
+                            imageVector = Icons.Rounded.Equalizer,
+                            contentDescription = "Equalizer",
+                            tint = if (eqState.preset != "Flat") Color(0xFFF43F5E) else Color.White,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
                 }
             }
 
@@ -1325,24 +1452,39 @@ fun NativeFullNowPlayingSheet(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // Primary Playback Controls
+                // Primary Playback Controls (Shuffle / Prev / Play-Pause / Next / Repeat)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
                         onClick = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            NativeMusicSession.toggleShuffle()
+                        },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Shuffle,
+                            contentDescription = "Shuffle",
+                            tint = if (shuffleEnabled) Color(0xFFF43F5E) else Color(0x99FFFFFF),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             NativeMusicSession.skipPrevious(context)
                         },
-                        modifier = Modifier.size(52.dp)
+                        modifier = Modifier.size(50.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = "Previous",
                             tint = Color.White,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         )
                     }
 
@@ -1378,15 +1520,51 @@ fun NativeFullNowPlayingSheet(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             NativeMusicSession.skipNext(context)
                         },
-                        modifier = Modifier.size(52.dp)
+                        modifier = Modifier.size(50.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = "Next",
                             tint = Color.White,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         )
                     }
+
+                    IconButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            NativeMusicSession.cycleRepeatMode()
+                        },
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (repeatMode == NativeRepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                            contentDescription = "Repeat",
+                            tint = if (repeatMode != NativeRepeatMode.OFF) Color(0xFFF43F5E) else Color(0x99FFFFFF),
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                if (sleepSecLeft > 0 || sleepAtEnd) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val sleepLabel = if (sleepAtEnd) {
+                        "Sleep timer: pausing at end of track"
+                    } else {
+                        val m = sleepSecLeft / 60
+                        val s = sleepSecLeft % 60
+                        "Sleep timer: ${m}:${s.toString().padStart(2, '0')} remaining"
+                    }
+                    Text(
+                        text = sleepLabel,
+                        color = Color(0xFF67E8F9),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { showSleepTimerSheet = true }
+                    )
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
@@ -1511,6 +1689,84 @@ fun NativeFullNowPlayingSheet(
                             fontSize = 12.5.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSleepTimerSheet) {
+        val t = LocalKashishTheme.current
+        Dialog(
+            onDismissRequest = { showSleepTimerSheet = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000))
+                    .clickable { showSleepTimerSheet = false },
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                KashishSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = false) {},
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    containerColor = t.cardSolid,
+                    borderColor = t.cardBorder
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Sleep Timer",
+                                color = t.text,
+                                fontSize = 19.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(onClick = { showSleepTimerSheet = false }) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.text)
+                            }
+                        }
+                        listOf(
+                            0 to "Off (Cancel Timer)",
+                            -1 to "End of current track",
+                            10 to "10 minutes",
+                            15 to "15 minutes",
+                            30 to "30 minutes",
+                            45 to "45 minutes",
+                            60 to "60 minutes"
+                        ).forEach { (mins, label) ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(t.cardSubtle)
+                                    .clickable {
+                                        when (mins) {
+                                            0 -> NativeMusicSession.cancelSleepTimer()
+                                            -1 -> NativeMusicSession.setSleepAtEndOfTrack()
+                                            else -> NativeMusicSession.setSleepTimerMinutes(mins)
+                                        }
+                                        Toast.makeText(context, "Sleep timer: $label", Toast.LENGTH_SHORT).show()
+                                        showSleepTimerSheet = false
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 13.dp)
+                            ) {
+                                Text(label, color = t.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
                     }
                 }
             }

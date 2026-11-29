@@ -88,6 +88,18 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- Native AndroidX Media3 MediaSessionService for persistent background, lock-screen & Bluetooth audio -->
+        <service
+            android:name=".KashishMediaSessionService"
+            android:enabled="true"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
         <!-- Auto-Start Background Listener on Device Boot, App Update, or Silent Keep-Alive Heartbeat -->
         <receiver
             android:name=".BootCompletedReceiver"

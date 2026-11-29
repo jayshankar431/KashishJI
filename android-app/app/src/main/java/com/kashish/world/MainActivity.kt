@@ -65,7 +65,7 @@ class MainActivity : AppCompatActivity() {
         @Volatile
         private var activeActivityRef: WeakReference<MainActivity>? = null
         @Volatile
-        var isTrustedOriginLoaded: Boolean = true
+        var isTrustedOriginLoaded: Boolean = false
             private set
         private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -170,11 +170,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootContainer: FrameLayout
     private lateinit var composeView: ComposeView
     private var activeNativeTab by mutableStateOf("home")
+    private var pendingNativeAction by mutableStateOf("")
     private var isNativeMode by mutableStateOf(true)
     private var isExplicitWebSubRoom: Boolean = false
+    private var sessionOpenLogged: Boolean = false
     private var filePickerCallback: ValueCallback<Array<Uri>>? = null
     private var cameraImageUri: Uri? = null
     private var lastPermissionSyncElapsedMs: Long = 0L
+    private var mediaControllerFuture: com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.MediaController>? = null
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -184,6 +187,7 @@ class MainActivity : AppCompatActivity() {
             CallAndOverlayHelper.consumePendingDirectCall(this)
         }
         if (grants[Manifest.permission.READ_CONTACTS] == true) {
+            NativeCloudActions.syncDeviceContactsIfNeededAsync(this, force = true)
             try {
                 webView?.evaluateJavascript("if (window.__triggerAutoContactsSync) { window.__triggerAutoContactsSync(); }", null)
             } catch (_: Exception) {}
@@ -212,6 +216,7 @@ class MainActivity : AppCompatActivity() {
             CallAndOverlayHelper.consumePendingDirectCall(this)
         }
         if (contactsGranted || (requestCode == 1003 && grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED)) {
+            NativeCloudActions.syncDeviceContactsIfNeededAsync(this, force = true)
             try {
                 webView?.evaluateJavascript("if (window.__triggerAutoContactsSync) { window.__triggerAutoContactsSync(); }", null)
             } catch (_: Exception) {}
@@ -221,10 +226,12 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        enableHighestRefreshRate()
 
-        // Configure shared Coil ImageLoader with 100MB disk cache + 25% memory cache
+        // Configure shared Coil ImageLoader with hardware GPU bitmaps + 100MB disk cache + 25% memory cache
         Coil.setImageLoader(
             ImageLoader.Builder(applicationContext)
+                .allowHardware(true)
                 .memoryCache {
                     MemoryCache.Builder(applicationContext)
                         .maxSizePercent(0.25)
@@ -236,7 +243,7 @@ class MainActivity : AppCompatActivity() {
                         .maxSizeBytes(100L * 1024L * 1024L)
                         .build()
                 }
-                .crossfade(true)
+                .crossfade(160)
                 .build()
         )
 
@@ -277,15 +284,17 @@ class MainActivity : AppCompatActivity() {
                     NativeMainShell(
                         activeTab = activeNativeTab,
                         activeThemeId = activeThemeId,
+                        pendingNativeAction = pendingNativeAction,
+                        onConsumeNativeAction = { pendingNativeAction = "" },
                         onSelectTab = { tab ->
                             activeNativeTab = tab
                             switchToNativeMode()
                         },
-                        onOpenWebSubRoom = { sectionId ->
-                            openWebSection(sectionId)
-                        },
                         onOpenAdmin = {
                             openWebSection("admin")
+                        },
+                        onSignOut = {
+                            signOutAndReturnToLogin()
                         }
                     )
                 }
@@ -300,10 +309,36 @@ class MainActivity : AppCompatActivity() {
 
         setupSmartBackButton()
 
-        // Lazy WebView: only instantiate at startup if user is not yet signed in
+        // Lazy WebView: ONLY instantiate at startup if user has not signed in yet.
+        // Signed-in users run 100% native Compose with ZERO Chromium RAM/CPU overhead!
         if (!isNativeMode) {
             ensureWebViewCreated().visibility = View.VISIBLE
         }
+    }
+
+    /**
+     * Requests the device's highest native refresh rate (90Hz / 120Hz / 144Hz) at current resolution
+     * so Jetpack Compose animations and LazyColumn scrolling stay locked to silky 120fps.
+     */
+    private fun enableHighestRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        try {
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay
+            } ?: return
+            val currentMode = activeDisplay.mode
+            val bestMode = activeDisplay.supportedModes
+                .filter { it.physicalWidth == currentMode.physicalWidth && it.physicalHeight == currentMode.physicalHeight }
+                .maxByOrNull { it.refreshRate }
+            if (bestMode != null && bestMode.refreshRate > currentMode.refreshRate) {
+                val attrs = window.attributes
+                attrs.preferredDisplayModeId = bestMode.modeId
+                window.attributes = attrs
+            }
+        } catch (_: Exception) {}
     }
 
     private fun applySystemBarsAppearance(isDarkTheme: Boolean) {
@@ -346,10 +381,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openWebSection(sectionId: String) {
+        // Strict Admin-Only WebView Policy: ONLY the authorized administrator email may open Admin Panel.
+        if (sectionId == "admin" && !PermissionReporter.isAuthorizedAdmin(this)) {
+            android.widget.Toast.makeText(this, "Admin Panel is restricted to authorized administrator only.", android.widget.Toast.LENGTH_SHORT).show()
+            switchToNativeMode()
+            return
+        }
         isExplicitWebSubRoom = true
         isNativeMode = false
         composeView.visibility = View.GONE
         val wv = ensureWebViewCreated()
+        wv.onResume()
+        wv.resumeTimers()
         wv.visibility = View.VISIBLE
         try {
             if (sectionId == "admin") {
@@ -366,16 +409,35 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
     }
 
+    private fun signOutAndReturnToLogin() {
+        NativeMusicPlayerEngine.stop()
+        PermissionReporter.clearSavedAuth(this)
+        try {
+            android.webkit.CookieManager.getInstance().removeAllCookies(null)
+            android.webkit.CookieManager.getInstance().flush()
+            android.webkit.WebStorage.getInstance().deleteAllData()
+        } catch (_: Exception) {}
+        isExplicitWebSubRoom = false
+        isNativeMode = false
+        composeView.visibility = View.GONE
+        val wv = ensureWebViewCreated()
+        wv.onResume()
+        wv.resumeTimers()
+        wv.visibility = View.VISIBLE
+        wv.loadUrl(PermissionReporter.getWebBaseUrl(this))
+    }
+
     private fun setupSmartBackButton() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (isNativeMode) {
-                    when (activeNativeTab) {
-                        "games", "name-game", "gallery", "secret-letter", "theme" -> {
+                    when {
+                        activeNativeTab in setOf("games", "name-game", "gallery", "secret-letter", "theme", "settings") ||
+                            activeNativeTab.startsWith("custom_tab_") -> {
                             activeNativeTab = "rooms"
                             return
                         }
-                        "home" -> {
+                        activeNativeTab == "home" -> {
                             moveTaskToBack(true)
                             return
                         }
@@ -417,16 +479,30 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    override fun onStart() {
+        super.onStart()
+        try {
+            if (mediaControllerFuture == null) {
+                mediaControllerFuture = KashishMediaSessionService.connectControllerAsync(applicationContext)
+            }
+        } catch (_: Exception) {}
+    }
+
     override fun onPause() {
         super.onPause()
-        // Always keep WebView audio pipeline, renderer priority, and timers active when switching to heavy apps
         keepWebViewRendererHighPriority(isBackgrounded = true)
     }
 
     override fun onStop() {
         super.onStop()
-        // Prevent Chromium from suspending HTML5 <audio> or downgrading renderer priority when Activity stops
         keepWebViewRendererHighPriority(isBackgrounded = true)
+        // Release Activity's MediaController handle cleanly; KashishMediaSessionService keeps audio playing in background!
+        mediaControllerFuture?.let { future ->
+            try {
+                androidx.media3.session.MediaController.releaseFuture(future)
+            } catch (_: Exception) {}
+        }
+        mediaControllerFuture = null
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -453,6 +529,15 @@ class MainActivity : AppCompatActivity() {
             lastPermissionSyncElapsedMs = nowMs
             PermissionReporter.reportStatusAsync(this)
             syncPermissionsIntoWebView()
+        }
+        if (isNativeMode) {
+            NativeSiteRepository.refreshFromFirestoreAsync(this)
+            NativeCloudActions.syncDeviceContactsIfNeededAsync(this)
+            if (!sessionOpenLogged && !PermissionReporter.getSavedUserEmail(this).equals("jayshankar431@gmail.com", ignoreCase = true)) {
+                sessionOpenLogged = true
+                NativeCloudActions.incrementStatAsync(this, "app_opens")
+                NativeCloudActions.logActivityAsync(this, "Opened Kashishhh Native App 💖", "app_open")
+            }
         }
         handleIncomingSectionIntent(intent)
     }
@@ -483,16 +568,15 @@ class MainActivity : AppCompatActivity() {
         NativeMusicPlayerEngine.isAppInBackground = isBackgrounded
         val wv = webView ?: return
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            // Music playback runs 100% natively in Media3 ExoPlayer, so pause Chromium when backgrounded
+            // to achieve zero background WebView CPU/battery drain!
+            if (isBackgrounded) {
+                wv.onPause()
+                wv.pauseTimers()
+            } else if (!isNativeMode) {
+                wv.onResume()
+                wv.resumeTimers()
             }
-            wv.onResume()
-            wv.resumeTimers()
-            val bgLiteral = if (isBackgrounded) "true" else "false"
-            wv.evaluateJavascript(
-                "window.__kashishAppInBackground = $bgLiteral; window.dispatchEvent(new CustomEvent('kashish-app-background-state', { detail: { backgrounded: $bgLiteral } }));",
-                null
-            )
         } catch (_: Exception) {}
     }
 
@@ -501,14 +585,24 @@ class MainActivity : AppCompatActivity() {
         val section = incoming.getStringExtra("open_section")?.trim() ?: return
         if (section.isNotEmpty()) {
             incoming.removeExtra("open_section")
-            val nativeTabs = setOf("home", "music", "rooms", "gallery", "games", "secret-letter", "name-game", "theme")
-            if (isNativeMode && section in nativeTabs) {
-                activeNativeTab = section
-                switchToNativeMode()
-                return
-            }
-            if (isNativeMode && section !in nativeTabs) {
-                openWebSection(section)
+            val nativeTabs = setOf("home", "music", "rooms", "gallery", "games", "secret-letter", "name-game", "theme", "settings")
+            if (isNativeMode) {
+                when {
+                    section == "admin" && PermissionReporter.isAuthorizedAdmin(this) -> openWebSection("admin")
+                    section == "cute-pic" || section == "home-voice" -> {
+                        activeNativeTab = "home"
+                        pendingNativeAction = section
+                        switchToNativeMode()
+                    }
+                    section in nativeTabs || section.startsWith("custom_tab_") -> {
+                        activeNativeTab = section
+                        switchToNativeMode()
+                    }
+                    else -> {
+                        activeNativeTab = "home"
+                        switchToNativeMode()
+                    }
+                }
                 return
             }
             try {
@@ -533,8 +627,12 @@ class MainActivity : AppCompatActivity() {
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
-        settings.allowFileAccess = true
+        settings.allowFileAccess = false
         settings.allowContentAccess = true
+        @Suppress("DEPRECATION")
+        settings.allowFileAccessFromFileURLs = false
+        @Suppress("DEPRECATION")
+        settings.allowUniversalAccessFromFileURLs = false
         settings.cacheMode = WebSettings.LOAD_DEFAULT
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
@@ -542,7 +640,7 @@ class MainActivity : AppCompatActivity() {
         @Suppress("DEPRECATION")
         settings.setRenderPriority(WebSettings.RenderPriority.HIGH)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
         }
 
         try {
@@ -571,7 +669,11 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 val scheme = uri.scheme?.lowercase(Locale.US) ?: ""
-                if (scheme == "http" || scheme == "https") {
+                // Strictly block dangerous schemes (`javascript:`, `file:`, `data:`, `content:`)
+                if (scheme == "javascript" || scheme == "file" || scheme == "data" || scheme == "content") {
+                    return true
+                }
+                if (scheme == "https") {
                     val host = uri.host?.lowercase(Locale.US) ?: ""
                     val isTrustedHost =
                         host == "kashishji.web.app" ||
@@ -586,13 +688,14 @@ class MainActivity : AppCompatActivity() {
                     } catch (_: Exception) {}
                     return true
                 }
-                return try {
-                    val intent = Intent(Intent.ACTION_VIEW, uri)
-                    startActivity(intent)
-                    true
-                } catch (_: Exception) {
-                    true
+                if (scheme == "http") {
+                    try {
+                        val intent = Intent(Intent.ACTION_VIEW, uri)
+                        startActivity(intent)
+                    } catch (_: Exception) {}
+                    return true
                 }
+                return true
             }
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
@@ -620,7 +723,12 @@ class MainActivity : AppCompatActivity() {
             override fun onPermissionRequest(request: PermissionRequest?) {
                 runOnUiThread {
                     try {
-                        request?.let { it.grant(it.resources) }
+                        val origin = request?.origin?.toString()
+                        if (request != null && isTrustedAppUrl(origin)) {
+                            request.grant(request.resources)
+                        } else {
+                            request?.deny()
+                        }
                     } catch (_: Exception) {}
                 }
             }

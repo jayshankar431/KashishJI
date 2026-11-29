@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Icon
@@ -61,7 +62,6 @@ fun NativeRoomsScreen(
     site: NativeSiteConfig,
     bottomInsetDp: Int,
     onSelectRoom: (String) -> Unit,
-    onOpenWebSubRoom: (String) -> Unit,
     onPlayMusicQuery: (String) -> Unit
 ) {
     val t = LocalKashishTheme.current
@@ -114,6 +114,15 @@ fun NativeRoomsScreen(
                     subtitle = "Switch between Default, Liquid Glass, Glass, Blush & Pastel",
                     icon = Icons.Rounded.Palette,
                     gradient = listOf(Color(0xFF06B6D4), Color(0xFF3B82F6))
+                )
+            )
+            add(
+                RoomCardEntry(
+                    id = "settings",
+                    title = "Notifications & Settings",
+                    subtitle = "Live alerts, profile, permissions, cache & account",
+                    icon = Icons.Rounded.Notifications,
+                    gradient = listOf(Color(0xFFF43F5E), Color(0xFFFB7185))
                 )
             )
             site.customTabs.forEach { custom ->
@@ -215,11 +224,7 @@ fun NativeRoomsScreen(
                     .fillMaxWidth()
                     .clickable {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        if (room.isCustom) {
-                            onOpenWebSubRoom(room.id)
-                        } else {
-                            onSelectRoom(room.id)
-                        }
+                        onSelectRoom(room.id)
                     },
                 shape = RoundedCornerShape(22.dp)
             ) {

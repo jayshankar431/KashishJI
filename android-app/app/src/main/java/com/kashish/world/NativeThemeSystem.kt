@@ -12,8 +12,14 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -328,6 +334,30 @@ object NativeThemeStore {
     }
 }
 
+/**
+ * Original KashishJI custom font families bundled directly in `res/font/` so native Compose
+ * preserves the exact calligraphy & editorial typography offline at 0ms latency.
+ */
+object KashishFonts {
+    val Script: FontFamily = FontFamily(
+        Font(R.font.lucy_said_ok, FontWeight.Normal),
+        Font(R.font.lucy_said_ok, FontWeight.Bold)
+    )
+    val Display: FontFamily = FontFamily.Serif
+    val Body: FontFamily = FontFamily.SansSerif
+}
+
+val KashishTypography = Typography(
+    displayLarge = TextStyle(fontFamily = KashishFonts.Script, fontWeight = FontWeight.Normal, fontSize = 36.sp),
+    headlineLarge = TextStyle(fontFamily = KashishFonts.Display, fontWeight = FontWeight.Bold, fontSize = 26.sp),
+    headlineMedium = TextStyle(fontFamily = KashishFonts.Display, fontWeight = FontWeight.Bold, fontSize = 22.sp),
+    titleLarge = TextStyle(fontFamily = KashishFonts.Display, fontWeight = FontWeight.Bold, fontSize = 19.sp),
+    titleMedium = TextStyle(fontFamily = KashishFonts.Body, fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+    bodyLarge = TextStyle(fontFamily = KashishFonts.Body, fontWeight = FontWeight.Normal, fontSize = 15.sp),
+    bodyMedium = TextStyle(fontFamily = KashishFonts.Body, fontWeight = FontWeight.Normal, fontSize = 13.5.sp),
+    labelMedium = TextStyle(fontFamily = KashishFonts.Body, fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+)
+
 val LocalKashishTheme = staticCompositionLocalOf { KashishThemes.Default }
 
 private val ThemeEasing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -422,7 +452,11 @@ fun KashishTheme(
     }
 
     CompositionLocalProvider(LocalKashishTheme provides animatedPalette) {
-        MaterialTheme(colorScheme = m3Scheme, content = content)
+        MaterialTheme(
+            colorScheme = m3Scheme,
+            typography = KashishTypography,
+            content = content
+        )
     }
 }
 

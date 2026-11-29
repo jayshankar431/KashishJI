@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -11,6 +12,7 @@ import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -155,7 +157,44 @@ object NativeMusicPlayerEngine {
     @Volatile
     var isAppInBackground: Boolean = false
 
+    @Volatile
+    var isMediaSessionServiceActive: Boolean = false
+
+    @Volatile
+    var onTrackEndedListener: (() -> Unit)? = null
+
+    @Volatile
+    var onSkipNextListener: (() -> Unit)? = null
+
+    @Volatile
+    var onSkipPreviousListener: (() -> Unit)? = null
+
     private var positionSyncRunnable: Runnable? = null
+
+    internal fun obtainOrCreatePlayerOnMain(ctx: Context): ExoPlayer {
+        check(Looper.myLooper() == Looper.getMainLooper()) {
+            "Media3 ExoPlayer must be accessed on the application main looper"
+        }
+        return ensurePlayerOnMain(ctx)
+    }
+
+    fun dispatchSkipNext(context: Context) {
+        val listener = onSkipNextListener
+        if (listener != null) {
+            listener.invoke()
+        } else {
+            NativeMusicSession.skipNext(context.applicationContext)
+        }
+    }
+
+    fun dispatchSkipPrevious(context: Context) {
+        val listener = onSkipPreviousListener
+        if (listener != null) {
+            listener.invoke()
+        } else {
+            NativeMusicSession.skipPrevious(context.applicationContext)
+        }
+    }
 
     @Synchronized
     private fun getOrCreateSimpleCache(ctx: Context): SimpleCache? {
@@ -209,6 +248,7 @@ object NativeMusicPlayerEngine {
             .build()
 
         val player = ExoPlayer.Builder(appCtx)
+            .setLooper(Looper.getMainLooper())
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
@@ -237,6 +277,7 @@ object NativeMusicPlayerEngine {
                     Player.STATE_ENDED -> {
                         stopForegroundPositionTicker()
                         emitStateToWebView("ended")
+                        onTrackEndedListener?.invoke()
                     }
                     Player.STATE_IDLE -> {
                         stopForegroundPositionTicker()
@@ -321,6 +362,9 @@ object NativeMusicPlayerEngine {
     }
 
     private fun updateNativeNotification(ctx: Context, isPlaying: Boolean) {
+        // When Media3 KashishMediaSessionService is active, its built-in MediaNotificationProvider
+        // owns the system media notification & lock-screen controls (avoiding duplicate notifications).
+        if (isMediaSessionServiceActive) return
         if (currentTitle.isBlank()) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (lastNotifIsPlaying == isPlaying && lastNotifVideoId == currentVideoId && (now - lastNotifTimeMs) < 350L) {
@@ -386,10 +430,21 @@ object NativeMusicPlayerEngine {
         if (token != playTokenCounter.get()) return
         try {
             val player = ensurePlayerOnMain(appCtx)
+            val metadataBuilder = MediaMetadata.Builder()
+                .setTitle(currentTitle.ifBlank { "Melodies for Kashish" })
+                .setArtist(currentArtist.ifBlank { "Music Artist" })
+            if (currentThumbnail.startsWith("http://", ignoreCase = true) ||
+                currentThumbnail.startsWith("https://", ignoreCase = true)
+            ) {
+                try {
+                    metadataBuilder.setArtworkUri(Uri.parse(currentThumbnail))
+                } catch (_: Exception) {}
+            }
             val mediaItem = MediaItem.Builder()
                 .setUri(streamUrl)
                 .setMediaId(cleanId)
                 .setCustomCacheKey("yt_audio_$cleanId")
+                .setMediaMetadata(metadataBuilder.build())
                 .build()
 
             player.setMediaItem(mediaItem)
@@ -419,6 +474,7 @@ object NativeMusicPlayerEngine {
 
         val appCtx = context.applicationContext
         appContext = appCtx
+        KashishMediaSessionService.ensureStarted(appCtx)
         val token = playTokenCounter.incrementAndGet()
 
         currentVideoId = cleanId
@@ -557,9 +613,10 @@ object NativeMusicPlayerEngine {
         }
     }
 
-    fun releaseIfIdle() {
+    fun releaseIfIdle(fromService: Boolean = false) {
         mainHandler.post {
             try {
+                if (!fromService && isMediaSessionServiceActive) return@post
                 val p = exoPlayer ?: return@post
                 if (p.isPlaying || p.playWhenReady) return@post
                 stopForegroundPositionTicker()

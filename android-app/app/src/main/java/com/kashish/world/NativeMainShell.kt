@@ -28,10 +28,12 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,169 +57,229 @@ import coil.compose.AsyncImage
 
 private const val NAVBAR_LOGO_URL =
     "https://res.cloudinary.com/dsfcu9y1h/image/upload/f_auto,q_auto,w_128/v1790940725/Golden_Gaze_in_a_Neon_Circle_hztvx3.png"
-private const val ADMIN_EMAIL = "jayshankar431@gmail.com"
-private val SUB_ROOM_TABS = setOf("gallery", "games", "secret-letter", "name-game", "theme")
+private val SUB_ROOM_TABS = setOf("gallery", "games", "secret-letter", "name-game", "theme", "settings")
 
 @Composable
 fun NativeMainShell(
     activeTab: String,
     activeThemeId: String,
+    pendingNativeAction: String,
+    onConsumeNativeAction: () -> Unit,
     onSelectTab: (String) -> Unit,
-    onOpenWebSubRoom: (String) -> Unit,
-    onOpenAdmin: () -> Unit
+    onOpenAdmin: () -> Unit,
+    onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val t = LocalKashishTheme.current
 
     val site by NativeSiteRepository.siteConfig.collectAsStateWithLifecycle()
     val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
 
     val isAdmin = remember(context) {
-        PermissionReporter.getSavedUserEmail(context).equals(ADMIN_EMAIL, ignoreCase = true)
+        PermissionReporter.isAuthorizedAdmin(context)
     }
 
     var pendingMusicQuery by remember { mutableStateOf("") }
     var showNowPlayingSheet by remember { mutableStateOf(false) }
     var showEqualizerModal by remember { mutableStateOf(false) }
     var showLibrarySheet by remember { mutableStateOf(false) }
+    var showSendPicSheet by remember { mutableStateOf(false) }
+    var showRecordVoiceSheet by remember { mutableStateOf(false) }
 
-    val isSubRoom = activeTab in SUB_ROOM_TABS
+    // Open native sheets when triggered via deep-link / overlay buttons ("cute-pic", "home-voice")
+    LaunchedEffect(pendingNativeAction) {
+        when (pendingNativeAction) {
+            "cute-pic" -> {
+                showSendPicSheet = true
+                onConsumeNativeAction()
+            }
+            "home-voice" -> {
+                showRecordVoiceSheet = true
+                onConsumeNativeAction()
+            }
+        }
+    }
+
+    // Report screen visits to Admin Panel analytics (`settings/stats.lastActiveScreen`)
+    LaunchedEffect(activeTab) {
+        if (!isAdmin) {
+            NativeCloudActions.incrementStatAsync(context, "visit_$activeTab")
+        }
+    }
+
+    val isSubRoom = activeTab in SUB_ROOM_TABS || activeTab.startsWith("custom_tab_")
     val hasActiveTrack = playback.videoId.isNotEmpty()
     val bottomContentInsetDp = if (hasActiveTrack) 144 else 76
 
     // Priority back stack for nested native sheets & modals
-    BackHandler(enabled = showEqualizerModal || showLibrarySheet || showNowPlayingSheet) {
+    BackHandler(
+        enabled = showEqualizerModal ||
+            showLibrarySheet ||
+            showNowPlayingSheet ||
+            showSendPicSheet ||
+            showRecordVoiceSheet
+    ) {
         when {
             showEqualizerModal -> showEqualizerModal = false
             showLibrarySheet -> showLibrarySheet = false
+            showSendPicSheet -> showSendPicSheet = false
+            showRecordVoiceSheet -> showRecordVoiceSheet = false
             showNowPlayingSheet -> showNowPlayingSheet = false
         }
     }
 
     KashishThemedBackground {
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Fixed Top Header (Exact replica of Navbar.tsx)
-            NativeTopNavbar(
-                siteName = site.name,
-                isSubRoom = isSubRoom,
-                isAdmin = isAdmin,
-                onBrandClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSelectTab("home")
-                },
-                onBackToRooms = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSelectTab("rooms")
-                },
-                onCycleTheme = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    NativeThemeStore.cycleTheme(context)
-                },
-                onOpenAdmin = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onOpenAdmin()
-                }
-            )
-
-            // Main Content Viewport + Floating Sticky Mini-Player + Fixed Bottom Nav Bar
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                Crossfade(
-                    targetState = activeTab,
-                    animationSpec = tween(durationMillis = 160),
-                    label = "native_tab_crossfade"
-                ) { tab ->
-                    when (tab) {
-                        "music" -> NativeMusicPlayerScreen(
-                            initialSearchQuery = pendingMusicQuery,
-                            bottomInsetDp = bottomContentInsetDp,
-                            onConsumeInitialQuery = { pendingMusicQuery = "" },
-                            onOpenNowPlaying = { showNowPlayingSheet = true },
-                            onOpenEqualizer = { showEqualizerModal = true },
-                            onOpenLibrary = { showLibrarySheet = true }
-                        )
-
-                        "rooms" -> NativeRoomsScreen(
-                            site = site,
-                            bottomInsetDp = bottomContentInsetDp,
-                            onSelectRoom = { roomId -> onSelectTab(roomId) },
-                            onOpenWebSubRoom = onOpenWebSubRoom,
-                            onPlayMusicQuery = { query ->
-                                pendingMusicQuery = query
-                                onSelectTab("music")
-                            }
-                        )
-
-                        "gallery" -> NativeGalleryScreen(
-                            site = site,
-                            bottomInsetDp = bottomContentInsetDp
-                        )
-
-                        "games" -> NativeGamesScreen(
-                            site = site,
-                            bottomInsetDp = bottomContentInsetDp,
-                            onBack = { onSelectTab("rooms") },
-                            onNavigateTab = onSelectTab,
-                            onPlayMusicQuery = { query ->
-                                pendingMusicQuery = query
-                                onSelectTab("music")
-                            }
-                        )
-
-                        "secret-letter" -> NativeSecretLetterScreen(
-                            site = site,
-                            bottomInsetDp = bottomContentInsetDp
-                        )
-
-                        "name-game" -> NativeNameGameScreen(
-                            site = site,
-                            bottomInsetDp = bottomContentInsetDp
-                        )
-
-                        "theme" -> NativeThemeScreen(
-                            activeThemeId = activeThemeId,
-                            bottomInsetDp = bottomContentInsetDp
-                        )
-
-                        else -> NativeHomeScreen(
-                            site = site,
-                            isAdmin = isAdmin,
-                            bottomInsetDp = bottomContentInsetDp,
-                            onNavigateTab = onSelectTab,
-                            onOpenWebSubRoom = onOpenWebSubRoom,
-                            onPlayMusicQuery = { query ->
-                                pendingMusicQuery = query
-                                onSelectTab("music")
-                            }
-                        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Fixed Top Header (Exact replica of Navbar.tsx)
+                NativeTopNavbar(
+                    siteName = site.name,
+                    isSubRoom = isSubRoom,
+                    isAdmin = isAdmin,
+                    onBrandClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab("home")
+                    },
+                    onBackToRooms = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab("rooms")
+                    },
+                    onCycleTheme = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        NativeThemeStore.cycleTheme(context)
+                    },
+                    onOpenSettings = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectTab("settings")
+                    },
+                    onOpenAdmin = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onOpenAdmin()
                     }
-                }
+                )
 
-                // Bottom Dock: Sticky Mini-Player + Rock-Solid Fixed 3-Icon Bottom Bar
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                ) {
-                    if (hasActiveTrack) {
-                        NativeMiniPlayerBar(
-                            onExpand = { showNowPlayingSheet = true }
-                        )
-                    }
+                // Main Content Viewport + Floating Sticky Mini-Player + Fixed Bottom Nav Bar
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    Crossfade(
+                        targetState = activeTab,
+                        animationSpec = tween(durationMillis = 140),
+                        label = "native_tab_crossfade"
+                    ) { tab ->
+                        when {
+                            tab == "music" -> NativeMusicPlayerScreen(
+                                initialSearchQuery = pendingMusicQuery,
+                                bottomInsetDp = bottomContentInsetDp,
+                                onConsumeInitialQuery = { pendingMusicQuery = "" },
+                                onOpenNowPlaying = { showNowPlayingSheet = true },
+                                onOpenEqualizer = { showEqualizerModal = true },
+                                onOpenLibrary = { showLibrarySheet = true }
+                            )
 
-                    NativeBottomNavBar(
-                        activeTab = activeTab,
-                        onSelectTab = { target ->
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelectTab(target)
+                            tab == "rooms" -> NativeRoomsScreen(
+                                site = site,
+                                bottomInsetDp = bottomContentInsetDp,
+                                onSelectRoom = { roomId -> onSelectTab(roomId) },
+                                onPlayMusicQuery = { query ->
+                                    pendingMusicQuery = query
+                                    onSelectTab("music")
+                                }
+                            )
+
+                            tab == "gallery" -> NativeGalleryScreen(
+                                site = site,
+                                bottomInsetDp = bottomContentInsetDp
+                            )
+
+                            tab == "games" -> NativeGamesScreen(
+                                site = site,
+                                bottomInsetDp = bottomContentInsetDp,
+                                onBack = { onSelectTab("rooms") },
+                                onNavigateTab = onSelectTab,
+                                onPlayMusicQuery = { query ->
+                                    pendingMusicQuery = query
+                                    onSelectTab("music")
+                                }
+                            )
+
+                            tab == "secret-letter" -> NativeSecretLetterScreen(
+                                site = site,
+                                bottomInsetDp = bottomContentInsetDp
+                            )
+
+                            tab == "name-game" -> NativeNameGameScreen(
+                                site = site,
+                                bottomInsetDp = bottomContentInsetDp
+                            )
+
+                            tab == "theme" -> NativeThemeScreen(
+                                activeThemeId = activeThemeId,
+                                bottomInsetDp = bottomContentInsetDp
+                            )
+
+                            tab == "settings" -> NativeSettingsAndNotificationsScreen(
+                                isAdmin = isAdmin,
+                                bottomInsetDp = bottomContentInsetDp,
+                                onNavigateTab = onSelectTab,
+                                onSignOut = onSignOut
+                            )
+
+                            tab.startsWith("custom_tab_") -> NativeCustomTabScreen(
+                                tabId = tab,
+                                site = site,
+                                bottomInsetDp = bottomContentInsetDp,
+                                onNavigateTab = onSelectTab,
+                                onPlayMusicQuery = { query ->
+                                    pendingMusicQuery = query
+                                    onSelectTab("music")
+                                }
+                            )
+
+                            else -> NativeHomeScreen(
+                                site = site,
+                                isAdmin = isAdmin,
+                                bottomInsetDp = bottomContentInsetDp,
+                                onNavigateTab = onSelectTab,
+                                onOpenSendPic = { showSendPicSheet = true },
+                                onOpenRecordVoice = { showRecordVoiceSheet = true },
+                                onPlayMusicQuery = { query ->
+                                    pendingMusicQuery = query
+                                    onSelectTab("music")
+                                }
+                            )
                         }
-                    )
+                    }
+
+                    // Bottom Dock: Sticky Mini-Player + Rock-Solid Fixed 3-Icon Bottom Bar
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                    ) {
+                        if (hasActiveTrack) {
+                            NativeMiniPlayerBar(
+                                onExpand = { showNowPlayingSheet = true }
+                            )
+                        }
+
+                        NativeBottomNavBar(
+                            activeTab = activeTab,
+                            onSelectTab = { target ->
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectTab(target)
+                            }
+                        )
+                    }
                 }
             }
+
+            // Admin-controlled Native Gates (Maintenance / Mandatory APK Update / Force Lock)
+            NativeAdminControlGatesOverlay(
+                site = site,
+                isAdmin = isAdmin
+            )
         }
     }
 
-    // Full-Screen Now Playing Sheet (opaque cover-matched dark gradient)
     if (showNowPlayingSheet) {
         NativeFullNowPlayingSheet(
             onDismiss = { showNowPlayingSheet = false },
@@ -225,17 +287,23 @@ fun NativeMainShell(
         )
     }
 
-    // Studio 3-Band Equalizer Modal
     if (showEqualizerModal) {
         NativeEqualizerModal(onDismiss = { showEqualizerModal = false })
     }
 
-    // Music Library Modal
     if (showLibrarySheet) {
         NativeMusicLibrarySheet(
             onDismiss = { showLibrarySheet = false },
             onOpenNowPlaying = { showNowPlayingSheet = true }
         )
+    }
+
+    if (showSendPicSheet) {
+        NativeSendPicSheet(onDismiss = { showSendPicSheet = false })
+    }
+
+    if (showRecordVoiceSheet) {
+        NativeRecordVoiceSheet(onDismiss = { showRecordVoiceSheet = false })
     }
 }
 
@@ -247,6 +315,7 @@ private fun NativeTopNavbar(
     onBrandClick: () -> Unit,
     onBackToRooms: () -> Unit,
     onCycleTheme: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenAdmin: () -> Unit
 ) {
     val t = LocalKashishTheme.current
@@ -264,7 +333,6 @@ private fun NativeTopNavbar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // Left: Brand Pill + optional "← Rooms" pill
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -292,8 +360,8 @@ private fun NativeTopNavbar(
                     Text(
                         text = "${siteName}'s World",
                         color = t.text,
-                        fontSize = 15.sp,
-                        fontFamily = FontFamily.Serif,
+                        fontSize = 18.sp,
+                        fontFamily = KashishFonts.Script,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -327,11 +395,27 @@ private fun NativeTopNavbar(
                 }
             }
 
-            // Right: Quick Theme Cycle Button + Conditional Admin Shield
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(t.cardSubtle)
+                        .border(1.dp, t.cardBorder, CircleShape)
+                        .clickable(onClick = onOpenSettings),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Notifications,
+                        contentDescription = "Notifications & Settings",
+                        tint = t.text,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
                 Box(
                     modifier = Modifier
                         .size(36.dp)
@@ -370,7 +454,6 @@ private fun NativeTopNavbar(
             }
         }
 
-        // Crisp 1dp hairline divider
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -386,7 +469,7 @@ private fun NativeBottomNavBar(
     onSelectTab: (String) -> Unit
 ) {
     val t = LocalKashishTheme.current
-    val isRoomsSection = activeTab == "rooms" || activeTab in SUB_ROOM_TABS
+    val isRoomsSection = activeTab == "rooms" || activeTab in SUB_ROOM_TABS || activeTab.startsWith("custom_tab_")
 
     Column(
         modifier = Modifier

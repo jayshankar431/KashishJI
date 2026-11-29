@@ -142,8 +142,9 @@ dependencies {
 
     implementation("androidx.annotation:annotation-experimental:1.4.0")
 
-    // Native Media3 ExoPlayer + Disk Cache for zero-stutter background music & hardware Equalizer
+    // Native Media3 ExoPlayer + MediaSessionService + Disk Cache for zero-stutter background music & hardware Equalizer
     implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-session:1.4.1")
     implementation("androidx.media3:media3-datasource:1.4.1")
     implementation("androidx.media3:media3-database:1.4.1")
     implementation("androidx.media3:media3-common:1.4.1")

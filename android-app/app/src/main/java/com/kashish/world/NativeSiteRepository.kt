@@ -1,6 +1,7 @@
 package com.kashish.world
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -9,7 +10,10 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
+@Immutable
 data class NativeDynamicSlotItem(
     val id: String,
     val type: String,
@@ -24,6 +28,7 @@ data class NativeDynamicSlotItem(
     val enabled: Boolean = true
 )
 
+@Immutable
 data class NativeCustomTab(
     val id: String,
     val label: String,
@@ -31,6 +36,7 @@ data class NativeCustomTab(
     val emoji: String
 )
 
+@Immutable
 data class NativeAppFeatures(
     val games: Boolean = true,
     val galleryUpload: Boolean = true,
@@ -39,12 +45,14 @@ data class NativeAppFeatures(
     val voiceNote: Boolean = true
 )
 
+@Immutable
 data class NativeNameMeaning(
     val char: String,
     val title: String,
     val desc: String
 )
 
+@Immutable
 data class NativeSiteConfig(
     val name: String = "Kashish",
     val birthday: String = "2006-11-11",
@@ -53,6 +61,19 @@ data class NativeSiteConfig(
     val lockPhotoUrl: String = "",
     val passwordHint: String = "Hint: Today's date in MMYYDD format",
     val callPhoneNumber: String = "9817905531",
+    val cloudinaryCloudName: String = "dsfcu9y1h",
+    val cloudinaryUploadPreset: String = "",
+    val cloudinaryGalleryFolder: String = "kashish-memories",
+    val maintenanceMode: Boolean = false,
+    val maintenanceMessage: String = "Currently updating your special world. Please check back soon or install the latest update below!",
+    val maintenanceLinkUrl: String = "",
+    val maintenanceLinkLabel: String = "Download Updated App 💖",
+    val forceLock: Boolean = false,
+    val apkUpdateRequired: Boolean = false,
+    val apkLatestVersion: String = "3.2.0",
+    val apkDownloadUrl: String = "https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk",
+    val apkUpdateTitle: String = "New Update Available for Kashishhh 💖",
+    val apkUpdateNotes: String = "A smoother, faster version of your app is ready! Tap below to download & install.",
     val features: NativeAppFeatures = NativeAppFeatures(),
     val dynamicSlots: Map<String, List<NativeDynamicSlotItem>> = emptyMap(),
     val customTabs: List<NativeCustomTab> = emptyList(),
@@ -85,6 +106,7 @@ object NativeSiteRepository {
     private const val PROJECT_ID = "kashishji"
 
     private val ioExecutor = Executors.newSingleThreadExecutor()
+    private var liveSyncScheduler: ScheduledExecutorService? = null
     private val _siteConfig = MutableStateFlow(NativeSiteConfig())
     val siteConfig: StateFlow<NativeSiteConfig> = _siteConfig.asStateFlow()
 
@@ -96,8 +118,29 @@ object NativeSiteRepository {
         if (!initialized) {
             initialized = true
             loadCachedSync(appCtx)
+            startLiveForegroundSync(appCtx)
         }
         refreshFromFirestoreAsync(appCtx)
+    }
+
+    @Synchronized
+    private fun startLiveForegroundSync(appCtx: Context) {
+        if (liveSyncScheduler != null) return
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        liveSyncScheduler = scheduler
+        // Sync Admin Panel config/toggles every 20s only while the app is in foreground
+        scheduler.scheduleWithFixedDelay(
+            {
+                try {
+                    if (!NativeMusicPlayerEngine.isAppInBackground) {
+                        refreshFromFirestoreAsync(appCtx)
+                    }
+                } catch (_: Exception) {}
+            },
+            20L,
+            20L,
+            TimeUnit.SECONDS
+        )
     }
 
     private fun loadCachedSync(context: Context) {
@@ -121,7 +164,6 @@ object NativeSiteRepository {
                 if (contentFields == null && settingsFields == null) return@execute
 
                 val merged = JSONObject()
-                // Start from existing cached JSON so partial updates preserve fields
                 try {
                     val existing = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .getString(KEY_CONFIG_JSON, null)
@@ -157,7 +199,11 @@ object NativeSiteRepository {
                     }
                 } catch (_: Exception) {}
 
-                _siteConfig.value = parseMergedConfigJson(merged)
+                val parsedConfig = parseMergedConfigJson(merged)
+                _siteConfig.value = parsedConfig
+                if (parsedConfig.callPhoneNumber.isNotBlank()) {
+                    CallAndOverlayHelper.saveCachedPhoneNumber(appCtx, parsedConfig.callPhoneNumber)
+                }
             } catch (_: Exception) {}
         }
     }
@@ -317,6 +363,9 @@ object NativeSiteRepository {
             }
         }
 
+        val rawPreset = obj.optString("cloudinaryUploadPreset", "").trim()
+        val cleanPreset = if (rawPreset == "Unsigned Upload Preset Name") "" else rawPreset
+
         return NativeSiteConfig(
             name = obj.optString("name", "Kashish").ifBlank { "Kashish" },
             birthday = obj.optString("birthday", "2006-11-11").ifBlank { "2006-11-11" },
@@ -334,6 +383,28 @@ object NativeSiteRepository {
                 "Hint: Today's date in MMYYDD format"
             ).ifBlank { "Hint: Today's date in MMYYDD format" },
             callPhoneNumber = obj.optString("callPhoneNumber", "9817905531").ifBlank { "9817905531" },
+            cloudinaryCloudName = obj.optString("cloudinaryCloudName", "dsfcu9y1h").ifBlank { "dsfcu9y1h" },
+            cloudinaryUploadPreset = cleanPreset,
+            cloudinaryGalleryFolder = obj.optString("cloudinaryGalleryFolder", "kashish-memories").ifBlank { "kashish-memories" },
+            maintenanceMode = obj.optBoolean("maintenanceMode", false),
+            maintenanceMessage = obj.optString(
+                "maintenanceMessage",
+                "Currently updating your special world. Please check back soon or install the latest update below!"
+            ).ifBlank { "Currently updating your special world. Please check back soon!" },
+            maintenanceLinkUrl = obj.optString("maintenanceLinkUrl", ""),
+            maintenanceLinkLabel = obj.optString("maintenanceLinkLabel", "Download Updated App 💖").ifBlank { "Download Updated App 💖" },
+            forceLock = obj.optBoolean("forceLock", false),
+            apkUpdateRequired = obj.optBoolean("apkUpdateRequired", false),
+            apkLatestVersion = obj.optString("apkLatestVersion", "3.2.0").ifBlank { "3.2.0" },
+            apkDownloadUrl = obj.optString(
+                "apkDownloadUrl",
+                "https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk"
+            ).ifBlank { "https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk" },
+            apkUpdateTitle = obj.optString("apkUpdateTitle", "New Update Available for Kashishhh 💖").ifBlank { "New Update Available 💖" },
+            apkUpdateNotes = obj.optString(
+                "apkUpdateNotes",
+                "A smoother, faster version of your app is ready! Tap below to download & install."
+            ).ifBlank { "A new version of your app is ready!" },
             features = features,
             dynamicSlots = slotsMap,
             customTabs = tabs,

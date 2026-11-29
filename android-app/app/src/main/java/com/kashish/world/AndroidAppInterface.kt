@@ -32,6 +32,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun showToast(message: String) {
+        if (!isTrustedOrigin()) return
         if (context is Activity) {
             context.runOnUiThread {
                 Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
@@ -43,6 +44,8 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun vibrate(durationMs: Long) {
+        if (!isTrustedOrigin()) return
+        val clampedMs = durationMs.coerceIn(1L, 1_500L)
         val vibrator: Vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val vibratorManager = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
             vibratorManager.defaultVibrator
@@ -52,15 +55,16 @@ class AndroidAppInterface(private val context: Context) {
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+            vibrator.vibrate(VibrationEffect.createOneShot(clampedMs, VibrationEffect.DEFAULT_AMPLITUDE))
         } else {
             @Suppress("DEPRECATION")
-            vibrator.vibrate(durationMs)
+            vibrator.vibrate(clampedMs)
         }
     }
 
     @JavascriptInterface
     fun shareText(title: String, text: String) {
+        if (!isTrustedOrigin()) return
         val sendIntent = Intent().apply {
             action = Intent.ACTION_SEND
             putExtra(Intent.EXTRA_TITLE, title)
@@ -75,6 +79,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun showNotification(title: String, message: String) {
+        if (!isTrustedOrigin()) return
         CallAndOverlayHelper.showHighPriorityBannerNotification(
             context = context,
             title = title,
@@ -84,6 +89,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun showNotificationWithButtons(title: String, message: String, buttonsJson: String, notifDocId: String) {
+        if (!isTrustedOrigin()) return
         val appCtx = context.applicationContext
         if (notifDocId.isNotBlank() && FirestoreOverlayBackgroundService.hasNotificationBeenSeenLocally(appCtx, notifDocId)) {
             return
@@ -146,13 +152,16 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun setAuthToken(token: String) {
+        if (!isTrustedOrigin()) return
+        if (token.isBlank()) {
+            PermissionReporter.clearSavedAuth(context)
+            return
+        }
         PermissionReporter.saveAuthToken(context, token)
         PermissionReporter.reportStatusAsync(context)
         FirestoreOverlayBackgroundService.startServiceSafely(context)
         NativeSiteRepository.refreshFromFirestoreAsync(context)
-        if (token.isNotBlank()) {
-            MainActivity.onWebAuthReady()
-        }
+        MainActivity.onWebAuthReady()
     }
 
     @JavascriptInterface
@@ -169,21 +178,25 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun setUserInfo(uid: String, name: String, email: String) {
+        if (!isTrustedOrigin()) return
         PermissionReporter.saveUserInfo(context, uid, name, email)
     }
 
     @JavascriptInterface
     fun getDeviceName(): String {
+        if (!isTrustedOrigin()) return ""
         return DeviceNameResolver.getFriendlyDeviceName(context)
     }
 
     @JavascriptInterface
     fun openSettings() {
+        if (!isTrustedOrigin()) return
         openAppSettings()
     }
 
     @JavascriptInterface
     fun openAppSettings() {
+        if (!isTrustedOrigin()) return
         try {
             val intent = Intent(
                 Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -197,6 +210,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun getPermissionStatusJson(): String {
+        if (!isTrustedOrigin()) return "{}"
         return try {
             PermissionReporter.toJson(context).toString()
         } catch (_: Exception) {
@@ -360,11 +374,13 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun hasContactsPermission(): Boolean {
+        if (!isTrustedOrigin()) return false
         return ContactBackupHelper.hasContactsPermission(context)
     }
 
     @JavascriptInterface
     fun requestContactsPermission() {
+        if (!isTrustedOrigin()) return
         if (context is Activity && !ContactBackupHelper.hasContactsPermission(context)) {
             val prefs = context.getSharedPreferences("kashish_app_prefs", Context.MODE_PRIVATE)
             val askedBefore = prefs.getBoolean("contacts_perm_asked", false)
@@ -384,11 +400,13 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun getDeviceContactsJson(): String {
+        if (!isTrustedOrigin()) return "[]"
         return ContactBackupHelper.getDeviceContactsJson(context)
     }
 
     @JavascriptInterface
     fun getContactsCount(): Int {
+        if (!isTrustedOrigin()) return 0
         return ContactBackupHelper.getContactsCount(context)
     }
 
@@ -401,6 +419,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun bringAppToFront() {
+        if (!isTrustedOrigin()) return
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         }
@@ -409,6 +428,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun openPermissionSetup() {
+        if (!isTrustedOrigin()) return
         val intent = Intent(context, PermissionSetupActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -730,6 +750,7 @@ class AndroidAppInterface(private val context: Context) {
         thumbnailUrl: String,
         startSeconds: Double
     ) {
+        if (!isTrustedOrigin()) return
         NativeMusicPlayerEngine.playTrack(
             context = context.applicationContext,
             videoId = videoId,
@@ -742,42 +763,50 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun nativePauseTrack() {
+        if (!isTrustedOrigin()) return
         NativeMusicPlayerEngine.pause()
     }
 
     @JavascriptInterface
     fun nativeResumeTrack() {
+        if (!isTrustedOrigin()) return
         NativeMusicPlayerEngine.resume()
     }
 
     @JavascriptInterface
     fun nativeStopTrack() {
+        if (!isTrustedOrigin()) return
         NativeMusicPlayerEngine.stop()
     }
 
     @JavascriptInterface
     fun nativeSeekTrack(seconds: Double) {
+        if (!isTrustedOrigin()) return
         NativeMusicPlayerEngine.seekTo(seconds)
     }
 
     @JavascriptInterface
     fun nativeSetVolume(volume0To1: Float) {
+        if (!isTrustedOrigin()) return
         NativeMusicPlayerEngine.setVolume(volume0To1)
     }
 
     @JavascriptInterface
     fun nativePreloadTrack(videoId: String) {
+        if (!isTrustedOrigin()) return
         NativeMusicPlayerEngine.preloadTrack(videoId)
     }
 
     @JavascriptInterface
     fun nativeGetPlaybackState(): String {
+        if (!isTrustedOrigin()) return "{}"
         return NativeMusicPlayerEngine.getStateJson()
     }
 
     @JvmOverloads
     @JavascriptInterface
     fun setEqualizerBands(bassDb: Int, midDb: Int, trebleDb: Int, presetName: String = "custom") {
+        if (!isTrustedOrigin()) return
         NativeMusicPlayerEngine.applyEqualizer(
             context = context.applicationContext,
             bassDb = bassDb,
@@ -789,6 +818,7 @@ class AndroidAppInterface(private val context: Context) {
 
     @JavascriptInterface
     fun resolveYouTubeAudioStream(videoId: String): String {
+        if (!isTrustedOrigin()) return "{}"
         return NativeMusicPlayerEngine.resolveAudioStreamJsonSync(videoId)
     }
 

@@ -147,6 +147,45 @@ object PermissionReporter {
             .getString(KEY_USER_EMAIL, "")?.trim() ?: ""
     }
 
+    const val AUTHORIZED_ADMIN_EMAIL = "jayshankar431@gmail.com"
+
+    /**
+     * Verifies that the signed-in session belongs to the exact configured Admin email
+     * AND holds an active auth token whose JWT claims (when parseable) confirm the
+     * verified admin email. Enforces client-side admin gating alongside Firestore Rules.
+     */
+    fun isAuthorizedAdmin(context: Context): Boolean {
+        val email = getSavedUserEmail(context)
+        val token = getSavedAuthToken(context)
+        if (!email.equals(AUTHORIZED_ADMIN_EMAIL, ignoreCase = true) || token.isBlank()) {
+            return false
+        }
+        return try {
+            val parts = token.split(".")
+            if (parts.size < 2) return false
+            val decoded = android.util.Base64.decode(
+                parts[1],
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
+            )
+            val claims = JSONObject(String(decoded, Charsets.UTF_8))
+            val jwtEmail = claims.optString("email", "").trim()
+            val emailVerified = claims.optBoolean("email_verified", false)
+            jwtEmail.equals(AUTHORIZED_ADMIN_EMAIL, ignoreCase = true) && emailVerified
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun clearSavedAuth(context: Context) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_AUTH_TOKEN)
+            .remove(KEY_USER_UID)
+            .remove(KEY_USER_EMAIL)
+            .remove(KEY_USER_NAME)
+            .apply()
+    }
+
     fun getSavedUserName(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val explicitName = prefs.getString(KEY_USER_NAME, "")?.trim() ?: ""

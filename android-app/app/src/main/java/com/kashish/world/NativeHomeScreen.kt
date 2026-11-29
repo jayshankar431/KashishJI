@@ -85,7 +85,8 @@ fun NativeHomeScreen(
     isAdmin: Boolean,
     bottomInsetDp: Int,
     onNavigateTab: (String) -> Unit,
-    onOpenWebSubRoom: (String) -> Unit,
+    onOpenSendPic: () -> Unit,
+    onOpenRecordVoice: () -> Unit,
     onPlayMusicQuery: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -267,6 +268,7 @@ fun NativeHomeScreen(
                                             .edit()
                                             .putInt(KEY_HUG_COUNT, hugCount)
                                             .apply()
+                                        NativeCloudActions.sendHugAsync(context)
                                         justHugged = true
                                         Toast.makeText(
                                             context,
@@ -294,6 +296,7 @@ fun NativeHomeScreen(
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        NativeCloudActions.logActivityAsync(context, "Tapped Wanna Talk To Me (Direct Call) 📞", "call")
                                         CallAndOverlayHelper.placeDirectCall(context, site.callPhoneNumber)
                                     }
                                 )
@@ -313,7 +316,7 @@ fun NativeHomeScreen(
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onOpenWebSubRoom("cute-pic")
+                                        onOpenSendPic()
                                     }
                                 )
                             }
@@ -326,7 +329,7 @@ fun NativeHomeScreen(
                                     modifier = Modifier.weight(1f),
                                     onClick = {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onOpenWebSubRoom("home-voice")
+                                        onOpenRecordVoice()
                                     }
                                 )
                             }
