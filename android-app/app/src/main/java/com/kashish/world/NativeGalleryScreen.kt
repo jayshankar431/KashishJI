@@ -61,41 +61,105 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 @Immutable
 data class NativeGalleryItem(
     val id: String,
     val url: String,
-    val caption: String
+    val caption: String,
+    val createdAtMs: Long = 0L,
+    val isCurated: Boolean = false
+)
+
+private val DEFAULT_CURATED_GALLERY = listOf(
+    NativeGalleryItem(
+        id = "curated-1",
+        url = "https://res.cloudinary.com/dsfcu9y1h/image/upload/v1791174014/Dreamy_Monochrome_Romance_with_Hearts_cie0p4.png",
+        caption = "Dreamy romance bathed in infinite hearts ✨",
+        isCurated = true
+    ),
+    NativeGalleryItem(
+        id = "curated-2",
+        url = "https://res.cloudinary.com/dsfcu9y1h/image/upload/v1790940725/Golden_Gaze_in_a_Neon_Circle_hztvx3.png",
+        caption = "Golden gaze that lights up my whole universe 🌙",
+        isCurated = true
+    ),
+    NativeGalleryItem(
+        id = "curated-3",
+        url = "https://res.cloudinary.com/dsfcu9y1h/image/upload/v1791190420/Kashish_Silver_Calligraphy_with_Hearts_d0gbuz.png",
+        caption = "Kashish — the most poetic name in the world 💖",
+        isCurated = true
+    ),
+    NativeGalleryItem(
+        id = "curated-4",
+        url = "https://res.cloudinary.com/dsfcu9y1h/image/upload/v1791191256/Royal_Purple_Eye_Portrait_Icon_vbflga.png",
+        caption = "Eyes holding safe harbors and quiet grace 👑",
+        isCurated = true
+    )
 )
 
 @Composable
 fun NativeGalleryScreen(
     site: NativeSiteConfig,
-    bottomInsetDp: Int
+    bottomInsetDp: Int,
+    onNavigateTab: (String) -> Unit = {},
+    onPlayMusicQuery: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val t = LocalKashishTheme.current
 
-    var items by remember { mutableStateOf(loadCachedGallery(context)) }
+    var remoteItems by remember { mutableStateOf(loadCachedGallery(context)) }
     var isLoading by remember { mutableStateOf(false) }
     var selectedPhoto by remember { mutableStateOf<NativeGalleryItem?>(null) }
+
+    val displayItems = remember(remoteItems, site.hideDefaultGallery) {
+        val seen = HashSet<String>()
+        val out = ArrayList<NativeGalleryItem>(remoteItems.size + 4)
+        remoteItems.forEach { item ->
+            if (item.url.isNotBlank() && seen.add(item.url)) {
+                out.add(item)
+            }
+        }
+        if (!site.hideDefaultGallery) {
+            DEFAULT_CURATED_GALLERY.forEach { curated ->
+                if (seen.add(curated.url)) {
+                    out.add(curated)
+                }
+            }
+        }
+        out
+    }
 
     fun refreshGallery() {
         scope.launch {
             isLoading = true
-            val fetched = withContext(Dispatchers.IO) { fetchFirestoreMedia(context) }
+            val fetched = withContext(Dispatchers.IO) {
+                val fsItems = fetchFirestoreMedia(context)
+                val cldItems = fetchCloudinaryFolderMedia(
+                    cloudName = site.cloudinaryCloudName,
+                    folder = site.cloudinaryGalleryFolder
+                )
+                val seen = HashSet<String>()
+                buildList {
+                    fsItems.forEach { if (seen.add(it.url)) add(it) }
+                    cldItems.forEach { if (seen.add(it.url)) add(it) }
+                }
+            }
             if (fetched.isNotEmpty()) {
-                items = fetched
+                remoteItems = fetched
             }
             isLoading = false
         }
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(site.cloudinaryCloudName, site.cloudinaryGalleryFolder) {
         refreshGallery()
     }
+
+    val topSlots = site.dynamicSlots["gallery_top"].orEmpty()
+    val bottomSlots = site.dynamicSlots["gallery_bottom"].orEmpty()
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
@@ -145,7 +209,7 @@ fun NativeGalleryScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (items.isNotEmpty()) "${items.size} cherished moments" else "Tap refresh to sync memories",
+                            text = if (displayItems.isNotEmpty()) "${displayItems.size} cherished moments" else "Tap refresh to sync memories",
                             color = t.textSoft,
                             fontSize = 12.sp
                         )
@@ -168,7 +232,13 @@ fun NativeGalleryScreen(
             }
         }
 
-        if (isLoading && items.isEmpty()) {
+        if (topSlots.isNotEmpty()) {
+            item(key = "gallery_top_slots", span = { GridItemSpan(2) }) {
+                NativeDynamicSlotList(topSlots, onNavigateTab, onPlayMusicQuery)
+            }
+        }
+
+        if (isLoading && displayItems.isEmpty()) {
             item(key = "gallery_loading", span = { GridItemSpan(2) }) {
                 Box(
                     modifier = Modifier
@@ -179,14 +249,14 @@ fun NativeGalleryScreen(
                     CircularProgressIndicator(color = t.accent)
                 }
             }
-        } else if (items.isEmpty()) {
+        } else if (displayItems.isEmpty()) {
             item(key = "gallery_empty", span = { GridItemSpan(2) }) {
                 KashishSurfaceCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp)
                 ) {
                     Text(
-                        text = "No photos synced yet. Upload from Admin Panel & tap Refresh ✨",
+                        text = "No photos synced yet. Upload from Admin Panel or Send Pic & tap Refresh ✨",
                         color = t.textSoft,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center,
@@ -197,7 +267,8 @@ fun NativeGalleryScreen(
                 }
             }
         } else {
-            items(items, key = { it.id }, contentType = { "gallery_photo" }) { photo ->
+            items(displayItems, key = { it.id }, contentType = { "gallery_photo" }) { photo ->
+                val resolvedModel = rememberResolvedImageModel(photo.url)
                 KashishSurfaceCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -205,15 +276,28 @@ fun NativeGalleryScreen(
                     shape = RoundedCornerShape(18.dp)
                 ) {
                     Column {
-                        AsyncImage(
-                            model = photo.url,
-                            contentDescription = photo.caption,
-                            contentScale = ContentScale.Crop,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .background(t.cardSubtle)
-                        )
+                                .background(t.cardSubtle),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (resolvedModel != null) {
+                                AsyncImage(
+                                    model = resolvedModel,
+                                    contentDescription = photo.caption,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                CircularProgressIndicator(
+                                    color = t.accent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
                         if (photo.caption.isNotBlank()) {
                             Text(
                                 text = photo.caption,
@@ -229,9 +313,16 @@ fun NativeGalleryScreen(
                 }
             }
         }
+
+        if (bottomSlots.isNotEmpty()) {
+            item(key = "gallery_bottom_slots", span = { GridItemSpan(2) }) {
+                NativeDynamicSlotList(bottomSlots, onNavigateTab, onPlayMusicQuery)
+            }
+        }
     }
 
     selectedPhoto?.let { photo ->
+        val resolvedLightbox = rememberResolvedImageModel(photo.url)
         Dialog(
             onDismissRequest = { selectedPhoto = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -242,14 +333,16 @@ fun NativeGalleryScreen(
                     .background(Color(0xF5050409))
                     .clickable { selectedPhoto = null }
             ) {
-                AsyncImage(
-                    model = photo.url,
-                    contentDescription = photo.caption,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp)
-                )
+                if (resolvedLightbox != null) {
+                    AsyncImage(
+                        model = resolvedLightbox,
+                        contentDescription = photo.caption,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                    )
+                }
                 IconButton(
                     onClick = { selectedPhoto = null },
                     modifier = Modifier
@@ -277,6 +370,13 @@ fun NativeGalleryScreen(
     }
 }
 
+private fun isSupportedGalleryUrl(url: String): Boolean {
+    return url.startsWith("http://", ignoreCase = true) ||
+        url.startsWith("https://", ignoreCase = true) ||
+        url.startsWith("firestore-chunked://", ignoreCase = true) ||
+        url.startsWith("data:image/", ignoreCase = true)
+}
+
 private fun loadCachedGallery(context: Context): List<NativeGalleryItem> {
     return try {
         val raw = context.getSharedPreferences("kashish_native_gallery_cache", Context.MODE_PRIVATE)
@@ -286,8 +386,15 @@ private fun loadCachedGallery(context: Context): List<NativeGalleryItem> {
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
             val url = o.optString("url", "")
-            if (url.startsWith("http")) {
-                out.add(NativeGalleryItem(o.optString("id", "$i"), url, o.optString("caption", "")))
+            if (isSupportedGalleryUrl(url)) {
+                out.add(
+                    NativeGalleryItem(
+                        id = o.optString("id", "$i"),
+                        url = url,
+                        caption = o.optString("caption", ""),
+                        createdAtMs = o.optLong("createdAtMs", 0L)
+                    )
+                )
             }
         }
         out
@@ -296,41 +403,107 @@ private fun loadCachedGallery(context: Context): List<NativeGalleryItem> {
     }
 }
 
-private fun fetchFirestoreMedia(context: Context): List<NativeGalleryItem> {
+private fun fetchFirestoreMedia(
+    context: Context,
+    retriedAfterRefresh: Boolean = false
+): List<NativeGalleryItem> {
     var conn: HttpURLConnection? = null
     return try {
-        val token = PermissionReporter.getSavedAuthToken(context)
+        val token = PermissionReporter.getFreshAuthTokenSync(context, forceRefresh = retriedAfterRefresh)
         if (token.isBlank()) return emptyList()
-        val url = URL("https://firestore.googleapis.com/v1/projects/kashishji/databases/(default)/documents/media?pageSize=100")
+        val url = URL("https://firestore.googleapis.com/v1/projects/kashishji/databases/(default)/documents/media?pageSize=120")
         conn = (url.openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             connectTimeout = 8000
             readTimeout = 8000
             setRequestProperty("Authorization", "Bearer $token")
         }
-        if (conn.responseCode !in 200..299) return emptyList()
+        val code = conn.responseCode
+        if ((code == 401 || code == 403) && !retriedAfterRefresh) {
+            conn.disconnect()
+            return fetchFirestoreMedia(context, retriedAfterRefresh = true)
+        }
+        if (code !in 200..299) return emptyList()
         val body = conn.inputStream.bufferedReader().use { it.readText() }
         val docs = JSONObject(body).optJSONArray("documents") ?: return emptyList()
         val out = mutableListOf<NativeGalleryItem>()
-        val cacheArr = JSONArray()
         for (i in 0 until docs.length()) {
             val doc = docs.optJSONObject(i) ?: continue
             val fields = doc.optJSONObject("fields") ?: continue
-            val mediaUrl = fields.optJSONObject("url")?.optString("stringValue", "") ?: ""
-            if (!mediaUrl.startsWith("http")) continue
-            val caption = fields.optJSONObject("caption")?.optString("stringValue", "") ?: ""
+            val isChunk = fields.optJSONObject("isChunk")?.optBoolean("booleanValue", false) ?: false
+            if (isChunk) continue
+            val type = fields.optJSONObject("type")?.optString("stringValue", "").orEmpty().lowercase()
+            if (type == "audio" || type == "voice") continue
+            val category = fields.optJSONObject("category")?.optString("stringValue", "").orEmpty()
+            if (category.isNotBlank() &&
+                !category.equals("Gallery", ignoreCase = true) &&
+                !category.equals("Uploads From Her", ignoreCase = true)
+            ) {
+                continue
+            }
+            val mediaUrl = fields.optJSONObject("url")?.optString("stringValue", "").orEmpty().trim()
+            if (!isSupportedGalleryUrl(mediaUrl)) continue
+            val caption = fields.optJSONObject("name")?.optString("stringValue", "").orEmpty()
+                .ifBlank { fields.optJSONObject("caption")?.optString("stringValue", "").orEmpty() }
+                .ifBlank { "Memory" }
+            val createdAtMs = fields.optJSONObject("createdAt")?.optString("integerValue", "0")?.toLongOrNull() ?: 0L
             val id = doc.optString("name", "").substringAfterLast('/').ifBlank { "m_$i" }
-            out.add(NativeGalleryItem(id, mediaUrl, caption))
+            out.add(NativeGalleryItem(id = id, url = mediaUrl, caption = caption, createdAtMs = createdAtMs))
+        }
+        val sorted = out.sortedByDescending { it.createdAtMs }
+        val cacheArr = JSONArray()
+        sorted.forEach { item ->
             cacheArr.put(JSONObject().apply {
-                put("id", id)
-                put("url", mediaUrl)
-                put("caption", caption)
+                put("id", item.id)
+                put("url", item.url)
+                put("caption", item.caption)
+                put("createdAtMs", item.createdAtMs)
             })
         }
         context.getSharedPreferences("kashish_native_gallery_cache", Context.MODE_PRIVATE)
             .edit()
             .putString("items_json", cacheArr.toString())
             .apply()
+        sorted
+    } catch (_: Exception) {
+        emptyList()
+    } finally {
+        try { conn?.disconnect() } catch (_: Exception) {}
+    }
+}
+
+private fun fetchCloudinaryFolderMedia(
+    cloudName: String,
+    folder: String
+): List<NativeGalleryItem> {
+    val cleanCloud = cloudName.trim()
+    val cleanFolder = folder.trim().trim('/')
+    if (cleanCloud.isEmpty() || cleanFolder.isEmpty()) return emptyList()
+    var conn: HttpURLConnection? = null
+    return try {
+        val listUrl = URL(
+            "https://res.cloudinary.com/${URLEncoder.encode(cleanCloud, "UTF-8")}/image/list/${URLEncoder.encode(cleanFolder, "UTF-8")}.json"
+        )
+        conn = (listUrl.openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 6000
+            readTimeout = 6000
+        }
+        if (conn.responseCode !in 200..299) return emptyList()
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        val resources = JSONObject(body).optJSONArray("resources") ?: return emptyList()
+        val out = mutableListOf<NativeGalleryItem>()
+        for (i in 0 until resources.length()) {
+            val r = resources.optJSONObject(i) ?: continue
+            val publicId = r.optString("public_id", "").trim()
+            if (publicId.isEmpty()) continue
+            val format = r.optString("format", "jpg").ifBlank { "jpg" }
+            val ver = r.optString("version", "").let { if (it.isNotBlank()) "v$it/" else "" }
+            val imageUrl = "https://res.cloudinary.com/$cleanCloud/image/upload/$ver$publicId.$format"
+            val customCaption = r.optJSONObject("context")?.optJSONObject("custom")?.optString("caption", "").orEmpty()
+            val caption = customCaption.ifBlank { "Sweet memory of Kashish 💖" }
+            out.add(NativeGalleryItem(id = "cld_$publicId", url = imageUrl, caption = caption))
+        }
         out
     } catch (_: Exception) {
         emptyList()

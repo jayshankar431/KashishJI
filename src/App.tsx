@@ -23,6 +23,9 @@ import {
   syncContactsToCloud,
   saveCurrentUserIdentity,
   getFriendlyDeviceName,
+  ensureBridgeMessageRelay,
+  postToAndroidBridge,
+  subscribeAndroidBridgeMessages,
 } from './androidBridge';
 import { Heart, Home, Music, LayoutGrid, Download, RefreshCw, CheckCircle2, Sparkles, ShieldCheck } from 'lucide-react';
 import { DynamicSlot } from './components/DynamicSlot';
@@ -560,15 +563,85 @@ export default function App() {
   }, []);
 
   const handleOpenThemeModal = useCallback(() => setIsThemeModalOpen(true), []);
-  const handleOpenAdmin = useCallback(() => {
-    if (auth.currentUser?.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase()) return;
-    setIsAdminOpen(true);
+  const closeAdminPanel = useCallback(() => {
+    setIsAdminOpen(false);
+    if (typeof window !== 'undefined') {
+      if (window.location.hash === '#admin') {
+        try {
+          const cleanUrl = `${window.location.pathname}${window.location.search}`;
+          window.history.replaceState(null, '', cleanUrl);
+        } catch {}
+      }
+      if (isNativeApp()) {
+        const sent = postToAndroidBridge('CLOSE_ADMIN_PANEL');
+        if (!sent) {
+          try {
+            window.AndroidApp?.returnToNativeShell?.();
+          } catch {}
+        }
+      }
+    }
   }, []);
+
+  const handleOpenAdmin = useCallback(() => {
+    const email = auth.currentUser?.email?.toLowerCase();
+    if (email && email !== ADMIN_EMAIL.toLowerCase()) return;
+    if (!email && !isNativeApp()) return;
+    setIsAdminOpen(true);
+    if (isNativeApp()) {
+      postToAndroidBridge('ADMIN_PANEL_OPENED');
+    }
+  }, []);
+
+  useEffect(() => {
+    const syncAdminHash = () => {
+      if (typeof window === 'undefined' || window.location.hash !== '#admin') return;
+      const email = authUser?.email?.toLowerCase();
+      if (email === ADMIN_EMAIL.toLowerCase() || (!email && isNativeApp())) {
+        setIsAdminOpen(true);
+      }
+    };
+    syncAdminHash();
+    window.addEventListener('hashchange', syncAdminHash);
+    return () => window.removeEventListener('hashchange', syncAdminHash);
+  }, [authUser?.email]);
 
   useEffect(() => {
     const onNativeOpenAdmin = () => handleOpenAdmin();
     window.addEventListener('kashish-open-admin', onNativeOpenAdmin);
-    return () => window.removeEventListener('kashish-open-admin', onNativeOpenAdmin);
+
+    ensureBridgeMessageRelay();
+    if (isNativeApp()) {
+      postToAndroidBridge('WEB_APP_READY');
+    }
+
+    const unsubBridge = subscribeAndroidBridgeMessages((msg) => {
+      if (msg.type === 'OPEN_ADMIN_PANEL') {
+        const currentEmail = auth.currentUser?.email?.toLowerCase();
+        if (!currentEmail || currentEmail === ADMIN_EMAIL.toLowerCase()) {
+          setIsAdminOpen(true);
+          postToAndroidBridge('ADMIN_PANEL_OPENED');
+        }
+      } else if (msg.type === 'CLOSE_ADMIN_PANEL') {
+        setIsAdminOpen(false);
+      } else if (msg.type === 'NATIVE_THEME_CHANGED') {
+        const nextTheme = String(msg.payload?.themeId || '').trim() as AppThemeId;
+        if (
+          nextTheme === 'default' ||
+          nextTheme === 'liquid-glass' ||
+          nextTheme === 'glass' ||
+          nextTheme === 'light' ||
+          nextTheme === 'pastel'
+        ) {
+          setAppTheme(nextTheme);
+        }
+      }
+    });
+
+    return () => {
+      window.removeEventListener('kashish-open-admin', onNativeOpenAdmin);
+      unsubBridge();
+    };
   }, [handleOpenAdmin]);
 
   const handleLockAgain = useCallback(async () => {
@@ -666,7 +739,7 @@ export default function App() {
         if (typeof window.__kashishConsumeAdminBack === 'function' && window.__kashishConsumeAdminBack()) {
           return true;
         }
-        setIsAdminOpen(false);
+        closeAdminPanel();
         return true;
       }
       if (isThemeModalOpenRef.current) {
@@ -726,7 +799,7 @@ export default function App() {
           window.history.pushState({ tab: activeTabRef.current, isUnlocked: true }, '', `#${activeTabRef.current}`);
           return;
         }
-        setIsAdminOpen(false);
+        closeAdminPanel();
         window.history.pushState({ tab: activeTabRef.current, isUnlocked: true }, '', `#${activeTabRef.current}`);
         return;
       }
@@ -751,42 +824,87 @@ export default function App() {
       handleTabSelectRef.current(targetTab, false, 'back');
     };
 
-    // Native-feeling left-edge swipe-right gesture for mobile/WebView liquid swipe-back
+    // Velocity-based left-edge swipe-right gesture for mobile/WebView navigation:
+    // allows quick flicks to navigate back smoothly while aborting immediately during vertical scrolling.
     let edgeStartX: number | null = null;
     let edgeStartY: number | null = null;
     let edgeStartTime = 0;
+    let edgeSamples: Array<{ x: number; t: number }> = [];
+
+    const resetEdgeSwipe = () => {
+      edgeStartX = null;
+      edgeStartY = null;
+      edgeStartTime = 0;
+      edgeSamples = [];
+    };
 
     const handleEdgeTouchStart = (e: TouchEvent) => {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1) {
+        resetEdgeSwipe();
+        return;
+      }
       const t = e.touches[0];
-      // Trigger strictly from the far-left edge (0..20px) and ignore inputs/range sliders/horizontal scrollers
-      if (t.clientX <= 20) {
+      // Trigger strictly from the far-left edge (0..22px) and ignore inputs/range sliders/horizontal scrollers
+      if (t.clientX <= 22) {
         const targetEl = e.target as HTMLElement | null;
         if (
           targetEl &&
-          (targetEl.closest('input, textarea, select, [data-no-edge-swipe], .no-scrollbar') !== null)
+          targetEl.closest('input, textarea, select, [data-no-edge-swipe], .no-scrollbar') !== null
         ) {
-          edgeStartX = null;
+          resetEdgeSwipe();
           return;
         }
+        const now = performance.now();
         edgeStartX = t.clientX;
         edgeStartY = t.clientY;
-        edgeStartTime = Date.now();
+        edgeStartTime = now;
+        edgeSamples = [{ x: t.clientX, t: now }];
       } else {
-        edgeStartX = null;
+        resetEdgeSwipe();
+      }
+    };
+
+    const handleEdgeTouchMove = (e: TouchEvent) => {
+      if (edgeStartX === null || edgeStartY === null || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - edgeStartX;
+      const absDy = Math.abs(t.clientY - edgeStartY);
+      const now = performance.now();
+
+      // Abort immediately if the user is performing standard vertical scrolling (or leftward drag)
+      if (dx < -8 || (absDy > 20 && absDy > Math.max(10, dx) * 1.15)) {
+        resetEdgeSwipe();
+        return;
+      }
+
+      edgeSamples.push({ x: t.clientX, t: now });
+      const cutoff = now - 115;
+      while (edgeSamples.length > 2 && edgeSamples[0].t < cutoff) {
+        edgeSamples.shift();
       }
     };
 
     const handleEdgeTouchEnd = (e: TouchEvent) => {
-      if (edgeStartX === null || edgeStartY === null || e.changedTouches.length === 0) return;
+      if (edgeStartX === null || edgeStartY === null || e.changedTouches.length === 0) {
+        resetEdgeSwipe();
+        return;
+      }
       const t = e.changedTouches[0];
+      const now = performance.now();
       const dx = t.clientX - edgeStartX;
       const dy = Math.abs(t.clientY - edgeStartY);
-      const elapsed = Date.now() - edgeStartTime;
-      edgeStartX = null;
-      edgeStartY = null;
+      const elapsed = now - edgeStartTime;
 
-      if (dx >= 76 && dy < 44 && dx > dy * 2 && elapsed < 550) {
+      const anchor = edgeSamples[0] || { x: edgeStartX, t: edgeStartTime };
+      const dt = Math.max(12, now - anchor.t);
+      const velocityX = (t.clientX - anchor.x) / dt; // px/ms
+
+      resetEdgeSwipe();
+
+      const isFastFlick = dx >= 38 && velocityX >= 0.42 && dx > dy * 1.5 && elapsed < 420;
+      const isFullDrag = dx >= 84 && dy < 48 && dx > dy * 1.8 && elapsed < 750;
+
+      if (isFastFlick || isFullDrag) {
         if (consumeGlobalBack()) {
           triggerHaptic(18);
         }
@@ -795,14 +913,18 @@ export default function App() {
 
     window.addEventListener('popstate', handlePopState);
     window.addEventListener('touchstart', handleEdgeTouchStart, { passive: true });
+    window.addEventListener('touchmove', handleEdgeTouchMove, { passive: true });
     window.addEventListener('touchend', handleEdgeTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', resetEdgeSwipe, { passive: true });
     return () => {
       delete (window as any).__kashishConsumeBack;
       window.removeEventListener('popstate', handlePopState);
       window.removeEventListener('touchstart', handleEdgeTouchStart);
+      window.removeEventListener('touchmove', handleEdgeTouchMove);
       window.removeEventListener('touchend', handleEdgeTouchEnd);
+      window.removeEventListener('touchcancel', resetEdgeSwipe);
     };
-  }, []);
+  }, [closeAdminPanel]);
 
   // Digital Hug Action: Increments hug count and saves
   const handleSendHug = useCallback(() => {
@@ -1575,15 +1697,17 @@ export default function App() {
         />
       )}
 
-      {/* Full-Screen Kashish Control Center (owner email only on Web & APK, lazy-loaded & mounted only when open) */}
-      {authUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() && isAdminOpen && (
-        <Suspense fallback={<SectionSuspenseFallback />}>
-          <AdminPanel
-            isOpen={isAdminOpen}
-            onClose={() => setIsAdminOpen(false)}
-          />
-        </Suspense>
-      )}
+      {/* Full-Screen Kashish Control Center (owner email on Web & APK, lazy-loaded & mounted only when open) */}
+      {isAdminOpen &&
+        (authUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() ||
+          (!authUser && isNativeApp() && approvalStatus !== 'loading')) && (
+          <Suspense fallback={<SectionSuspenseFallback />}>
+            <AdminPanel
+              isOpen={isAdminOpen}
+              onClose={closeAdminPanel}
+            />
+          </Suspense>
+        )}
     </div>
   );
 }

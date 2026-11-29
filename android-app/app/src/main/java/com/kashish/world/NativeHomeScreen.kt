@@ -105,6 +105,7 @@ fun NativeHomeScreen(
     val hugScale = remember { Animatable(1f) }
 
     val heroImageUrl = site.lockPhotoUrl.ifBlank { HERO_BANNER_URL }
+    val resolvedHeroImage = rememberResolvedImageModel(heroImageUrl) ?: heroImageUrl
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -138,7 +139,7 @@ fun NativeHomeScreen(
                             .clickable { showHeroLightbox = true }
                     ) {
                         AsyncImage(
-                            model = heroImageUrl,
+                            model = resolvedHeroImage,
                             contentDescription = "${site.name}'s Sanctuary",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
@@ -240,6 +241,52 @@ fun NativeHomeScreen(
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 6.dp)
                     )
+
+                    if (site.favouriteSong.isNotBlank() || site.favouriteColour.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (site.favouriteSong.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(t.cardSubtle)
+                                        .border(1.dp, t.cardBorder, RoundedCornerShape(999.dp))
+                                        .clickable { onPlayMusicQuery(site.favouriteSong) }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "♪ ${site.favouriteSong}",
+                                        color = t.accent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (site.favouriteColour.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(t.cardSubtle)
+                                        .border(1.dp, t.cardBorder, RoundedCornerShape(999.dp))
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = "🎨 ${site.favouriteColour}",
+                                        color = t.textSoft,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(18.dp))
 
@@ -366,11 +413,18 @@ fun NativeHomeScreen(
             )
         }
 
-        // Dynamic slots: home_before_rooms & home_bottom
+        // Dynamic slots: home_before_rooms, home_after_rooms & home_bottom
         val beforeRoomsSlots = site.dynamicSlots["home_before_rooms"].orEmpty()
         if (beforeRoomsSlots.isNotEmpty()) {
             item(key = "slot_home_before_rooms") {
                 NativeDynamicSlotList(beforeRoomsSlots, onNavigateTab, onPlayMusicQuery)
+            }
+        }
+
+        val afterRoomsSlots = site.dynamicSlots["home_after_rooms"].orEmpty()
+        if (afterRoomsSlots.isNotEmpty()) {
+            item(key = "slot_home_after_rooms") {
+                NativeDynamicSlotList(afterRoomsSlots, onNavigateTab, onPlayMusicQuery)
             }
         }
 
@@ -394,7 +448,7 @@ fun NativeHomeScreen(
                     .clickable { showHeroLightbox = false }
             ) {
                 AsyncImage(
-                    model = heroImageUrl,
+                    model = resolvedHeroImage,
                     contentDescription = "${site.name} Photo",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier

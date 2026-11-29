@@ -733,6 +733,7 @@ class AndroidAppInterface(private val context: Context) {
             put("artCacheMb", Math.round(LocalBundleAssetInterceptor.getArtCacheSizeMb(appCtx) * 10.0) / 10.0)
             put("apiCacheMb", Math.round(NativeMediaDataService.getApiCacheSizeMb(appCtx) * 10.0) / 10.0)
             put("bundledFrontend", LocalBundleAssetInterceptor.hasBundledFrontend(appCtx))
+            put("hasAdminPanelBundle", LocalBundleAssetInterceptor.hasAdminPanelBundle(appCtx))
         }.toString()
     }
 
@@ -740,6 +741,12 @@ class AndroidAppInterface(private val context: Context) {
     fun clearNativeCaches() {
         if (!isTrustedOrigin()) return
         NativeMediaDataService.clearAllNativeCaches(context.applicationContext)
+    }
+
+    @JavascriptInterface
+    fun postMessage(messageJson: String) {
+        if (!isTrustedOrigin()) return
+        MainActivity.handleBridgeMessageFromWeb(messageJson)
     }
 }
 

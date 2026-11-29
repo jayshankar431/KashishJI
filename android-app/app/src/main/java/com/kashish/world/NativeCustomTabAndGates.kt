@@ -53,8 +53,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.util.Calendar
-import java.util.TimeZone
 
 /**
  * 100% Native Jetpack Compose renderer for any Admin-created Custom Tab (`custom_tab_<id>`).
@@ -408,20 +406,27 @@ private fun NativeForceLockGate(
     var code by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
 
-    val expectedCode = remember {
-        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
-        val mm = (cal.get(Calendar.MONTH) + 1).toString().padStart(2, '0')
-        val yy = (cal.get(Calendar.YEAR) % 100).toString().padStart(2, '0')
-        val dd = cal.get(Calendar.DAY_OF_MONTH).toString().padStart(2, '0')
-        "$mm$yy$dd"
-    }
+    val validDateCodes = remember { getValidDatePasscodes() }
+    val activeHint = site.entryLockHint.ifBlank { site.passwordHint }
+    val placeholderText = site.entryPlaceholder.ifBlank { "Enter unlock code" }
 
     fun verify() {
         val clean = code.trim()
-        if (clean == expectedCode || clean.equals(site.name, ignoreCase = true)) {
+        val normalized = clean.lowercase().replace(Regex("[\\s\\-_]+"), "")
+        val expectedHash = site.entryLockHash.trim().lowercase()
+        val hashMatched = expectedHash.isNotEmpty() &&
+            (computeSha256Hex(clean) == expectedHash || computeSha256Hex(normalized) == expectedHash)
+        val passwordMatched = site.entryPassword.isNotBlank() &&
+            clean.equals(site.entryPassword.trim(), ignoreCase = true)
+
+        if (normalized in validDateCodes ||
+            clean.equals(site.name, ignoreCase = true) ||
+            passwordMatched ||
+            hashMatched
+        ) {
             onUnlocked()
         } else {
-            error = "Incorrect unlock code. ${site.passwordHint}"
+            error = "Incorrect unlock code. $activeHint"
         }
     }
 
@@ -469,9 +474,9 @@ private fun NativeForceLockGate(
                     OutlinedTextField(
                         value = code,
                         onValueChange = { code = it; error = "" },
-                        placeholder = { Text("Enter unlock code", color = t.textSoft.copy(alpha = 0.65f)) },
+                        placeholder = { Text(placeholderText, color = t.textSoft.copy(alpha = 0.65f)) },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { verify() }),
                         shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(

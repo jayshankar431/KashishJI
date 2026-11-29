@@ -2,10 +2,13 @@ package com.kashish.world
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,9 +80,13 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontFamily
@@ -1140,17 +1147,56 @@ fun NativeMiniPlayerBar(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
     val t = LocalKashishTheme.current
     val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
     if (playback.videoId.isEmpty()) return
+
+    val dragOffsetPx = remember(playback.videoId) { Animatable(0f) }
+    val dismissThresholdPx = remember(density) { with(density) { 28.dp.toPx() } }
+    val maxSlidePx = remember(density) { with(density) { 88.dp.toPx() } }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 4.dp)
+            .graphicsLayer {
+                val y = dragOffsetPx.value.coerceAtLeast(0f)
+                translationY = y
+                alpha = (1f - (y / maxSlidePx) * 0.72f).coerceIn(0.25f, 1f)
+            }
             .clip(RoundedCornerShape(18.dp))
             .background(t.ytmSheetBg)
             .border(1.dp, t.ytmBorder, RoundedCornerShape(18.dp))
+            .pointerInput(playback.videoId) {
+                val velocityTracker = VelocityTracker()
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        velocityTracker.resetTracking()
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        val next = (dragOffsetPx.value + dragAmount).coerceIn(0f, maxSlidePx)
+                        scope.launch { dragOffsetPx.snapTo(next) }
+                    },
+                    onDragEnd = {
+                        val vy = velocityTracker.calculateVelocity().y
+                        val currentY = dragOffsetPx.value
+                        if (currentY >= dismissThresholdPx || (currentY >= dismissThresholdPx * 0.45f && vy >= 380f)) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            NativeMusicPlayerEngine.stopAndClear(context)
+                        } else {
+                            scope.launch { dragOffsetPx.animateTo(0f, spring()) }
+                        }
+                    },
+                    onDragCancel = {
+                        scope.launch { dragOffsetPx.animateTo(0f, spring()) }
+                    }
+                )
+            }
             .clickable(onClick = onExpand)
     ) {
         Row(
@@ -1288,52 +1334,100 @@ fun NativeFullNowPlayingSheet(
         coverAmbientPalette(playback.videoId)
     }
 
+    val density = LocalDensity.current
+    val sheetScope = rememberCoroutineScope()
+    val sheetDragOffsetPx = remember { Animatable(0f) }
+    val sheetDismissThresholdPx = remember(density) { with(density) { 88.dp.toPx() } }
+    val sheetMaxDragPx = remember(density) { with(density) { 360.dp.toPx() } }
+
+    fun attachSwipeDownGesture(mod: Modifier): Modifier = mod.pointerInput(activeBottomTab) {
+        val velocityTracker = VelocityTracker()
+        detectVerticalDragGestures(
+            onDragStart = { velocityTracker.resetTracking() },
+            onVerticalDrag = { change, dragAmount ->
+                change.consume()
+                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                val next = (sheetDragOffsetPx.value + dragAmount).coerceIn(0f, sheetMaxDragPx)
+                sheetScope.launch { sheetDragOffsetPx.snapTo(next) }
+            },
+            onDragEnd = {
+                val vy = velocityTracker.calculateVelocity().y
+                val cur = sheetDragOffsetPx.value
+                if (cur >= sheetDismissThresholdPx || (cur >= sheetDismissThresholdPx * 0.4f && vy >= 520f)) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onDismiss()
+                } else {
+                    sheetScope.launch { sheetDragOffsetPx.animateTo(0f, spring()) }
+                }
+            },
+            onDragCancel = {
+                sheetScope.launch { sheetDragOffsetPx.animateTo(0f, spring()) }
+            }
+        )
+    }
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .drawWithCache {
-                    val baseGrad = Brush.verticalGradient(
-                        colors = listOf(ambientTop, ambientMid, Color(0xFF07060B))
-                    )
-                    val glowGrad = Brush.radialGradient(
-                        colors = listOf(ambientTop.copy(alpha = 0.65f), Color.Transparent),
-                        center = Offset(size.width * 0.5f, size.height * 0.24f),
-                        radius = size.width * 0.9f
-                    )
-                    onDrawBehind {
-                        drawRect(baseGrad)
-                        drawRect(glowGrad)
-                    }
-                }
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 10.dp)
-        ) {
-            // Top Sheet Bar
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = "Minimize",
-                        tint = Color.White,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-                Text(
-                    text = "NOW PLAYING",
-                    color = Color(0xB8FFFFFF),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.4.sp
+        val baseModifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                translationY = sheetDragOffsetPx.value.coerceAtLeast(0f)
+            }
+            .drawWithCache {
+                val baseGrad = Brush.verticalGradient(
+                    colors = listOf(ambientTop, ambientMid, Color(0xFF07060B))
                 )
+                val glowGrad = Brush.radialGradient(
+                    colors = listOf(ambientTop.copy(alpha = 0.65f), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.24f),
+                    radius = size.width * 0.9f
+                )
+                onDrawBehind {
+                    drawRect(baseGrad)
+                    drawRect(glowGrad)
+                }
+            }
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+
+        Column(
+            modifier = if (activeBottomTab == "player") attachSwipeDownGesture(baseModifier) else baseModifier
+        ) {
+            // Top Sheet Grab Handle + Header (always supports swipe down even inside Up Next / Lyrics)
+            Column(
+                modifier = attachSwipeDownGesture(Modifier.fillMaxWidth()),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 2.dp, bottom = 4.dp)
+                        .size(width = 40.dp, height = 4.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x55FFFFFF))
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = "Minimize",
+                            tint = Color.White,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                    Text(
+                        text = "NOW PLAYING",
+                        color = Color(0xB8FFFFFF),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.4.sp
+                    )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { showSleepTimerSheet = true }) {
                         Icon(
@@ -1352,6 +1446,7 @@ fun NativeFullNowPlayingSheet(
                         )
                     }
                 }
+            }
             }
 
             if (activeBottomTab == "player") {

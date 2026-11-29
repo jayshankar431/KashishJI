@@ -588,7 +588,7 @@ async function searchViaPipedMusicSongsOnly(
           tracks.push({
             videoId,
             title: sanitizeSongTitle(rawTitle),
-            artist: sanitizeSongArtist(item.uploaderName || 'YouTube Music Artist'),
+            artist: sanitizeSongArtist(item.uploaderName || 'Music Artist'),
             thumbnail: normalizeSquareThumbnail(item.thumbnail, videoId),
             durationText: formatDuration(durSec),
             durationSeconds: durSec,
@@ -1598,7 +1598,7 @@ async function fetchPipedCategoryFallback(
           id,
           category: filter,
           title,
-          subtitle: subParts.join(' • ') || (filter === 'artists' ? 'Artist' : 'YouTube Music'),
+          subtitle: subParts.join(' • ') || (filter === 'artists' ? 'Artist' : 'Melodies'),
           thumbnail: String(item?.thumbnail || (vid ? `https://i.ytimg.com/vi/${vid}/hqdefault.jpg` : '')),
           videoId: vid || undefined,
           browseId: browseId || undefined,

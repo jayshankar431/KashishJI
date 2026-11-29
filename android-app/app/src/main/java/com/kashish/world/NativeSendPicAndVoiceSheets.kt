@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -95,12 +96,16 @@ import java.io.File
  */
 @Composable
 fun NativeSendPicSheet(
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onNavigateTab: (String) -> Unit = {},
+    onPlayMusicQuery: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
     val t = LocalKashishTheme.current
+    val site by NativeSiteRepository.siteConfig.collectAsState()
+    val cutePicBottomSlots = site.dynamicSlots["cute_pic_bottom"].orEmpty()
 
     var selectedUri by remember { mutableStateOf<Uri?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -382,6 +387,20 @@ fun NativeSendPicSheet(
                             text = if (isUploading) "Sending..." else "Send Photo Now 💖",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (cutePicBottomSlots.isNotEmpty()) {
+                        NativeDynamicSlotList(
+                            items = cutePicBottomSlots,
+                            onNavigateTab = { target ->
+                                onDismiss()
+                                onNavigateTab(target)
+                            },
+                            onPlayMusicQuery = { q ->
+                                onDismiss()
+                                onPlayMusicQuery(q)
+                            }
                         )
                     }
                 }

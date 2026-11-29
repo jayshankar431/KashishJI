@@ -1212,7 +1212,7 @@ async function fetchTrackLyrics(
     ]
       .filter(Boolean)
       .join('\n'),
-    source: 'YouTube Music Studio Metadata',
+    source: 'Melodies Studio Metadata',
   };
   lyricsCache.set(track.videoId, fallbackResult);
   return fallbackResult;
@@ -2207,6 +2207,33 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
   const [showVideoViewport, setShowVideoViewport] = useState<boolean>(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [isMiniExpanded, setIsMiniExpanded] = useState<boolean>(false);
+  const [isMiniPlayerDismissed, setIsMiniPlayerDismissed] = useState<boolean>(false);
+  const [nowPlayingDragY, setNowPlayingDragY] = useState<number>(0);
+  const [isNowPlayingDragging, setIsNowPlayingDragging] = useState<boolean>(false);
+  const [miniDragY, setMiniDragY] = useState<number>(0);
+  const [isMiniDragging, setIsMiniDragging] = useState<boolean>(false);
+
+  const nowPlayingSwipeRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    lastY: number;
+    startT: number;
+    lastT: number;
+    vy: number;
+  }>({ active: false, startX: 0, startY: 0, lastY: 0, startT: 0, lastT: 0, vy: 0 });
+
+  const miniSwipeRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    lastY: number;
+    startT: number;
+    lastT: number;
+    vy: number;
+    moved: boolean;
+  }>({ active: false, startX: 0, startY: 0, lastY: 0, startT: 0, lastT: 0, vy: 0, moved: false });
+  const miniSwipeSuppressClickUntilRef = useRef<number>(0);
 
   const [repeatMode, setRepeatMode] = useState<'off' | 'one' | 'all'>(() => {
     if (typeof window === 'undefined') return 'off';
@@ -3018,6 +3045,38 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       applyMediaMetadata(currentTrackRef.current, false);
     }
   }, [applyMediaMetadata]);
+
+  const stopPlaybackAndDismissMiniPlayer = useCallback(() => {
+    pausePlayback();
+    if (hasNativeExoPlayer()) {
+      try {
+        window.AndroidApp?.nativeStopTrack?.();
+      } catch {}
+    }
+    const nativeAudio = getTopLevelNativeAudioElement();
+    if (nativeAudio) {
+      try {
+        nativeAudio.pause();
+        nativeAudio.removeAttribute('src');
+        nativeAudio.load();
+      } catch {}
+    }
+    if (playerRef.current && isPlayerReadyRef.current) {
+      try {
+        playerRef.current.stopVideo?.();
+      } catch {}
+    }
+    if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.playbackState = 'none';
+      } catch {}
+    }
+    setIsNowPlayingOpen(false);
+    setIsMiniPlayerDismissed(true);
+    setMiniDragY(0);
+    setIsMiniDragging(false);
+    triggerHaptic(18);
+  }, [pausePlayback]);
 
   // Listen for voice-recording start or external audio blocks so music pauses cleanly
   useEffect(() => {
@@ -3845,6 +3904,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       }
 
       const resolvedPlayableId = getKnownPlayableVideoId(unifiedTrack.videoId);
+      setIsMiniPlayerDismissed(false);
 
       // If tapping the exact song that is already active/paused in Native ExoPlayer, toggle play/pause immediately
       if (
@@ -3954,6 +4014,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
   const resumePlayback = useCallback(() => {
     const cur = currentTrackRef.current;
     if (!cur) return;
+    setIsMiniPlayerDismissed(false);
     lastPlayInitiatedAtRef.current = performance.now();
     userWantPlayingRef.current = true;
     nativeNotifiedPlayingKeyRef.current = null;
@@ -6666,8 +6727,65 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
           </main>
         )}
 
-        {/* ==================== 3. YOUTUBE MUSIC / APPLE MUSIC UNIFIED FULL-SCREEN EXPANDED PLAYER ==================== */}
+        {/* ==================== 3. DARLING MUSIC UNIFIED FULL-SCREEN EXPANDED PLAYER ==================== */}
         <div
+          onTouchStart={(e) => {
+            if (!isMelodiesPage || !isNowPlayingOpen || e.touches.length !== 1) return;
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('input[type="range"], [data-no-swipe-down]')) return;
+            const scrollHost = target?.closest('.overflow-y-auto, [data-vertical-scroll]') as HTMLElement | null;
+            if (scrollHost && scrollHost.scrollTop > 4) return;
+            const t = e.touches[0];
+            const now = performance.now();
+            nowPlayingSwipeRef.current = {
+              active: true,
+              startX: t.clientX,
+              startY: t.clientY,
+              lastY: t.clientY,
+              startT: now,
+              lastT: now,
+              vy: 0,
+            };
+          }}
+          onTouchMove={(e) => {
+            const st = nowPlayingSwipeRef.current;
+            if (!st.active || e.touches.length !== 1) return;
+            const t = e.touches[0];
+            const dy = t.clientY - st.startY;
+            const dx = Math.abs(t.clientX - st.startX);
+            if (!isNowPlayingDragging && (dy < -10 || (dx > 22 && dx > Math.max(8, dy) * 1.15))) {
+              st.active = false;
+              setNowPlayingDragY(0);
+              setIsNowPlayingDragging(false);
+              return;
+            }
+            if (dy > 6 && dy > dx * 1.15) {
+              const now = performance.now();
+              const dt = Math.max(8, now - st.lastT);
+              st.vy = (t.clientY - st.lastY) / dt;
+              st.lastY = t.clientY;
+              st.lastT = now;
+              setIsNowPlayingDragging(true);
+              setNowPlayingDragY(Math.min(260, dy * 0.85));
+            }
+          }}
+          onTouchEnd={() => {
+            const st = nowPlayingSwipeRef.current;
+            const finalDy = nowPlayingDragY;
+            const finalVy = st.vy;
+            st.active = false;
+            setIsNowPlayingDragging(false);
+            setNowPlayingDragY(0);
+            if (finalDy >= 85 || (finalDy >= 36 && finalVy >= 0.42)) {
+              triggerHaptic(14);
+              setIsNowPlayingOpen(false);
+            }
+          }}
+          onTouchCancel={() => {
+            nowPlayingSwipeRef.current.active = false;
+            setIsNowPlayingDragging(false);
+            setNowPlayingDragY(0);
+          }}
           style={
             isMelodiesPage && isNowPlayingOpen
               ? {
@@ -6675,6 +6793,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                   backgroundColor: '#07060b',
                   backgroundImage: dynamicNowPlayingDarkGradient,
                   color: '#f8fafc',
+                  transform: nowPlayingDragY > 0 ? `translate3d(0, ${nowPlayingDragY}px, 0)` : undefined,
+                  transition: isNowPlayingDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }
               : undefined
           }
@@ -7494,16 +7614,82 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       </div>
 
       {/* ==================== 4. OPAQUE DARK-GRADIENT MINI-PLAYER BAR ==================== */}
-      {isMelodiesPage && !isNowPlayingOpen && (
+      {isMelodiesPage && !isNowPlayingOpen && !isMiniPlayerDismissed && (
         <footer
-          onClick={() => setIsNowPlayingOpen(true)}
+          onTouchStart={(e) => {
+            if (e.touches.length !== 1) return;
+            const target = e.target as HTMLElement | null;
+            if (target?.closest('input[type="range"]')) return;
+            const t = e.touches[0];
+            const now = performance.now();
+            miniSwipeRef.current = {
+              active: true,
+              startX: t.clientX,
+              startY: t.clientY,
+              lastY: t.clientY,
+              startT: now,
+              lastT: now,
+              vy: 0,
+              moved: false,
+            };
+          }}
+          onTouchMove={(e) => {
+            const st = miniSwipeRef.current;
+            if (!st.active || e.touches.length !== 1) return;
+            const t = e.touches[0];
+            const dy = t.clientY - st.startY;
+            const dx = Math.abs(t.clientX - st.startX);
+            if (!st.moved && (dy < -8 || (dx > 18 && dx > Math.max(6, dy)))) {
+              st.active = false;
+              setIsMiniDragging(false);
+              setMiniDragY(0);
+              return;
+            }
+            if (dy > 5 && dy > dx) {
+              const now = performance.now();
+              const dt = Math.max(8, now - st.lastT);
+              st.vy = (t.clientY - st.lastY) / dt;
+              st.lastY = t.clientY;
+              st.lastT = now;
+              st.moved = true;
+              setIsMiniDragging(true);
+              setMiniDragY(Math.min(84, dy));
+            }
+          }}
+          onTouchEnd={() => {
+            const st = miniSwipeRef.current;
+            const finalDy = miniDragY;
+            const finalVy = st.vy;
+            const wasMoved = st.moved;
+            st.active = false;
+            setIsMiniDragging(false);
+            setMiniDragY(0);
+            if (wasMoved) {
+              miniSwipeSuppressClickUntilRef.current = performance.now() + 260;
+            }
+            if (finalDy >= 26 || (finalDy >= 14 && finalVy >= 0.28)) {
+              stopPlaybackAndDismissMiniPlayer();
+            }
+          }}
+          onTouchCancel={() => {
+            miniSwipeRef.current.active = false;
+            setIsMiniDragging(false);
+            setMiniDragY(0);
+          }}
+          onClick={() => {
+            if (performance.now() < miniSwipeSuppressClickUntilRef.current) return;
+            setIsNowPlayingOpen(true);
+          }}
           style={{
             backgroundColor: '#13101d',
             backgroundImage: dynamicMiniPlayerDarkGradient,
             borderColor: 'rgba(255,255,255,0.14)',
             color: '#f8fafc',
+            transform: miniDragY > 0 ? `translate3d(0, ${miniDragY}px, 0)` : undefined,
+            opacity: miniDragY > 0 ? Math.max(0.28, 1 - miniDragY / 72) : undefined,
+            transition: isMiniDragging ? 'none' : 'transform 180ms ease-out, opacity 180ms ease-out',
           }}
-          className="ytm-mini-opaque relative h-14 sm:h-16 mx-2 mb-1 sm:mx-3 sm:mb-1.5 rounded-2xl border shadow-lg px-3 sm:px-4 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 z-40 cursor-pointer transition-all duration-200 ease-out overflow-hidden"
+          className="ytm-mini-opaque relative h-14 sm:h-16 mx-2 mb-1 sm:mx-3 sm:mb-1.5 rounded-2xl border shadow-lg px-3 sm:px-4 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 z-40 cursor-pointer overflow-hidden"
         >
           {/* Thin Subtle Progress Bar at the Top Edge of the Mini-Player Pill */}
           <PlayerProgressBar

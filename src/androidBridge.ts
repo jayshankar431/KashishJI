@@ -113,11 +113,20 @@ export interface AndroidAppBridge {
   setNativePref?: (key: string, value: string) => void;
   getNativeCacheStatsJson?: () => string;
   clearNativeCaches?: () => void;
+  returnToNativeShell?: () => void;
+  syncNativeTheme?: (themeId: string) => void;
+  postMessage?: (messageJson: string) => void;
 }
 
 declare global {
   interface Window {
     AndroidApp?: AndroidAppBridge;
+    KashishNativeBridge?: {
+      postMessage: (message: string) => void;
+      addEventListener?: (type: 'message', listener: (event: MessageEvent) => void) => void;
+      removeEventListener?: (type: 'message', listener: (event: MessageEvent) => void) => void;
+      onmessage?: ((event: MessageEvent) => void) | null;
+    };
     isNativeApp?: boolean;
     __KASHISH_PERMISSIONS__?: any;
     __triggerAutoContactsSync?: () => void;
@@ -2287,6 +2296,308 @@ export async function fetchNativeLyricsAsync(
     return null;
   }
 }
+
+// ============================================================================
+// Bi-Directional postMessage Bridge (AdminPanel / WebView <-> Native Android)
+// ============================================================================
+
+export const ANDROID_BRIDGE_NATIVE_SOURCE = 'kashish-android-native';
+export const ANDROID_BRIDGE_WEB_SOURCE = 'kashish-web-admin';
+
+export interface AndroidBridgeMessage {
+  source: typeof ANDROID_BRIDGE_NATIVE_SOURCE;
+  type: string;
+  requestId?: string;
+  timestamp?: number;
+  payload?: Record<string, any>;
+}
+
+export interface AndroidNativeBridgeState {
+  isNativeApp: boolean;
+  isAuthorizedAdmin: boolean;
+  adminEmail?: string;
+  appVersion: string;
+  appVersionCode: number;
+  deviceName: string;
+  activeTheme: string;
+  activeNativeTab: string;
+  bundledFrontend: boolean;
+  hasAdminPanelBundle: boolean;
+  audioCacheMb: number;
+  artCacheMb: number;
+  apiCacheMb: number;
+  permissions?: Record<string, any>;
+  bridgeTransport?: 'web-message-listener' | 'js-interface' | 'web';
+}
+
+type BridgeMessageSubscriber = (msg: AndroidBridgeMessage) => void;
+
+const bridgeSubscribers = new Set<BridgeMessageSubscriber>();
+const pendingBridgeRequests = new Map<
+  string,
+  {
+    resolve: (payload: Record<string, any>) => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }
+>();
+let bridgeRequestCounter = 0;
+let bridgeRelayInstalled = false;
+let nativeBridgePortAttached = false;
+let latestNativeBridgeState: AndroidNativeBridgeState | null = null;
+
+function parseNativeBridgeEnvelope(raw: unknown): AndroidBridgeMessage | null {
+  let obj: any = raw;
+  if (typeof raw === 'string') {
+    try {
+      obj = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!obj || typeof obj !== 'object') return null;
+  if (obj.source !== ANDROID_BRIDGE_NATIVE_SOURCE || typeof obj.type !== 'string') {
+    return null;
+  }
+  return {
+    source: ANDROID_BRIDGE_NATIVE_SOURCE,
+    type: obj.type,
+    requestId: typeof obj.requestId === 'string' && obj.requestId ? obj.requestId : undefined,
+    timestamp: typeof obj.timestamp === 'number' ? obj.timestamp : Date.now(),
+    payload: obj.payload && typeof obj.payload === 'object' ? obj.payload : {},
+  };
+}
+
+function handleIncomingNativeBridgeEnvelope(msg: AndroidBridgeMessage) {
+  const payload = msg.payload || {};
+
+  if (msg.type === 'NATIVE_STATE' || msg.type === 'OPEN_ADMIN_PANEL' || msg.type === 'NATIVE_CACHES_CLEARED') {
+    const stats = payload;
+    if (stats.appVersion || typeof stats.isNativeApp === 'boolean') {
+      latestNativeBridgeState = {
+        isNativeApp: Boolean(stats.isNativeApp ?? true),
+        isAuthorizedAdmin: Boolean(stats.isAuthorizedAdmin),
+        adminEmail: typeof stats.adminEmail === 'string' ? stats.adminEmail : undefined,
+        appVersion: String(stats.appVersion || getInstalledAppVersion()),
+        appVersionCode: Number(stats.appVersionCode || getInstalledAppVersionCode()),
+        deviceName: String(stats.deviceName || getFriendlyDeviceName()),
+        activeTheme: String(stats.activeTheme || 'default'),
+        activeNativeTab: String(stats.activeNativeTab || 'home'),
+        bundledFrontend: Boolean(stats.bundledFrontend),
+        hasAdminPanelBundle: Boolean(stats.hasAdminPanelBundle),
+        audioCacheMb: Number(stats.audioCacheMb || 0),
+        artCacheMb: Number(stats.artCacheMb || 0),
+        apiCacheMb: Number(stats.apiCacheMb || 0),
+        permissions:
+          stats.permissions && typeof stats.permissions === 'object'
+            ? stats.permissions
+            : typeof window !== 'undefined'
+              ? window.__KASHISH_PERMISSIONS__
+              : undefined,
+        bridgeTransport:
+          typeof window !== 'undefined' && window.KashishNativeBridge
+            ? 'web-message-listener'
+            : typeof window !== 'undefined' && window.AndroidApp
+              ? 'js-interface'
+              : 'web',
+      };
+    }
+    if (stats.permissions && typeof stats.permissions === 'object' && typeof window !== 'undefined') {
+      window.__KASHISH_PERMISSIONS__ = stats.permissions;
+    }
+  }
+
+  if (msg.type === 'PERMISSIONS_UPDATED' && typeof window !== 'undefined') {
+    window.__KASHISH_PERMISSIONS__ = payload;
+  }
+
+  if (msg.requestId) {
+    const pending = pendingBridgeRequests.get(msg.requestId);
+    if (pending) {
+      pendingBridgeRequests.delete(msg.requestId);
+      clearTimeout(pending.timer);
+      pending.resolve(payload);
+    }
+  }
+
+  bridgeSubscribers.forEach((cb) => {
+    try {
+      cb(msg);
+    } catch {}
+  });
+}
+
+export function ensureBridgeMessageRelay(): void {
+  if (typeof window === 'undefined') return;
+
+  if (!bridgeRelayInstalled) {
+    bridgeRelayInstalled = true;
+    window.addEventListener('message', (event: MessageEvent) => {
+      if (event.source && event.source !== window) return;
+      const parsed = parseNativeBridgeEnvelope(event.data);
+      if (!parsed) return;
+      handleIncomingNativeBridgeEnvelope(parsed);
+    });
+  }
+
+  if (!nativeBridgePortAttached && window.KashishNativeBridge) {
+    nativeBridgePortAttached = true;
+    const forwardToWindowPostMessage = (event: MessageEvent) => {
+      const parsed = parseNativeBridgeEnvelope(event?.data);
+      if (!parsed) return;
+      try {
+        const targetOrigin =
+          window.location.origin && window.location.origin !== 'null'
+            ? window.location.origin
+            : '*';
+        window.postMessage(parsed, targetOrigin);
+      } catch {
+        handleIncomingNativeBridgeEnvelope(parsed);
+      }
+    };
+
+    try {
+      if (typeof window.KashishNativeBridge.addEventListener === 'function') {
+        window.KashishNativeBridge.addEventListener('message', forwardToWindowPostMessage);
+      } else {
+        window.KashishNativeBridge.onmessage = forwardToWindowPostMessage;
+      }
+    } catch {}
+  }
+}
+
+export function hasBiDirectionalPostMessageBridge(): boolean {
+  if (typeof window === 'undefined') return false;
+  return (
+    typeof window.KashishNativeBridge?.postMessage === 'function' ||
+    typeof window.AndroidApp?.postMessage === 'function'
+  );
+}
+
+export function postToAndroidBridge(
+  type: string,
+  payload?: Record<string, unknown>,
+  requestId?: string
+): boolean {
+  if (typeof window === 'undefined') return false;
+  ensureBridgeMessageRelay();
+
+  const envelope = JSON.stringify({
+    source: ANDROID_BRIDGE_WEB_SOURCE,
+    type,
+    requestId: requestId || undefined,
+    timestamp: Date.now(),
+    payload: payload || {},
+  });
+
+  try {
+    if (typeof window.KashishNativeBridge?.postMessage === 'function') {
+      window.KashishNativeBridge.postMessage(envelope);
+      return true;
+    }
+  } catch {}
+
+  try {
+    if (typeof window.AndroidApp?.postMessage === 'function') {
+      window.AndroidApp.postMessage(envelope);
+      return true;
+    }
+  } catch {}
+
+  return false;
+}
+
+export function requestAndroidBridge<T extends Record<string, any> = Record<string, any>>(
+  type: string,
+  payload?: Record<string, unknown>,
+  timeoutMs = 4500
+): Promise<T> {
+  ensureBridgeMessageRelay();
+  return new Promise<T>((resolve, reject) => {
+    if (!hasBiDirectionalPostMessageBridge()) {
+      reject(new Error('Android WebView postMessage bridge unavailable'));
+      return;
+    }
+    const requestId = `br_${Date.now()}_${++bridgeRequestCounter}`;
+    const timer = setTimeout(() => {
+      pendingBridgeRequests.delete(requestId);
+      reject(new Error(`Android bridge request "${type}" timed out`));
+    }, timeoutMs);
+
+    pendingBridgeRequests.set(requestId, {
+      resolve: (data) => resolve(data as T),
+      reject,
+      timer,
+    });
+
+    const sent = postToAndroidBridge(type, payload, requestId);
+    if (!sent) {
+      pendingBridgeRequests.delete(requestId);
+      clearTimeout(timer);
+      reject(new Error('Failed to post message to Android bridge'));
+    }
+  });
+}
+
+export function subscribeAndroidBridgeMessages(handler: BridgeMessageSubscriber): () => void {
+  ensureBridgeMessageRelay();
+  bridgeSubscribers.add(handler);
+  return () => {
+    bridgeSubscribers.delete(handler);
+  };
+}
+
+export function getCachedNativeBridgeState(): AndroidNativeBridgeState | null {
+  return latestNativeBridgeState;
+}
+
+export async function requestNativeBridgeState(): Promise<AndroidNativeBridgeState | null> {
+  if (!isNativeApp()) return null;
+  try {
+    const res = await requestAndroidBridge<Record<string, any>>('REQUEST_NATIVE_STATE', {}, 3500);
+    if (latestNativeBridgeState) return latestNativeBridgeState;
+    return {
+      isNativeApp: Boolean(res?.isNativeApp ?? true),
+      isAuthorizedAdmin: Boolean(res?.isAuthorizedAdmin),
+      adminEmail: typeof res?.adminEmail === 'string' ? res.adminEmail : undefined,
+      appVersion: String(res?.appVersion || getInstalledAppVersion()),
+      appVersionCode: Number(res?.appVersionCode || getInstalledAppVersionCode()),
+      deviceName: String(res?.deviceName || getFriendlyDeviceName()),
+      activeTheme: String(res?.activeTheme || 'default'),
+      activeNativeTab: String(res?.activeNativeTab || 'home'),
+      bundledFrontend: Boolean(res?.bundledFrontend),
+      hasAdminPanelBundle: Boolean(res?.hasAdminPanelBundle),
+      audioCacheMb: Number(res?.audioCacheMb || 0),
+      artCacheMb: Number(res?.artCacheMb || 0),
+      apiCacheMb: Number(res?.apiCacheMb || 0),
+      permissions: res?.permissions,
+      bridgeTransport:
+        typeof window !== 'undefined' && window.KashishNativeBridge ? 'web-message-listener' : 'js-interface',
+    };
+  } catch {
+    const cache = getNativeCacheStats();
+    return (
+      latestNativeBridgeState || {
+        isNativeApp: true,
+        isAuthorizedAdmin: auth.currentUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase(),
+        adminEmail: auth.currentUser?.email || undefined,
+        appVersion: getInstalledAppVersion(),
+        appVersionCode: getInstalledAppVersionCode(),
+        deviceName: getFriendlyDeviceName(),
+        activeTheme: 'default',
+        activeNativeTab: 'home',
+        bundledFrontend: cache?.bundledFrontend ?? hasBundledNativeFrontend(),
+        hasAdminPanelBundle: cache?.bundledFrontend ?? hasBundledNativeFrontend(),
+        audioCacheMb: cache?.audioCacheMb ?? 0,
+        artCacheMb: cache?.artCacheMb ?? 0,
+        apiCacheMb: cache?.apiCacheMb ?? 0,
+        permissions: typeof window !== 'undefined' ? window.__KASHISH_PERMISSIONS__ : undefined,
+        bridgeTransport: 'js-interface',
+      }
+    );
+  }
+}
+
 
 
 

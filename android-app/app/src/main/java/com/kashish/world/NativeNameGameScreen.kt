@@ -47,7 +47,9 @@ import androidx.compose.ui.unit.sp
 @Composable
 fun NativeNameGameScreen(
     site: NativeSiteConfig,
-    bottomInsetDp: Int
+    bottomInsetDp: Int,
+    onNavigateTab: (String) -> Unit = {},
+    onPlayMusicQuery: (String) -> Unit = {}
 ) {
     val t = LocalKashishTheme.current
     val haptic = LocalHapticFeedback.current
@@ -220,6 +222,13 @@ fun NativeNameGameScreen(
                         )
                     }
                 }
+            }
+        }
+
+        val nameGameBottomSlots = site.dynamicSlots["name_game_bottom"].orEmpty()
+        if (nameGameBottomSlots.isNotEmpty()) {
+            item(key = "name_game_bottom_slots") {
+                NativeDynamicSlotList(nameGameBottomSlots, onNavigateTab, onPlayMusicQuery)
             }
         }
     }

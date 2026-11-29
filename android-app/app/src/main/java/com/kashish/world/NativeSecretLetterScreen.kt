@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -59,15 +60,49 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import java.security.MessageDigest
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.roundToInt
+
+internal fun getValidDatePasscodes(): Set<String> {
+    val out = HashSet<String>()
+    val nowMs = System.currentTimeMillis()
+    val zones = listOf(TimeZone.getTimeZone("Asia/Kolkata"), TimeZone.getDefault())
+    for (tz in zones) {
+        for (offset in -1..1) {
+            val cal = Calendar.getInstance(tz).apply {
+                timeInMillis = nowMs
+                add(Calendar.DAY_OF_YEAR, offset)
+            }
+            val mm = (cal.get(Calendar.MONTH) + 1).toString().padStart(2, '0')
+            val yy = (cal.get(Calendar.YEAR) % 100).toString().padStart(2, '0')
+            val dd = cal.get(Calendar.DAY_OF_MONTH).toString().padStart(2, '0')
+            out.add("$mm$yy$dd")
+        }
+    }
+    return out
+}
+
+internal fun computeSha256Hex(raw: String): String {
+    return try {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(Charsets.UTF_8))
+        digest.joinToString("") { "%02x".format(Locale.US, it) }
+    } catch (_: Exception) {
+        ""
+    }
+}
 
 @Composable
 fun NativeSecretLetterScreen(
     site: NativeSiteConfig,
-    bottomInsetDp: Int
+    bottomInsetDp: Int,
+    onNavigateTab: (String) -> Unit = {},
+    onPlayMusicQuery: (String) -> Unit = {}
 ) {
+    val context = LocalContext.current
     val t = LocalKashishTheme.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -78,21 +113,46 @@ fun NativeSecretLetterScreen(
     var errorText by remember { mutableStateOf("") }
     val shakeOffset = remember { Animatable(0f) }
 
-    // Exact dynamic MMYYDD password matching SecretLetterSection.tsx (IST timezone)
-    val expectedCode = remember {
-        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
-        val mm = (cal.get(Calendar.MONTH) + 1).toString().padStart(2, '0')
-        val yy = (cal.get(Calendar.YEAR) % 100).toString().padStart(2, '0')
-        val dd = cal.get(Calendar.DAY_OF_MONTH).toString().padStart(2, '0')
-        "$mm$yy$dd"
+    val validDateCodes = remember { getValidDatePasscodes() }
+
+    fun triggerSuccessUnlock() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        unlocked = true
+        errorText = ""
+        NativeCloudActions.logActivityAsync(context, "Opened Secret Letter 💌", "letter")
+        val letterSong = site.secretLetterMusicUrl.trim()
+        if (letterSong.isNotEmpty()) {
+            NativeMusicPlayerEngine.playTrack(
+                context = context,
+                videoId = letterSong,
+                title = "Secret Letter Melody 💌",
+                artist = "${site.name}'s World",
+                thumbnail = site.lockPhotoUrl
+            )
+        }
+    }
+
+    fun matchesPasscode(rawInput: String): Boolean {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return false
+        val normalized = trimmed.lowercase(Locale.US).replace(Regex("[\\s\\-_]+"), "")
+        if (normalized in validDateCodes) return true
+        if (trimmed.equals(site.name, ignoreCase = true)) return true
+        if (site.entryPassword.isNotBlank() && trimmed.equals(site.entryPassword.trim(), ignoreCase = true)) {
+            return true
+        }
+        val expectedHash = site.entryLockHash.trim().lowercase(Locale.US)
+        if (expectedHash.isNotEmpty()) {
+            val hashedTrim = computeSha256Hex(trimmed)
+            val hashedNorm = computeSha256Hex(normalized)
+            if (hashedTrim == expectedHash || hashedNorm == expectedHash) return true
+        }
+        return false
     }
 
     fun tryUnlock() {
-        val cleaned = inputCode.trim()
-        if (cleaned == expectedCode || cleaned.equals(site.name, ignoreCase = true)) {
-            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-            unlocked = true
-            errorText = ""
+        if (matchesPasscode(inputCode)) {
+            triggerSuccessUnlock()
         } else {
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             errorText = "That code doesn't match today's key. Tap Hint for a clue 💌"
@@ -172,9 +232,12 @@ fun NativeSecretLetterScreen(
                         OutlinedTextField(
                             value = inputCode,
                             onValueChange = { next ->
-                                if (next.length <= 12) {
+                                if (next.length <= 24) {
                                     inputCode = next
                                     errorText = ""
+                                    if (next.trim().length >= 6 && matchesPasscode(next)) {
+                                        triggerSuccessUnlock()
+                                    }
                                 }
                             },
                             placeholder = {
@@ -186,7 +249,7 @@ fun NativeSecretLetterScreen(
                             },
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
+                                keyboardType = KeyboardType.Text,
                                 imeAction = ImeAction.Done
                             ),
                             keyboardActions = KeyboardActions(onDone = { tryUnlock() }),
@@ -391,6 +454,13 @@ fun NativeSecretLetterScreen(
                         )
                     }
                 }
+            }
+        }
+
+        val letterBottomSlots = site.dynamicSlots["secret_letter_bottom"].orEmpty()
+        if (unlocked && letterBottomSlots.isNotEmpty()) {
+            item(key = "secret_letter_bottom_slots") {
+                NativeDynamicSlotList(letterBottomSlots, onNavigateTab, onPlayMusicQuery)
             }
         }
     }

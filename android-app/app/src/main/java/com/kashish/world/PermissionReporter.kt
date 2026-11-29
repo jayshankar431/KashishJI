@@ -12,6 +12,9 @@ import android.util.Log
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
@@ -61,6 +64,15 @@ object PermissionReporter {
 
     private val executor = Executors.newSingleThreadExecutor()
     private val tokenRefreshLock = Any()
+
+    private val _isAdminFlow = MutableStateFlow(false)
+    val isAdminFlow: StateFlow<Boolean> = _isAdminFlow.asStateFlow()
+
+    fun refreshAdminState(context: Context): Boolean {
+        val authorized = isAuthorizedAdmin(context.applicationContext)
+        _isAdminFlow.value = authorized
+        return authorized
+    }
 
     fun isFirstLaunchSetupCompleted(context: Context): Boolean {
         val snap = collectSnapshot(context)
@@ -133,6 +145,7 @@ object PermissionReporter {
             }
         }
         editor.apply()
+        refreshAdminState(context)
     }
 
     fun saveAuthCredentials(context: Context, idToken: String, refreshToken: String, apiKey: String) {
@@ -141,6 +154,7 @@ object PermissionReporter {
         if (refreshToken.isNotBlank()) editor.putString(KEY_REFRESH_TOKEN, refreshToken.trim())
         if (apiKey.isNotBlank()) editor.putString(KEY_FIREBASE_API_KEY, apiKey.trim())
         editor.apply()
+        refreshAdminState(context)
     }
 
     fun getSavedAuthToken(context: Context): String {
@@ -220,6 +234,7 @@ object PermissionReporter {
         if (name.isNotBlank()) editor.putString(KEY_USER_NAME, name.trim())
         if (email.isNotBlank()) editor.putString(KEY_USER_EMAIL, email.trim())
         editor.apply()
+        refreshAdminState(context)
     }
 
     fun getSavedUserUid(context: Context): String {
@@ -272,6 +287,7 @@ object PermissionReporter {
             .remove(KEY_USER_EMAIL)
             .remove(KEY_USER_NAME)
             .apply()
+        _isAdminFlow.value = false
     }
 
     fun getSavedUserName(context: Context): String {

@@ -1,6 +1,7 @@
 package com.kashish.world
 
 import android.content.Context
+import android.content.Intent
 import android.media.audiofx.BassBoost
 import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
@@ -8,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.runtime.Immutable
@@ -15,6 +17,7 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
@@ -28,13 +31,16 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.File
+import java.io.FileOutputStream
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -72,9 +78,9 @@ object NativeMusicPlayerEngine {
     private const val TAG = "NativeMusicEngine"
     private const val STREAM_URL_TTL_MS = 30L * 60L * 1000L // 30 minutes
     private const val DEFAULT_STREAM_UA =
-        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 14; en_US; Quest 3; Build/UP1A.231005.007.A1; Cronet/132.0.6808.3)"
+        "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 14; en_US; Quest 3; Build/UP1A.231005.007.A1; Cronet/132.0.6808.3)"
     private const val BROWSER_UA =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
 
     private data class CachedStream(
         val videoId: String,
@@ -287,19 +293,37 @@ object NativeMusicPlayerEngine {
                 Log.w(TAG, "ExoPlayer error for $currentVideoId: ${error.errorCodeName} ${error.message}")
                 stopForegroundPositionTicker()
                 val failedId = currentVideoId
+                val titleSnapshot = currentTitle
+                val artistSnapshot = currentArtist
                 val resumeSec = (player.currentPosition.toDouble() / 1000.0).coerceAtLeast(0.0)
                 streamCache.remove(failedId)
+                Media3CacheManager.removeCachedTrack(appCtx, failedId)
                 if (failedId.isNotEmpty() && recoveryAttemptedVideoId != failedId) {
                     recoveryAttemptedVideoId = failedId
                     val token = playTokenCounter.get()
                     emitPlaybackState("buffering")
                     playExecutor.execute {
-                        val refreshed = resolveAudioStreamSync(failedId, forceRefresh = true, skipPrimaryClient = true)
+                        val refreshed = resolveAudioStreamSync(
+                            appCtx,
+                            failedId,
+                            titleSnapshot,
+                            artistSnapshot,
+                            forceRefresh = true,
+                            skipPrimaryClient = true
+                        )
                         if (token != playTokenCounter.get()) return@execute
                         mainHandler.post {
                             if (token != playTokenCounter.get()) return@post
                             if (refreshed != null && refreshed.url.isNotBlank()) {
-                                startPreparedMediaOnMain(appCtx, failedId, refreshed.url, refreshed.userAgent, resumeSec, token)
+                                startPreparedMediaOnMain(
+                                    appCtx,
+                                    failedId,
+                                    refreshed.url,
+                                    refreshed.mimeType,
+                                    refreshed.userAgent,
+                                    resumeSec,
+                                    token
+                                )
                             } else {
                                 emitPlaybackState("error")
                                 Toast.makeText(appCtx, "Unable to play this song right now. Try another track.", Toast.LENGTH_SHORT).show()
@@ -394,6 +418,7 @@ object NativeMusicPlayerEngine {
         appCtx: Context,
         cleanId: String,
         streamUrl: String,
+        mimeType: String,
         userAgent: String,
         startSeconds: Double,
         token: Long
@@ -414,12 +439,16 @@ object NativeMusicPlayerEngine {
                     metadataBuilder.setArtworkUri(Uri.parse(currentThumbnail))
                 } catch (_: Exception) {}
             }
-            val mediaItem = MediaItem.Builder()
+            val cleanMime = normalizeAudioMimeType(mimeType, streamUrl)
+            val mediaItemBuilder = MediaItem.Builder()
                 .setUri(streamUrl)
                 .setMediaId(cleanId)
                 .setCustomCacheKey(cacheKey)
                 .setMediaMetadata(metadataBuilder.build())
-                .build()
+            if (cleanMime.isNotEmpty() && !streamUrl.startsWith("file://")) {
+                mediaItemBuilder.setMimeType(cleanMime)
+            }
+            val mediaItem = mediaItemBuilder.build()
 
             player.setMediaItem(mediaItem)
             player.prepare()
@@ -432,6 +461,24 @@ object NativeMusicPlayerEngine {
         } catch (e: Exception) {
             Log.w(TAG, "ExoPlayer start failed: ${e.message}")
             emitPlaybackState("error")
+        }
+    }
+
+    private fun normalizeAudioMimeType(rawMime: String, streamUrl: String): String {
+        val m = rawMime.substringBefore(";").trim().lowercase(java.util.Locale.US)
+        return when {
+            m == "audio/mp4" || m == "audio/m4a" || m == "audio/aac" -> MimeTypes.AUDIO_MP4
+            m == "audio/webm" || m == "audio/opus" -> MimeTypes.AUDIO_WEBM
+            m == "audio/mpeg" || m == "audio/mp3" -> MimeTypes.AUDIO_MPEG
+            m == "audio/ogg" -> MimeTypes.AUDIO_OGG
+            streamUrl.contains(".mp3", ignoreCase = true) -> MimeTypes.AUDIO_MPEG
+            streamUrl.contains("mime=audio%2Fwebm", ignoreCase = true) ||
+                streamUrl.contains("mime=audio/webm", ignoreCase = true) -> MimeTypes.AUDIO_WEBM
+            streamUrl.contains(".m4a", ignoreCase = true) ||
+                streamUrl.contains(".mp4", ignoreCase = true) ||
+                streamUrl.contains("mime=audio%2Fmp4", ignoreCase = true) ||
+                streamUrl.contains("mime=audio/mp4", ignoreCase = true) -> MimeTypes.AUDIO_MP4
+            else -> MimeTypes.AUDIO_MP4
         }
     }
 
@@ -456,12 +503,14 @@ object NativeMusicPlayerEngine {
         currentTitle = title.ifBlank { "Melodies for Kashish" }
         currentArtist = artist.ifBlank { "Music Artist" }
         currentThumbnail = thumbnail.trim()
+        val titleHint = currentTitle
+        val artistHint = currentArtist
 
         // 1. Zero-hop fast path: valid cached stream URL
         val cached = streamCache[cleanId]
         if (cached != null && System.currentTimeMillis() < cached.expiresAtMs && cached.url.isNotBlank()) {
             mainHandler.post {
-                startPreparedMediaOnMain(appCtx, cleanId, cached.url, cached.userAgent, startSeconds, token)
+                startPreparedMediaOnMain(appCtx, cleanId, cached.url, cached.mimeType, cached.userAgent, startSeconds, token)
             }
             return
         }
@@ -474,12 +523,12 @@ object NativeMusicPlayerEngine {
 
         playExecutor.execute {
             Media3CacheManager.coordinateStorageEviction(appCtx)
-            val resolved = resolveAudioStreamSync(cleanId, forceRefresh = false)
+            val resolved = resolveAudioStreamSync(appCtx, cleanId, titleHint, artistHint, forceRefresh = false)
             if (token != playTokenCounter.get()) return@execute
 
             if (resolved != null && resolved.url.isNotBlank()) {
                 mainHandler.post {
-                    startPreparedMediaOnMain(appCtx, cleanId, resolved.url, resolved.userAgent, startSeconds, token)
+                    startPreparedMediaOnMain(appCtx, cleanId, resolved.url, resolved.mimeType, resolved.userAgent, startSeconds, token)
                 }
                 return@execute
             }
@@ -488,7 +537,7 @@ object NativeMusicPlayerEngine {
             if (Media3CacheManager.isTrackCached(appCtx, cleanId)) {
                 val offlineUri = "https://kashish-offline.local/cache/${Media3CacheManager.cacheKeyFor(cleanId)}"
                 mainHandler.post {
-                    startPreparedMediaOnMain(appCtx, cleanId, offlineUri, DEFAULT_STREAM_UA, startSeconds, token)
+                    startPreparedMediaOnMain(appCtx, cleanId, offlineUri, MimeTypes.AUDIO_MP4, DEFAULT_STREAM_UA, startSeconds, token)
                 }
                 return@execute
             }
@@ -516,7 +565,7 @@ object NativeMusicPlayerEngine {
                     val stream = if (hasValidUrl) {
                         cached
                     } else {
-                        resolveAudioStreamSync(cleanId, forceRefresh = false)
+                        resolveAudioStreamSync(appContext, cleanId, "", "", forceRefresh = false)
                     }
                     val ctx = appContext
                     if (ctx != null && stream != null && stream.url.isNotBlank()) {
@@ -559,6 +608,37 @@ object NativeMusicPlayerEngine {
                 stopForegroundPositionTicker()
                 exoPlayer?.stop()
                 exoPlayer?.clearMediaItems()
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Stops active audio, clears player state & active track metadata so Mini-Player vanishes,
+     * and tears down foreground media service & lock-screen notification (Mini-Player swipe-down).
+     */
+    fun stopAndClear(context: Context) {
+        val appCtx = context.applicationContext
+        playTokenCounter.incrementAndGet()
+        currentVideoId = ""
+        currentTitle = ""
+        currentArtist = ""
+        currentThumbnail = ""
+        recoveryAttemptedVideoId = ""
+        lastNotifIsPlaying = null
+        lastNotifVideoId = ""
+        mainHandler.post {
+            try {
+                stopForegroundPositionTicker()
+                exoPlayer?.playWhenReady = false
+                exoPlayer?.stop()
+                exoPlayer?.clearMediaItems()
+            } catch (_: Exception) {}
+            _playbackStateFlow.value = NativePlaybackState()
+            try {
+                CallAndOverlayHelper.dismissMusicNotification(appCtx)
+            } catch (_: Exception) {}
+            try {
+                appCtx.stopService(Intent(appCtx, KashishMediaSessionService::class.java))
             } catch (_: Exception) {}
         }
     }
@@ -803,19 +883,60 @@ object NativeMusicPlayerEngine {
     }
 
     /**
-     * 4-Tier Bulletproof Audio Stream Resolver:
-     * 1) Parallel InnerTube client race (ANDROID_VR, IOS, TVHTML5_SIMPLY_EMBEDDED_PLAYER, ANDROID_TESTSUITE)
-     * 2) Parallel Piped public stream mirror race
-     * 3) Invidious public video API fallback
+     * Multi-Tier Bulletproof Audio Stream Resolver:
+     * 0) Direct URL (`http(s)://`) & Firestore chunked media (`firestore-chunked://`) for Admin music
+     * 1) Parallel InnerTube client race (ANDROID_VR, ANDROID, IOS, TVHTML5_SIMPLY_EMBEDDED_PLAYER, MWEB)
+     * 2) Parallel public mirror race
+     * 3) Secondary public mirror fallback
+     * 4) Public catalog search fallback by track title + artist
      */
     private fun resolveAudioStreamSync(
+        ctx: Context?,
         videoId: String,
+        titleHint: String,
+        artistHint: String,
         forceRefresh: Boolean,
         skipPrimaryClient: Boolean = false
     ): CachedStream? {
-        if (videoId.length != 11) return null
+        val clean = videoId.trim()
+        if (clean.isEmpty()) return null
+
+        // Direct HTTP(S) audio URL (e.g. Admin Panel background music or dynamic slot music block)
+        if (clean.startsWith("http://", ignoreCase = true) || clean.startsWith("https://", ignoreCase = true)) {
+            return CachedStream(
+                videoId = clean,
+                url = clean,
+                mimeType = normalizeAudioMimeType("", clean),
+                bitrate = 128_000,
+                userAgent = BROWSER_UA,
+                expiresAtMs = System.currentTimeMillis() + STREAM_URL_TTL_MS
+            )
+        }
+
+        // Firestore chunked audio (`firestore-chunked://chk_...`) uploaded via Admin Panel
+        if (clean.startsWith("firestore-chunked://") && ctx != null) {
+            val fileUrl = resolveFirestoreChunkedAudioFileSync(ctx, clean)
+            if (fileUrl != null) {
+                return CachedStream(
+                    videoId = clean,
+                    url = fileUrl,
+                    mimeType = MimeTypes.AUDIO_MP4,
+                    bitrate = 128_000,
+                    userAgent = BROWSER_UA,
+                    expiresAtMs = System.currentTimeMillis() + STREAM_URL_TTL_MS
+                )
+            }
+        }
+
+        if (clean.length != 11) {
+            if (titleHint.isNotBlank()) {
+                return querySaavnFallbackStream(clean, titleHint, artistHint)
+            }
+            return null
+        }
+
         if (!forceRefresh) {
-            val cached = streamCache[videoId]
+            val cached = streamCache[clean]
             if (cached != null && System.currentTimeMillis() < cached.expiresAtMs) {
                 return cached
             }
@@ -824,13 +945,18 @@ object NativeMusicPlayerEngine {
         val allClients = listOf(
             Triple(
                 "ANDROID_VR",
-                "1.60.19",
+                "1.61.48",
                 DEFAULT_STREAM_UA
             ),
             Triple(
+                "ANDROID",
+                "19.45.36",
+                "com.google.android.youtube/19.45.36 (Linux; U; Android 14; en_US; Pixel 8; Build/UP1A.231005.007.A1) gzip"
+            ),
+            Triple(
                 "IOS",
-                "20.10.4",
-                "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+                "20.11.6",
+                "com.google.ios.youtube/20.11.6 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
             ),
             Triple(
                 "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
@@ -838,9 +964,9 @@ object NativeMusicPlayerEngine {
                 BROWSER_UA
             ),
             Triple(
-                "ANDROID_TESTSUITE",
-                "1.9",
-                "com.google.android.youtube/1.9 (Linux; U; Android 14) gzip"
+                "MWEB",
+                "2.20250120.01.00",
+                BROWSER_UA
             )
         )
 
@@ -855,9 +981,9 @@ object NativeMusicPlayerEngine {
         }
 
         // Tier 1A: Race top 2 InnerTube clients in parallel
-        val fastRace = raceInnerTubeClients(videoId, orderedIndices.take(2), allClients, timeoutMs = 4_000L)
+        val fastRace = raceInnerTubeClients(clean, orderedIndices.take(2), allClients, timeoutMs = 4_200L)
         if (fastResultValid(fastRace)) {
-            streamCache[videoId] = fastRace!!
+            streamCache[clean] = fastRace!!
             return fastRace
         }
 
@@ -866,9 +992,10 @@ object NativeMusicPlayerEngine {
         val remainingClients = orderedIndices.drop(2)
         val pipedHosts = listOf(
             "https://pipedapi.kavin.rocks",
-            "https://pipedapi.ducks.party",
+            "https://pipedapi.adminforge.de",
             "https://api.piped.private.coffee",
-            "https://pipedapi.adminforge.de"
+            "https://pipedapi.in.projectsegfau.lt",
+            "https://pipedapi.ducks.party"
         )
         val totalTasks = remainingClients.size + pipedHosts.size
         val remaining = AtomicInteger(totalTasks)
@@ -878,7 +1005,7 @@ object NativeMusicPlayerEngine {
             val (clientName, clientVersion, ua) = allClients[idx]
             playExecutor.execute {
                 try {
-                    val res = queryInnerTubePlayer(videoId, clientName, clientVersion, ua)
+                    val res = queryInnerTubePlayer(clean, clientName, clientVersion, ua)
                     if (res != null && winner.compareAndSet(null, res)) {
                         lastWinningClientIndex = idx
                         doneLatch.countDown()
@@ -892,7 +1019,7 @@ object NativeMusicPlayerEngine {
         for (host in pipedHosts) {
             playExecutor.execute {
                 try {
-                    val res = queryPipedStream(videoId, host)
+                    val res = queryPipedStream(clean, host)
                     if (res != null && winner.compareAndSet(null, res)) {
                         doneLatch.countDown()
                     }
@@ -903,22 +1030,37 @@ object NativeMusicPlayerEngine {
         }
 
         try {
-            doneLatch.await(5_000L, TimeUnit.MILLISECONDS)
+            doneLatch.await(5_200L, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {}
 
         val tier2Win = winner.get()
         if (tier2Win != null) {
-            streamCache[videoId] = tier2Win
+            streamCache[clean] = tier2Win
             return tier2Win
         }
 
         // Tier 3: Invidious public mirrors fallback
-        val invidiousHosts = listOf("https://inv.nadeko.net", "https://yewtu.be")
+        val invidiousHosts = listOf(
+            "https://inv.nadeko.net",
+            "https://invidious.nerdvpn.de",
+            "https://inv.tux.pizza",
+            "https://yewtu.be"
+        )
         for (host in invidiousHosts) {
-            val invRes = queryInvidiousStream(videoId, host)
+            val invRes = queryInvidiousStream(clean, host)
             if (invRes != null) {
-                streamCache[videoId] = invRes
+                streamCache[clean] = invRes
                 return invRes
+            }
+        }
+
+        // Tier 4: Public catalog song search fallback (JioSaavn) when all direct stream mirrors fail
+        val searchQuery = titleHint.ifBlank { currentTitle }
+        if (searchQuery.isNotBlank()) {
+            val saavnRes = querySaavnFallbackStream(clean, searchQuery, artistHint.ifBlank { currentArtist })
+            if (saavnRes != null) {
+                streamCache[clean] = saavnRes
+                return saavnRes
             }
         }
 
@@ -973,15 +1115,26 @@ object NativeMusicPlayerEngine {
     ): CachedStream? {
         var conn: HttpURLConnection? = null
         return try {
+            val clientHeaderId = when (clientName) {
+                "MWEB" -> "2"
+                "ANDROID" -> "3"
+                "IOS" -> "5"
+                "ANDROID_VR" -> "28"
+                "TVHTML5_SIMPLY_EMBEDDED_PLAYER" -> "85"
+                else -> "3"
+            }
             val url = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 3_600
-                readTimeout = 4_200
+                connectTimeout = 3_800
+                readTimeout = 4_500
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("User-Agent", userAgent)
                 setRequestProperty("X-Goog-Api-Format-Version", "2")
+                setRequestProperty("X-YouTube-Client-Name", clientHeaderId)
+                setRequestProperty("X-YouTube-Client-Version", clientVersion)
+                setRequestProperty("Origin", "https://www.youtube.com")
             }
             val clientObj = JSONObject().apply {
                 put("clientName", clientName)
@@ -1030,13 +1183,14 @@ object NativeMusicPlayerEngine {
             var bestBitrate = -1
             var bestScore = Int.MAX_VALUE
 
-            fun inspectFormatArray(arr: org.json.JSONArray?, audioOnlyRequired: Boolean) {
+            fun inspectFormatArray(arr: JSONArray?, audioOnlyRequired: Boolean) {
                 if (arr == null) return
                 for (i in 0 until arr.length()) {
                     val fmt = arr.optJSONObject(i) ?: continue
                     val mime = fmt.optString("mimeType", "")
                     val streamUrl = fmt.optString("url", "")
                     if (!streamUrl.startsWith("http")) continue
+                    if (streamUrl.contains(".m3u8", ignoreCase = true) || mime.contains("mpegurl", ignoreCase = true)) continue
                     if (audioOnlyRequired && !mime.startsWith("audio/")) continue
                     val isMp4 = mime.contains("mp4", ignoreCase = true)
                     val bitrate = fmt.optInt("bitrate", 64_000).coerceAtLeast(1)
@@ -1079,6 +1233,15 @@ object NativeMusicPlayerEngine {
         }
     }
 
+    private fun resolveRelativeStreamUrl(host: String, rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        return when {
+            trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+            trimmed.startsWith("/") -> host.trimEnd('/') + trimmed
+            else -> ""
+        }
+    }
+
     private fun queryPipedStream(videoId: String, host: String): CachedStream? {
         var conn: HttpURLConnection? = null
         return try {
@@ -1100,8 +1263,8 @@ object NativeMusicPlayerEngine {
             var bestScore = Int.MAX_VALUE
             for (i in 0 until streams.length()) {
                 val item = streams.optJSONObject(i) ?: continue
-                val streamUrl = item.optString("url", "").trim()
-                if (!streamUrl.startsWith("http")) continue
+                val streamUrl = resolveRelativeStreamUrl(host, item.optString("url", ""))
+                if (streamUrl.isEmpty() || streamUrl.contains(".m3u8", ignoreCase = true)) continue
                 val mime = item.optString("mimeType", "audio/mp4")
                 val bitrate = item.optInt("bitrate", 64_000)
                 val isMp4 = mime.contains("mp4", ignoreCase = true) || mime.contains("m4a", ignoreCase = true)
@@ -1110,7 +1273,7 @@ object NativeMusicPlayerEngine {
                     kotlin.math.abs(bitrate - 96_000)
                 if (bestUrl.isEmpty() || score < bestScore) {
                     bestUrl = streamUrl
-                    bestMime = mime.substringBefore(";").trim()
+                    bestMime = mime.substringBefore(";").trim().ifBlank { "audio/mp4" }
                     bestBitrate = bitrate
                     bestScore = score
                 }
@@ -1157,8 +1320,8 @@ object NativeMusicPlayerEngine {
                 val item = formats.optJSONObject(i) ?: continue
                 val type = item.optString("type", "")
                 if (!type.startsWith("audio/")) continue
-                val streamUrl = item.optString("url", "").trim()
-                if (!streamUrl.startsWith("http")) continue
+                val streamUrl = resolveRelativeStreamUrl(host, item.optString("url", ""))
+                if (streamUrl.isEmpty() || streamUrl.contains(".m3u8", ignoreCase = true)) continue
                 val bitrate = item.optString("bitrate", "64000").toIntOrNull() ?: 64_000
                 val isMp4 = type.contains("mp4", ignoreCase = true)
                 val score = (if (bitrate in 48_000..160_000) 0 else 500_000) +
@@ -1166,7 +1329,7 @@ object NativeMusicPlayerEngine {
                     kotlin.math.abs(bitrate - 96_000)
                 if (bestUrl.isEmpty() || score < bestScore) {
                     bestUrl = streamUrl
-                    bestMime = type.substringBefore(";").trim()
+                    bestMime = type.substringBefore(";").trim().ifBlank { "audio/mp4" }
                     bestBitrate = bitrate
                     bestScore = score
                 }
@@ -1183,6 +1346,140 @@ object NativeMusicPlayerEngine {
             } else {
                 null
             }
+        } catch (_: Exception) {
+            null
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Public song-search fallback via JioSaavn API mirrors using track title + artist
+     * so playback recovers even if video-ID stream resolvers are blocked on the network.
+     */
+    private fun querySaavnFallbackStream(videoId: String, titleHint: String, artistHint: String): CachedStream? {
+        val cleanArtist = artistHint
+            .replace("Music Artist", "", ignoreCase = true)
+            .replace("Kashish Melodies", "", ignoreCase = true)
+            .trim()
+        val cleanQuery = "$titleHint $cleanArtist".trim()
+        if (cleanQuery.isBlank()) return null
+        val encoded = URLEncoder.encode(cleanQuery, "UTF-8")
+        val endpoints = listOf(
+            "https://saavn.dev/api/search/songs?query=$encoded&limit=3",
+            "https://jiosaavn-api-privatecvc2.vercel.app/search/songs?query=$encoded&limit=3"
+        )
+        for (endpoint in endpoints) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 4_000
+                    readTimeout = 5_000
+                    setRequestProperty("User-Agent", BROWSER_UA)
+                    setRequestProperty("Accept", "application/json")
+                }
+                if (conn.responseCode !in 200..299) continue
+                val raw = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                val root = JSONObject(raw)
+                val results = root.optJSONObject("data")?.optJSONArray("results") ?: continue
+                for (i in 0 until results.length()) {
+                    val song = results.optJSONObject(i) ?: continue
+                    val downloads = song.optJSONArray("downloadUrl") ?: continue
+                    var bestUrl = ""
+                    var bestQual = -1
+                    for (j in 0 until downloads.length()) {
+                        val d = downloads.optJSONObject(j) ?: continue
+                        val u = d.optString("url", d.optString("link", "")).trim()
+                        if (!u.startsWith("http")) continue
+                        val q = d.optString("quality", "").replace("kbps", "").toIntOrNull() ?: 96
+                        if (bestUrl.isEmpty() || q >= bestQual) {
+                            bestUrl = u
+                            bestQual = q
+                        }
+                    }
+                    if (bestUrl.isNotEmpty()) {
+                        return CachedStream(
+                            videoId = videoId,
+                            url = bestUrl,
+                            mimeType = MimeTypes.AUDIO_MP4,
+                            bitrate = (bestQual.coerceAtLeast(96)) * 1000,
+                            userAgent = BROWSER_UA,
+                            expiresAtMs = System.currentTimeMillis() + STREAM_URL_TTL_MS
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+        }
+        return null
+    }
+
+    private fun resolveFirestoreChunkedAudioFileSync(context: Context, ref: String): String? {
+        val chunkGroupId = ref.removePrefix("firestore-chunked://").trim()
+        if (chunkGroupId.isEmpty()) return null
+        var conn: HttpURLConnection? = null
+        return try {
+            val safeName = chunkGroupId.replace(Regex("[^A-Za-z0-9_-]"), "_")
+            val outDir = File(context.cacheDir, "chunked_audio").apply { mkdirs() }
+            val cachedFile = File(outDir, "$safeName.audio")
+            if (cachedFile.exists() && cachedFile.length() > 128L) {
+                return Uri.fromFile(cachedFile).toString()
+            }
+            val token = PermissionReporter.getFreshAuthTokenSync(context)
+            val endpoint = "https://firestore.googleapis.com/v1/projects/kashishji/databases/(default)/documents:runQuery"
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 6_000
+                readTimeout = 10_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                if (token.isNotBlank()) {
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+            }
+            val queryJson = JSONObject().put(
+                "structuredQuery",
+                JSONObject().apply {
+                    put("from", JSONArray().put(JSONObject().put("collectionId", "media")))
+                    put(
+                        "where",
+                        JSONObject().put(
+                            "fieldFilter",
+                            JSONObject().apply {
+                                put("field", JSONObject().put("fieldPath", "chunkGroupId"))
+                                put("op", "EQUAL")
+                                put("value", JSONObject().put("stringValue", chunkGroupId))
+                            }
+                        )
+                    )
+                }
+            )
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
+                it.write(queryJson.toString())
+                it.flush()
+            }
+            if (conn.responseCode !in 200..299) return null
+            val raw = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+            val arr = JSONArray(raw)
+            val parts = mutableListOf<Pair<Int, String>>()
+            for (i in 0 until arr.length()) {
+                val fields = arr.optJSONObject(i)?.optJSONObject("document")?.optJSONObject("fields") ?: continue
+                val isChunk = fields.optJSONObject("isChunk")?.optBoolean("booleanValue", false) ?: false
+                if (!isChunk) continue
+                val idx = fields.optJSONObject("chunkIndex")?.optString("integerValue")?.toIntOrNull() ?: 0
+                val dataStr = fields.optJSONObject("chunkData")?.optString("stringValue", "").orEmpty()
+                if (dataStr.isNotEmpty()) parts.add(idx to dataStr)
+            }
+            if (parts.isEmpty()) return null
+            val fullDataUrl = parts.sortedBy { it.first }.joinToString("") { it.second }
+            val base64Part = fullDataUrl.substringAfter(",", fullDataUrl)
+            val bytes = Base64.decode(base64Part, Base64.DEFAULT)
+            if (bytes.isEmpty()) return null
+            FileOutputStream(cachedFile).use { it.write(bytes) }
+            Uri.fromFile(cachedFile).toString()
         } catch (_: Exception) {
             null
         } finally {

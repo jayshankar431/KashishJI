@@ -122,7 +122,7 @@ function sanitizeServerSongArtist(rawArtist: string): string {
     .replace(/\s*-\s*Topic$/i, '')
     .replace(/\bVEVO$/i, '')
     .trim();
-  return clean || 'YouTube Music Artist';
+  return clean || 'Music Artist';
 }
 
 function isNonSongJunkTitle(rawTitle: string, durationSec?: number): boolean {
@@ -222,7 +222,7 @@ function parseShelfItems(
 
     const title = mediaType === 'song' ? sanitizeServerSongTitle(rawTitle) : rawTitle;
     const rawArtistJoined =
-      artists.join(', ') || (mediaType === 'video' ? 'YouTube Video' : 'YouTube Music Artist');
+      artists.join(', ') || (mediaType === 'video' ? 'Music Video' : 'Music Artist');
     const artist = mediaType === 'song' ? sanitizeServerSongArtist(rawArtistJoined) : rawArtistJoined;
 
     const thumbs: Array<{ url?: string; width?: number; height?: number }> =
@@ -1408,7 +1408,7 @@ function parseGenericMusicListItem(
     id,
     category,
     title: category === 'songs' ? sanitizeServerSongTitle(title) : title,
-    subtitle: subtitleParts.join(' • ') || (category === 'artists' ? 'Artist' : 'YouTube Music'),
+    subtitle: subtitleParts.join(' • ') || (category === 'artists' ? 'Artist' : 'Melodies'),
     thumbnail,
     videoId: videoId || undefined,
     browseId: browseId || undefined,

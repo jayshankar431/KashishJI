@@ -84,9 +84,7 @@ fun NativeMainShell(
         initialValue = NativeMusicPlayerEngine.playbackStateFlow.value.videoId.isNotEmpty()
     )
 
-    val isAdmin = remember(context) {
-        PermissionReporter.isAuthorizedAdmin(context)
-    }
+    val isAdmin by PermissionReporter.isAdminFlow.collectAsStateWithLifecycle()
 
     var pendingMusicQuery by remember { mutableStateOf("") }
     var showNowPlayingSheet by remember { mutableStateOf(false) }
@@ -94,6 +92,42 @@ fun NativeMainShell(
     var showLibrarySheet by remember { mutableStateOf(false) }
     var showSendPicSheet by remember { mutableStateOf(false) }
     var showRecordVoiceSheet by remember { mutableStateOf(false) }
+    var lastHandledMusicSession by remember { mutableStateOf("") }
+
+    // Ensure initial admin status matches stored credentials
+    LaunchedEffect(context) {
+        PermissionReporter.refreshAdminState(context)
+    }
+
+    // Dismiss expanded Now Playing modal automatically if mini-player swipe-down stops playback
+    LaunchedEffect(hasActiveTrack) {
+        if (!hasActiveTrack && showNowPlayingSheet) {
+            showNowPlayingSheet = false
+        }
+    }
+
+    // Sync Admin Panel remote background music push (`settings/config`: musicEnabled, musicUrl, musicVolume, musicSessionId)
+    LaunchedEffect(site.musicSessionId, site.musicEnabled, site.musicUrl, site.musicVolume) {
+        val url = site.musicUrl.trim()
+        val sessionKey = "${site.musicSessionId}|${site.musicEnabled}|$url"
+        if (site.musicVolume in 0.0..1.0) {
+            NativeMusicPlayerEngine.setVolume(site.musicVolume.toFloat())
+        }
+        if (site.musicSessionId.isNotBlank() && sessionKey != lastHandledMusicSession) {
+            lastHandledMusicSession = sessionKey
+            if (site.musicEnabled && url.isNotBlank()) {
+                NativeMusicPlayerEngine.playTrack(
+                    context = context,
+                    videoId = url,
+                    title = "Background Music ✨",
+                    artist = "Kashish World",
+                    thumbnail = site.lockPhotoUrl
+                )
+            } else if (!site.musicEnabled) {
+                NativeMusicPlayerEngine.stopAndClear(context)
+            }
+        }
+    }
 
     // Open native sheets when triggered via deep-link / overlay buttons ("cute-pic", "home-voice")
     LaunchedEffect(pendingNativeAction) {
@@ -110,7 +144,7 @@ fun NativeMainShell(
     }
 
     // Report screen visits to Admin Panel analytics (`settings/stats.lastActiveScreen`)
-    LaunchedEffect(activeTab) {
+    LaunchedEffect(activeTab, isAdmin) {
         if (!isAdmin) {
             NativeCloudActions.incrementStatAsync(context, "visit_$activeTab")
         }
@@ -195,7 +229,12 @@ fun NativeMainShell(
 
                             tab == "gallery" -> NativeGalleryScreen(
                                 site = site,
-                                bottomInsetDp = bottomContentInsetDp
+                                bottomInsetDp = bottomContentInsetDp,
+                                onNavigateTab = onSelectTab,
+                                onPlayMusicQuery = { query ->
+                                    pendingMusicQuery = query
+                                    onSelectTab("music")
+                                }
                             )
 
                             tab == "games" -> NativeGamesScreen(
@@ -211,12 +250,22 @@ fun NativeMainShell(
 
                             tab == "secret-letter" -> NativeSecretLetterScreen(
                                 site = site,
-                                bottomInsetDp = bottomContentInsetDp
+                                bottomInsetDp = bottomContentInsetDp,
+                                onNavigateTab = onSelectTab,
+                                onPlayMusicQuery = { query ->
+                                    pendingMusicQuery = query
+                                    onSelectTab("music")
+                                }
                             )
 
                             tab == "name-game" -> NativeNameGameScreen(
                                 site = site,
-                                bottomInsetDp = bottomContentInsetDp
+                                bottomInsetDp = bottomContentInsetDp,
+                                onNavigateTab = onSelectTab,
+                                onPlayMusicQuery = { query ->
+                                    pendingMusicQuery = query
+                                    onSelectTab("music")
+                                }
                             )
 
                             tab == "theme" -> NativeThemeScreen(
@@ -228,6 +277,7 @@ fun NativeMainShell(
                                 isAdmin = isAdmin,
                                 bottomInsetDp = bottomContentInsetDp,
                                 onNavigateTab = onSelectTab,
+                                onOpenAdmin = onOpenAdmin,
                                 onSignOut = onSignOut
                             )
 
@@ -307,7 +357,14 @@ fun NativeMainShell(
     }
 
     if (showSendPicSheet) {
-        NativeSendPicSheet(onDismiss = { showSendPicSheet = false })
+        NativeSendPicSheet(
+            onDismiss = { showSendPicSheet = false },
+            onNavigateTab = onSelectTab,
+            onPlayMusicQuery = { query ->
+                pendingMusicQuery = query
+                onSelectTab("music")
+            }
+        )
     }
 
     if (showRecordVoiceSheet) {

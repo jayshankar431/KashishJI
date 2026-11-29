@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Notifications
@@ -78,6 +79,7 @@ fun NativeSettingsAndNotificationsScreen(
     isAdmin: Boolean,
     bottomInsetDp: Int,
     onNavigateTab: (String) -> Unit,
+    onOpenAdmin: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -366,6 +368,65 @@ fun NativeSettingsAndNotificationsScreen(
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
+                        }
+                    }
+                }
+            }
+
+            if (isAdmin) {
+                item(key = "admin_webview_card") {
+                    KashishSurfaceCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        borderColor = t.accent.copy(alpha = 0.55f)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AdminPanelSettings,
+                                    contentDescription = null,
+                                    tint = t.accent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Admin Control Center",
+                                        color = t.text,
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Manage media, slots, tabs, alerts & remote settings in WebView",
+                                        color = t.textSoft,
+                                        fontSize = 12.sp
+                                    )
+                                }
+                            }
+                            Button(
+                                onClick = onOpenAdmin,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = t.accent,
+                                    contentColor = t.accentText
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AdminPanelSettings,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Open Admin Panel (WebView)", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

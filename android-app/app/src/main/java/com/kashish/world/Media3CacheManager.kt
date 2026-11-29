@@ -125,11 +125,20 @@ object Media3CacheManager {
         val cache = getOrCreateCache(context) ?: return false
         val key = cacheKeyFor(cleanId)
         return try {
-            val cached = cache.getCachedBytes(key, 0L, 4L * 1024L * 1024L)
+            val cached = cache.getCachedBytes(key, 0L, MIN_OFFLINE_PLAYABLE_BYTES)
             cached >= MIN_OFFLINE_PLAYABLE_BYTES
         } catch (_: Exception) {
             false
         }
+    }
+
+    fun removeCachedTrack(context: Context, videoId: String) {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return
+        val cache = getOrCreateCache(context) ?: return
+        try {
+            cache.removeResource(cacheKeyFor(cleanId))
+        } catch (_: Exception) {}
     }
 
     fun getCachedBytes(context: Context, videoId: String): Long {

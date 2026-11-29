@@ -59,6 +59,12 @@ object LocalBundleAssetInterceptor {
         return ensureAssetIndex(context).contains("index.html")
     }
 
+    fun hasAdminPanelBundle(context: Context): Boolean {
+        val index = ensureAssetIndex(context)
+        return index.contains("index.html") &&
+            index.any { it.startsWith("assets/AdminPanel", ignoreCase = true) && it.endsWith(".js", ignoreCase = true) }
+    }
+
     fun intercept(context: Context, request: WebResourceRequest?): WebResourceResponse? {
         if (request == null) return null
         val uri = request.url ?: return null
@@ -97,7 +103,7 @@ object LocalBundleAssetInterceptor {
                             "Cache-Control" to if (targetAsset.startsWith("assets/")) {
                                 "public, max-age=31536000, immutable"
                             } else {
-                                "no-cache"
+                                "no-store, no-cache, must-revalidate"
                             }
                         )
                         WebResourceResponse(mime, if (isTextMime(mime)) "UTF-8" else null, 200, "OK", headers, stream)

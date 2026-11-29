@@ -37,6 +37,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.JavaScriptReplyProxy
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
@@ -117,6 +120,13 @@ class MainActivity : AppCompatActivity() {
                 } catch (_: Exception) {}
             }
         }
+
+        fun handleBridgeMessageFromWeb(rawJson: String) {
+            if (rawJson.isBlank()) return
+            mainHandler.post {
+                activeActivityRef?.get()?.handleBridgeMessageOnMainThread(rawJson)
+            }
+        }
     }
 
     private var webView: WebView? = null
@@ -131,6 +141,8 @@ class MainActivity : AppCompatActivity() {
     private var cameraImageUri: Uri? = null
     private var lastPermissionSyncElapsedMs: Long = 0L
     private var mediaControllerFuture: com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.MediaController>? = null
+    @Volatile
+    private var activeReplyProxy: JavaScriptReplyProxy? = null
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -232,6 +244,12 @@ class MainActivity : AppCompatActivity() {
                     window.decorView.setBackgroundColor(bgArgb)
                     rootContainer.setBackgroundColor(bgArgb)
                     applySystemBarsAppearance(isDarkTheme = currentPalette.isDark)
+                    if (webView != null && isTrustedOriginLoaded) {
+                        postMessageToWeb(
+                            "NATIVE_THEME_CHANGED",
+                            JSONObject().put("themeId", activeThemeId)
+                        )
+                    }
                 }
 
                 KashishTheme(themeId = activeThemeId) {
@@ -261,6 +279,7 @@ class MainActivity : AppCompatActivity() {
         )
         setContentView(rootContainer)
 
+        PermissionReporter.refreshAdminState(this)
         setupSmartBackButton()
 
         // Lazy WebView: ONLY instantiate at startup if user has not signed in yet.
@@ -303,7 +322,7 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
     }
 
-    private fun ensureWebViewCreated(): WebView {
+    private fun ensureWebViewCreated(initialUrl: String? = null): WebView {
         webView?.let { return it }
         val wv = WebView(this).apply {
             setBackgroundColor(Color.parseColor("#050507"))
@@ -320,7 +339,7 @@ class MainActivity : AppCompatActivity() {
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
         )
         configureWebView()
-        wv.loadUrl(PermissionReporter.getWebBaseUrl(this))
+        wv.loadUrl(initialUrl ?: PermissionReporter.getWebBaseUrl(this))
         return wv
     }
 
@@ -341,7 +360,7 @@ class MainActivity : AppCompatActivity() {
      * Only the configured verified administrator email may open the Admin Panel WebView.
      */
     private fun openAdminPanel() {
-        if (!PermissionReporter.isAuthorizedAdmin(this)) {
+        if (!PermissionReporter.refreshAdminState(this)) {
             android.widget.Toast.makeText(
                 this,
                 "Admin Panel is restricted to authorized administrator only.",
@@ -353,13 +372,21 @@ class MainActivity : AppCompatActivity() {
         isAdminWebViewOpen = true
         isNativeMode = false
         composeView.visibility = View.GONE
-        val wv = ensureWebViewCreated()
+        val wasFirstCreate = (webView == null)
+        val adminUrl = "${PermissionReporter.getWebBaseUrl(this).trimEnd('/')}/#admin"
+        val wv = ensureWebViewCreated(initialUrl = adminUrl)
         wv.onResume()
         wv.resumeTimers()
         wv.visibility = View.VISIBLE
-        try {
-            wv.evaluateJavascript("window.dispatchEvent(new CustomEvent('kashish-open-admin'));", null)
-        } catch (_: Exception) {}
+        if (!wasFirstCreate) {
+            try {
+                wv.evaluateJavascript(
+                    "try { if (window.location.hash !== '#admin') window.location.hash = '#admin'; window.dispatchEvent(new CustomEvent('kashish-open-admin')); } catch(e) {}",
+                    null
+                )
+            } catch (_: Exception) {}
+            postMessageToWeb("OPEN_ADMIN_PANEL", buildNativeBridgeStateJson())
+        }
     }
 
     private fun signOutAndReturnToLogin() {
@@ -502,11 +529,17 @@ class MainActivity : AppCompatActivity() {
         activeWebViewRef = null
         activeActivityRef?.clear()
         activeActivityRef = null
+        activeReplyProxy = null
         isTrustedOriginLoaded = false
         try {
             webView?.let { wv ->
                 wv.stopLoading()
                 wv.removeJavascriptInterface("AndroidApp")
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                    try {
+                        WebViewCompat.removeWebMessageListener(wv, "KashishNativeBridge")
+                    } catch (_: Exception) {}
+                }
                 wv.loadUrl("about:blank")
                 wv.removeAllViews()
                 wv.destroy()
@@ -597,6 +630,22 @@ class MainActivity : AppCompatActivity() {
 
         wv.addJavascriptInterface(AndroidAppInterface(this), "AndroidApp")
 
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            try {
+                WebViewCompat.addWebMessageListener(
+                    wv,
+                    "KashishNativeBridge",
+                    setOf("https://kashishji.web.app", "https://kashishji.firebaseapp.com")
+                ) { _, message, sourceOrigin, isMainFrame, replyProxy ->
+                    val originStr = sourceOrigin.toString()
+                    if (!isMainFrame || !isTrustedAppUrl(originStr)) return@addWebMessageListener
+                    activeReplyProxy = replyProxy
+                    val raw = message.data ?: return@addWebMessageListener
+                    handleBridgeMessageFromWeb(raw)
+                }
+            } catch (_: Exception) {}
+        }
+
         wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
@@ -646,6 +695,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                activeReplyProxy = null
                 isTrustedOriginLoaded = isTrustedAppUrl(url)
             }
 
@@ -659,8 +709,12 @@ class MainActivity : AppCompatActivity() {
                 syncPermissionsIntoWebView()
                 if (isAdminWebViewOpen && PermissionReporter.isAuthorizedAdmin(this@MainActivity)) {
                     try {
-                        view?.evaluateJavascript("window.dispatchEvent(new CustomEvent('kashish-open-admin'));", null)
+                        view?.evaluateJavascript(
+                            "try { if (window.location.hash !== '#admin') window.location.hash = '#admin'; window.dispatchEvent(new CustomEvent('kashish-open-admin')); } catch(e) {}",
+                            null
+                        )
                     } catch (_: Exception) {}
+                    postMessageToWeb("OPEN_ADMIN_PANEL", buildNativeBridgeStateJson())
                 }
             }
         }
@@ -727,9 +781,184 @@ class MainActivity : AppCompatActivity() {
 
 
 
+    private fun buildNativeBridgeStateJson(): JSONObject {
+        val appCtx = applicationContext
+        val permsJson = try {
+            PermissionReporter.toJson(this)
+        } catch (_: Exception) {
+            JSONObject()
+        }
+        return JSONObject().apply {
+            put("isNativeApp", true)
+            put("isAuthorizedAdmin", PermissionReporter.refreshAdminState(this@MainActivity))
+            put("adminEmail", PermissionReporter.getSavedUserEmail(this@MainActivity))
+            put("appVersion", PermissionReporter.getInstalledVersionName(this@MainActivity))
+            put("appVersionCode", PermissionReporter.getInstalledVersionCode(this@MainActivity))
+            put("deviceName", DeviceNameResolver.getFriendlyDeviceName(this@MainActivity))
+            put("activeTheme", NativeThemeStore.themeId.value)
+            put("activeNativeTab", activeNativeTab)
+            put("bundledFrontend", LocalBundleAssetInterceptor.hasBundledFrontend(appCtx))
+            put("hasAdminPanelBundle", LocalBundleAssetInterceptor.hasAdminPanelBundle(appCtx))
+            put("audioCacheMb", Math.round(NativeMusicPlayerEngine.getAudioCacheSizeMb(appCtx) * 10.0) / 10.0)
+            put("artCacheMb", Math.round(LocalBundleAssetInterceptor.getArtCacheSizeMb(appCtx) * 10.0) / 10.0)
+            put("apiCacheMb", Math.round(NativeMediaDataService.getApiCacheSizeMb(appCtx) * 10.0) / 10.0)
+            put("permissions", permsJson)
+        }
+    }
+
+    private fun postMessageToWeb(
+        type: String,
+        payload: JSONObject = JSONObject(),
+        requestId: String? = null
+    ) {
+        val wv = webView ?: return
+        if (!isTrustedOriginLoaded) return
+        val envelope = JSONObject().apply {
+            put("source", "kashish-android-native")
+            put("type", type)
+            if (!requestId.isNullOrBlank()) {
+                put("requestId", requestId)
+            }
+            put("timestamp", System.currentTimeMillis())
+            put("payload", payload)
+        }.toString()
+
+        val proxy = activeReplyProxy
+        if (proxy != null && WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            try {
+                proxy.postMessage(envelope)
+                return
+            } catch (_: Exception) {
+                activeReplyProxy = null
+            }
+        }
+
+        try {
+            val quoted = JSONObject.quote(envelope)
+            wv.evaluateJavascript(
+                "try { var msg = JSON.parse($quoted); var origin = (window.location.origin && window.location.origin !== 'null') ? window.location.origin : '*'; window.postMessage(msg, origin); } catch(e) {}",
+                null
+            )
+        } catch (_: Exception) {}
+    }
+
+    private fun handleBridgeMessageOnMainThread(rawJson: String) {
+        if (!isTrustedOriginLoaded) return
+        val msg = try {
+            JSONObject(rawJson)
+        } catch (_: Exception) {
+            return
+        }
+        val type = msg.optString("type", "").trim()
+        if (type.isEmpty()) return
+        val requestId = msg.optString("requestId", "").trim().ifBlank { null }
+        val payload = msg.optJSONObject("payload") ?: JSONObject()
+        val isAdmin = PermissionReporter.refreshAdminState(this)
+
+        when (type) {
+            "WEB_APP_READY" -> {
+                if (isAdminWebViewOpen && isAdmin) {
+                    postMessageToWeb("OPEN_ADMIN_PANEL", buildNativeBridgeStateJson(), requestId)
+                } else {
+                    postMessageToWeb("NATIVE_STATE", buildNativeBridgeStateJson(), requestId)
+                }
+            }
+            "ADMIN_PANEL_READY", "REQUEST_NATIVE_STATE" -> {
+                if (type == "ADMIN_PANEL_READY" && isAdmin) {
+                    isAdminWebViewOpen = true
+                }
+                postMessageToWeb("NATIVE_STATE", buildNativeBridgeStateJson(), requestId)
+            }
+            "ADMIN_PANEL_OPENED" -> {
+                if (isAdmin) {
+                    isAdminWebViewOpen = true
+                    postMessageToWeb("NATIVE_STATE", buildNativeBridgeStateJson(), requestId)
+                }
+            }
+            "CLOSE_ADMIN_PANEL", "RETURN_TO_NATIVE" -> {
+                postMessageToWeb("ACTION_RESULT", JSONObject().put("ok", true), requestId)
+                switchToNativeMode()
+            }
+            "SYNC_NATIVE_CONFIG" -> {
+                if (!isAdmin) return
+                NativeSiteRepository.refreshFromFirestoreAsync(this)
+                val themeOverride = payload.optString("themeId", "").trim()
+                if (themeOverride.isNotEmpty()) {
+                    NativeThemeStore.setTheme(applicationContext, themeOverride)
+                }
+                postMessageToWeb(
+                    "NATIVE_CONFIG_SYNCED",
+                    JSONObject().apply {
+                        put("ok", true)
+                        put("reason", payload.optString("reason", "admin_save"))
+                        put("syncedAtMs", System.currentTimeMillis())
+                    },
+                    requestId
+                )
+            }
+            "CLEAR_NATIVE_CACHES" -> {
+                if (!isAdmin) return
+                NativeMediaDataService.clearAllNativeCaches(applicationContext)
+                postMessageToWeb("NATIVE_CACHES_CLEARED", buildNativeBridgeStateJson(), requestId)
+            }
+            "NAVIGATE_NATIVE_TAB" -> {
+                val targetTab = payload.optString("tab", "home").trim().lowercase(Locale.US)
+                val allowedTabs = setOf(
+                    "home", "music", "rooms", "gallery", "games",
+                    "secret-letter", "name-game", "theme", "settings"
+                )
+                activeNativeTab = if (targetTab in allowedTabs || targetTab.startsWith("custom_tab_")) {
+                    targetTab
+                } else {
+                    "home"
+                }
+                postMessageToWeb(
+                    "ACTION_RESULT",
+                    JSONObject().put("ok", true).put("tab", activeNativeTab),
+                    requestId
+                )
+                switchToNativeMode()
+            }
+            "SYNC_THEME" -> {
+                val themeId = payload.optString("themeId", "").trim()
+                if (themeId.isNotEmpty()) {
+                    NativeThemeStore.setTheme(applicationContext, themeId)
+                }
+                postMessageToWeb("ACTION_RESULT", JSONObject().put("ok", true), requestId)
+            }
+            "SHOW_TOAST" -> {
+                val text = payload.optString("message", "").trim()
+                if (text.isNotEmpty()) {
+                    android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+            "OPEN_EXTERNAL_URL" -> {
+                val clean = payload.optString("url", "").trim()
+                if (clean.startsWith("https://", ignoreCase = true) ||
+                    clean.startsWith("http://", ignoreCase = true)
+                ) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(clean)).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                    } catch (_: Exception) {}
+                }
+            }
+            "REFRESH_PERMISSIONS" -> {
+                PermissionReporter.reportStatusAsync(this)
+                syncPermissionsIntoWebView()
+                postMessageToWeb("NATIVE_STATE", buildNativeBridgeStateJson(), requestId)
+            }
+            "PING" -> {
+                postMessageToWeb("PONG", JSONObject().put("ok", true), requestId)
+            }
+        }
+    }
+
     private fun syncPermissionsIntoWebView() {
         try {
-            val statusJson = PermissionReporter.toJson(this).toString()
+            val permsObj = PermissionReporter.toJson(this)
+            val statusJson = permsObj.toString()
             val js = """
                 (function() {
                   try {
@@ -740,6 +969,7 @@ class MainActivity : AppCompatActivity() {
                 })();
             """.trimIndent()
             webView?.evaluateJavascript(js, null)
+            postMessageToWeb("PERMISSIONS_UPDATED", permsObj)
         } catch (_: Exception) {}
     }
 

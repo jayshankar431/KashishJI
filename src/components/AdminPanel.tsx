@@ -34,6 +34,13 @@ import {
   isVersionOlder,
   syncContactsToCloud,
   parseClickedActionResponses,
+  isNativeApp,
+  postToAndroidBridge,
+  requestAndroidBridge,
+  requestNativeBridgeState,
+  subscribeAndroidBridgeMessages,
+  getCachedNativeBridgeState,
+  AndroidNativeBridgeState,
 } from '../androidBridge';
 import {
   useSite,
@@ -160,6 +167,49 @@ const FeatureControlCard: React.FC<FeatureControlCardProps> = React.memo(
   )
 );
 
+const AdminResolvedMediaThumb: React.FC<{
+  url?: string;
+  alt?: string;
+  isVideo?: boolean;
+  className?: string;
+}> = React.memo(({ url, alt, isVideo, className }) => {
+  const [resolved, setResolved] = useState<string>(() =>
+    url && !url.startsWith('firestore-chunked://') ? url : ''
+  );
+
+  useEffect(() => {
+    let active = true;
+    const raw = (url || '').trim();
+    if (!raw) {
+      setResolved('');
+      return;
+    }
+    if (!raw.startsWith('firestore-chunked://')) {
+      setResolved(raw);
+      return;
+    }
+    setResolved('');
+    resolveFirestoreMediaUrl(raw).then((res) => {
+      if (active) setResolved(res || '');
+    });
+    return () => {
+      active = false;
+    };
+  }, [url]);
+
+  if (!resolved) {
+    return (
+      <span className="text-[10px] opacity-60 px-2 text-center select-none">
+        Loading...
+      </span>
+    );
+  }
+  if (isVideo) {
+    return <video src={resolved} className={className || 'w-full h-full object-cover rounded-[12px]'} />;
+  }
+  return <img src={resolved} alt={alt || 'Media'} className={className || 'w-full h-full object-cover rounded-[12px]'} />;
+});
+
 export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const site = useSite();
 
@@ -212,6 +262,43 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       localStorage.setItem('kashish_admin_active_section', activeSection);
     } catch {}
   }, [activeSection]);
+
+  // Bi-directional postMessage bridge state when AdminPanel runs inside Android WebView
+  const runningInAndroidApk = isNativeApp();
+  const [nativeBridgeState, setNativeBridgeState] = useState<AndroidNativeBridgeState | null>(() =>
+    getCachedNativeBridgeState()
+  );
+  const [nativeBridgeBusy, setNativeBridgeBusy] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isOpen || !runningInAndroidApk) return;
+    let active = true;
+
+    postToAndroidBridge('ADMIN_PANEL_READY', { section: activeSection });
+    void requestNativeBridgeState().then((state) => {
+      if (active && state) setNativeBridgeState(state);
+    });
+
+    const unsub = subscribeAndroidBridgeMessages((msg) => {
+      if (!active) return;
+      if (
+        msg.type === 'NATIVE_STATE' ||
+        msg.type === 'OPEN_ADMIN_PANEL' ||
+        msg.type === 'NATIVE_CACHES_CLEARED' ||
+        msg.type === 'PERMISSIONS_UPDATED'
+      ) {
+        const next = getCachedNativeBridgeState();
+        if (next) setNativeBridgeState({ ...next });
+      } else if (msg.type === 'NATIVE_CONFIG_SYNCED') {
+        notifyStatus('Native APK shell synced with your latest changes!');
+      }
+    });
+
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [isOpen, runningInAndroidApk]);
 
   // Auth State
   const [currentUser, setCurrentUser] = useState<FirebaseUser | null>(() => auth.currentUser);
@@ -1228,6 +1315,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           await setDoc(doc(db, 'content', 'main'), { lockPhotoUrl: res.url }, { merge: true });
         }
       }
+      postToAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'media_upload' });
       notifyStatus(`Uploaded ${files.length} item(s) to ${uploadCategory}.`);
     } catch (err: any) {
       notifyStatus(`Upload error: ${err?.message || 'Failed'}`, true);
@@ -1263,6 +1351,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       }
       setDirectMediaUrl('');
       setDirectMediaName('');
+      postToAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'media_direct_url' });
       notifyStatus(`Added direct URL to ${uploadCategory}.`);
     } catch (err: any) {
       notifyStatus(`Error: ${err?.message || 'Permission denied'}`, true);
@@ -1659,6 +1748,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     };
     try {
       await setDoc(doc(db, 'content', 'main'), payload, { merge: true });
+      postToAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'content_editor' });
       notifyStatus('Live content saved! Reflected in app immediately.');
     } catch (err: any) {
       notifyStatus(`Save content failed: ${err?.message || 'Permission denied'}`, true);
@@ -1695,6 +1785,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     };
     try {
       await setDoc(doc(db, 'settings', 'config'), payload, { merge: true });
+      postToAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'app_control' });
       notifyStatus('App Control, Maintenance & APK Update settings saved live!');
     } catch (err: any) {
       notifyStatus(`App Control error: ${err?.message || 'Permission denied'}`, true);
@@ -1750,6 +1841,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         seen: false,
       });
 
+      postToAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'apk_force_update' });
       notifyStatus(`Mandatory APK Update v${targetVer} activated & push alert sent to her phone!`);
     } catch (err: any) {
       notifyStatus(`Update push error: ${err.message}`, true);
@@ -2242,6 +2334,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         },
         { merge: true }
       );
+      postToAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'cloudinary_config' });
 
       // Immediately sync localStorage so uploads & folder sync in this tab use it right away (never store secrets client-side)
       try {
@@ -2605,8 +2698,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
             <button onClick={() => setDark(!dark)} className={btnSecondary}>
               {dark ? 'Light' : 'Dark'}
             </button>
-            <button onClick={onClose} className={btnSecondary}>
-              Exit to App
+            <button
+              onClick={() => {
+                if (runningInAndroidApk) postToAndroidBridge('CLOSE_ADMIN_PANEL');
+                onClose();
+              }}
+              className={btnSecondary}
+            >
+              {runningInAndroidApk ? 'Back to Native App' : 'Exit to App'}
             </button>
           </div>
         </div>
@@ -2737,10 +2836,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => {
+              if (runningInAndroidApk) postToAndroidBridge('CLOSE_ADMIN_PANEL');
+              onClose();
+            }}
             className={`${btnPrimary} text-[11px] h-9 px-3 sm:px-4 uppercase tracking-wide font-bold shrink-0`}
           >
-            Exit
+            {runningInAndroidApk ? 'Back to App' : 'Exit'}
           </button>
         </div>
       </header>
@@ -2999,6 +3101,98 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   </div>
                 ))}
               </div>
+
+              {/* Bi-Directional Android WebView Bridge Controls (visible inside APK WebView) */}
+              {runningInAndroidApk && (
+                <div className={`p-3.5 sm:p-4 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3`}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-bold text-[12.5px] flex items-center gap-2">
+                        <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
+                        <span>Android APK WebView Bridge</span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                          {nativeBridgeState?.bridgeTransport === 'web-message-listener'
+                            ? 'WebMessagePort Active'
+                            : 'Bridge Connected'}
+                        </span>
+                      </div>
+                      <div className={`text-[11px] ${textMuted} mt-0.5`}>
+                        {nativeBridgeState
+                          ? `v${nativeBridgeState.appVersion} (code ${nativeBridgeState.appVersionCode}) · ${nativeBridgeState.deviceName} · Admin Bundle: ${nativeBridgeState.hasAdminPanelBundle ? 'Bundled Offline' : 'Online'} · Cache: ${(nativeBridgeState.audioCacheMb + nativeBridgeState.artCacheMb + nativeBridgeState.apiCacheMb).toFixed(1)} MB`
+                          : 'Connected to native Android shell'}
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={nativeBridgeBusy}
+                        onClick={async () => {
+                          setNativeBridgeBusy(true);
+                          try {
+                            const refreshed = await requestNativeBridgeState();
+                            if (refreshed) setNativeBridgeState(refreshed);
+                            notifyStatus('Android bridge state refreshed.');
+                          } finally {
+                            setNativeBridgeBusy(false);
+                          }
+                        }}
+                        className={btnSecondary}
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${nativeBridgeBusy ? 'animate-spin' : ''}`} />
+                        <span>Refresh Status</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={nativeBridgeBusy}
+                        onClick={async () => {
+                          setNativeBridgeBusy(true);
+                          try {
+                            await requestAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'manual_dashboard' });
+                            notifyStatus('Native Android app synced immediately!');
+                          } catch {
+                            postToAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'manual_dashboard' });
+                          } finally {
+                            setNativeBridgeBusy(false);
+                          }
+                        }}
+                        className={btnPrimary}
+                      >
+                        <span>Sync Native App</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={nativeBridgeBusy}
+                        onClick={async () => {
+                          setNativeBridgeBusy(true);
+                          try {
+                            await requestAndroidBridge('CLEAR_NATIVE_CACHES', {});
+                            const refreshed = await requestNativeBridgeState();
+                            if (refreshed) setNativeBridgeState(refreshed);
+                            notifyStatus('Cleared native audio, artwork & API caches.');
+                          } catch {
+                            postToAndroidBridge('CLEAR_NATIVE_CACHES', {});
+                          } finally {
+                            setNativeBridgeBusy(false);
+                          }
+                        }}
+                        className={btnSecondary}
+                      >
+                        <span>Clear Native Cache</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          postToAndroidBridge('CLOSE_ADMIN_PANEL');
+                          onClose();
+                        }}
+                        className={btnSecondary}
+                      >
+                        <span>Return to Native Shell</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Recent Activity Feed (Latest 20 Events) */}
               <div className={`rounded-[14px] overflow-hidden border ${borderCol}`}>
@@ -3665,11 +3859,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                 onClick={() => setPreviewMedia(item)}
                                 className={`aspect-video w-full rounded-[12px] border ${borderCol} overflow-hidden flex items-center justify-center cursor-pointer ${bgSubtle}`}
                               >
-                                {item.type === 'video' ? (
-                                  <video src={item.url} className="w-full h-full object-cover rounded-[12px]" />
-                                ) : (
-                                  <img src={item.url} alt={item.name} className="w-full h-full object-cover rounded-[12px]" />
-                                )}
+                                <AdminResolvedMediaThumb
+                                  url={item.url}
+                                  alt={item.name}
+                                  isVideo={item.type === 'video'}
+                                  className="w-full h-full object-cover rounded-[12px]"
+                                />
                               </div>
 
                               {renamingId === item.id ? (
@@ -3922,12 +4117,26 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                               </button>
                             )}
                             {item.type === 'photo' && item.mediaUrl && (
-                              <button
-                                onClick={() => setPreviewMedia({ url: item.mediaUrl, name: item.caption, type: 'image' })}
-                                className={`${btnSecondary} shrink-0`}
-                              >
-                                View Photo
-                              </button>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => setPreviewMedia({ url: item.mediaUrl, name: item.caption, type: 'image' })}
+                                  className={`w-11 h-11 rounded-[10px] border ${borderCol} overflow-hidden flex items-center justify-center ${bgSubtle} cursor-pointer shrink-0`}
+                                  title="Tap to view photo"
+                                >
+                                  <AdminResolvedMediaThumb
+                                    url={item.mediaUrl}
+                                    alt={item.caption || 'Sent photo'}
+                                    className="w-full h-full object-cover"
+                                  />
+                                </button>
+                                <button
+                                  onClick={() => setPreviewMedia({ url: item.mediaUrl, name: item.caption, type: 'image' })}
+                                  className={`${btnSecondary} shrink-0`}
+                                >
+                                  View Photo
+                                </button>
+                              </div>
                             )}
                           </div>
                         </td>
