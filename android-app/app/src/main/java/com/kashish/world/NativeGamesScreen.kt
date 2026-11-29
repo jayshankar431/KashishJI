@@ -2,6 +2,7 @@ package com.kashish.world
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,16 +21,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -44,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -66,25 +64,22 @@ private val GAME_TABS = listOf(
 @Composable
 fun NativeGamesScreen(
     site: NativeSiteConfig,
+    bottomInsetDp: Int,
     onBack: () -> Unit,
     onNavigateTab: (String) -> Unit,
     onPlayMusicQuery: (String) -> Unit
 ) {
+    val t = LocalKashishTheme.current
     var activeGame by remember { mutableStateOf("runaway") }
 
     if (!site.features.games) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0A0810))
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            Card(
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF151220)),
-                border = BorderStroke(1.dp, Color(0x33F472B6))
-            ) {
+            KashishSurfaceCard(shape = RoundedCornerShape(26.dp)) {
                 Column(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -92,7 +87,7 @@ fun NativeGamesScreen(
                 ) {
                     Text(
                         text = "Mini-Games section is currently paused.",
-                        color = Color.White,
+                        color = t.text,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center
@@ -100,9 +95,12 @@ fun NativeGamesScreen(
                     Button(
                         onClick = onBack,
                         shape = RoundedCornerShape(999.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899))
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = t.accent,
+                            contentColor = t.accentText
+                        )
                     ) {
-                        Text("Back to Rooms", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Back to Rooms", fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -111,38 +109,62 @@ fun NativeGamesScreen(
     }
 
     LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0A0810)),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = (bottomInsetDp + 24).dp
+        ),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        item(key = "header") {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+        item(key = "games_header") {
+            KashishSurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(26.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0x2810B981))
+                            .border(1.dp, Color(0x5510B981), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SportsEsports,
+                            contentDescription = null,
+                            tint = Color(0xFF10B981),
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
-                    Icon(Icons.Rounded.SportsEsports, contentDescription = null, tint = Color(0xFF34D399))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Playful Moments",
-                        color = Color(0xFFFFF1F2),
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Playful Moments",
+                            color = t.text,
+                            fontSize = 20.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "\"Laughter is the shortest distance between two hearts.\"",
+                            color = t.textSoft,
+                            fontSize = 12.sp,
+                            fontStyle = FontStyle.Italic
+                        )
+                    }
                 }
-                Text(
-                    text = "\"Laughter is the shortest distance between two hearts.\"",
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 13.sp,
-                    fontStyle = FontStyle.Italic,
-                    modifier = Modifier.padding(start = 12.dp)
-                )
             }
         }
 
-        item(key = "tabs") {
+        item(key = "games_tabs") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(GAME_TABS, key = { it.first }) { (id, label) ->
                     FilterChip(
@@ -150,10 +172,16 @@ fun NativeGamesScreen(
                         onClick = { activeGame = id },
                         label = { Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = Color(0xFFEC4899),
-                            selectedLabelColor = Color.White,
-                            containerColor = Color(0xFF161221),
-                            labelColor = Color(0xFFE2E8F0)
+                            selectedContainerColor = t.accent,
+                            selectedLabelColor = t.accentText,
+                            containerColor = t.card,
+                            labelColor = t.text
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = activeGame == id,
+                            borderColor = t.cardBorder,
+                            selectedBorderColor = t.accent
                         )
                     )
                 }
@@ -161,11 +189,9 @@ fun NativeGamesScreen(
         }
 
         item(key = "game_card") {
-            Card(
+            KashishSurfaceCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF151220)),
-                border = BorderStroke(1.dp, Color(0x33F472B6))
+                shape = RoundedCornerShape(26.dp)
             ) {
                 Box(modifier = Modifier.padding(20.dp)) {
                     when (activeGame) {
@@ -193,6 +219,7 @@ fun NativeGamesScreen(
 
 @Composable
 private fun NativeRunawayGame(name: String) {
+    val t = LocalKashishTheme.current
     var accepted by remember { mutableStateOf(false) }
     var noCount by remember { mutableIntStateOf(0) }
     val noLabels = listOf("No 😢", "Are you sure?", "Think again!", "Pretty please?", "Just click Yes 💖")
@@ -204,8 +231,9 @@ private fun NativeRunawayGame(name: String) {
     ) {
         Text(
             text = if (accepted) "Yay! You made my whole world glow, $name 💖✨" else "Will you always keep smiling for me, $name?",
-            color = Color.White,
+            color = t.text,
             fontSize = 18.sp,
+            fontFamily = FontFamily.Serif,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
@@ -213,25 +241,25 @@ private fun NativeRunawayGame(name: String) {
             Button(
                 onClick = { accepted = false; noCount = 0 },
                 shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899))
+                colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = t.accentText)
             ) {
-                Text("Play Again", color = Color.White)
+                Text("Play Again", fontWeight = FontWeight.Bold)
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(
                     onClick = { accepted = true },
                     shape = RoundedCornerShape(999.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899))
+                    colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = t.accentText)
                 ) {
-                    Text("Yes, Always! 💖", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Yes, Always! 💖", fontWeight = FontWeight.Bold)
                 }
                 OutlinedButton(
                     onClick = { noCount = (noCount + 1) % noLabels.size },
                     shape = RoundedCornerShape(999.dp),
-                    border = BorderStroke(1.dp, Color(0x55FFFFFF))
+                    border = BorderStroke(1.dp, t.cardBorder)
                 ) {
-                    Text(noLabels[noCount], color = Color(0xFFCBD5E1))
+                    Text(noLabels[noCount], color = t.textSoft)
                 }
             }
         }
@@ -240,6 +268,7 @@ private fun NativeRunawayGame(name: String) {
 
 @Composable
 private fun NativeHeartQuizGame(name: String) {
+    val t = LocalKashishTheme.current
     val questions = remember(name) {
         listOf(
             Triple("What makes $name's presence unforgettable?", listOf("Her warm smile", "Her kindness", "Both & everything ✨"), 2),
@@ -257,19 +286,32 @@ private fun NativeHeartQuizGame(name: String) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (finished) {
-            Text("Quiz Complete! 🎉", color = Color(0xFFFDE68A), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            Text("Score: $score / ${questions.size}", color = Color.White, fontSize = 16.sp)
+            Text(
+                "Quiz Complete! 🎉",
+                color = t.accent,
+                fontSize = 20.sp,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold
+            )
+            Text("Score: $score / ${questions.size}", color = t.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Button(
                 onClick = { qIdx = 0; score = 0; finished = false },
                 shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899))
+                colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = t.accentText)
             ) {
-                Text("Play Again", color = Color.White)
+                Text("Play Again", fontWeight = FontWeight.Bold)
             }
         } else {
             val (q, opts, correct) = questions[qIdx]
-            Text("Question ${qIdx + 1}/${questions.size}", color = Color(0xFFF9A8D4), fontSize = 12.sp)
-            Text(q, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+            Text("Question ${qIdx + 1}/${questions.size}", color = t.textSoft, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(
+                q,
+                color = t.text,
+                fontSize = 16.sp,
+                fontFamily = FontFamily.Serif,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            )
             opts.forEachIndexed { idx, opt ->
                 Button(
                     onClick = {
@@ -278,9 +320,10 @@ private fun NativeHeartQuizGame(name: String) {
                     },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF231B35))
+                    colors = ButtonDefaults.buttonColors(containerColor = t.cardSubtle, contentColor = t.text),
+                    border = BorderStroke(1.dp, t.cardBorder)
                 ) {
-                    Text(opt, color = Color.White)
+                    Text(opt, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -289,6 +332,7 @@ private fun NativeHeartQuizGame(name: String) {
 
 @Composable
 private fun NativeCatchHeartsGame() {
+    val t = LocalKashishTheme.current
     var running by remember { mutableStateOf(false) }
     var score by remember { mutableIntStateOf(0) }
     var timeLeft by remember { mutableIntStateOf(15) }
@@ -311,8 +355,8 @@ private fun NativeCatchHeartsGame() {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Score: $score 💖", color = Color(0xFFF9A8D4), fontWeight = FontWeight.Bold)
-            Text("Time: ${timeLeft}s", color = Color(0xFFFDE68A), fontWeight = FontWeight.Bold)
+            Text("Score: $score 💖", color = t.accent, fontWeight = FontWeight.Bold)
+            Text("Time: ${timeLeft}s", color = t.text, fontWeight = FontWeight.Bold)
         }
         for (row in 0 until 3) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -323,7 +367,8 @@ private fun NativeCatchHeartsGame() {
                         modifier = Modifier
                             .size(64.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .background(if (hasHeart) Color(0xFFEC4899) else Color(0xFF211B31))
+                            .background(if (hasHeart) t.accent else t.cardSubtle)
+                            .border(1.dp, if (hasHeart) t.accent else t.cardBorder, RoundedCornerShape(16.dp))
                             .clickable(enabled = hasHeart) {
                                 score++
                                 activeSpot = Random.nextInt(9)
@@ -338,15 +383,16 @@ private fun NativeCatchHeartsGame() {
         Button(
             onClick = { score = 0; timeLeft = 15; running = true },
             shape = RoundedCornerShape(999.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899))
+            colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = t.accentText)
         ) {
-            Text(if (running) "Playing..." else "Start Catching Hearts", color = Color.White)
+            Text(if (running) "Playing..." else "Start Catching Hearts", fontWeight = FontWeight.Bold)
         }
     }
 }
 
 @Composable
 private fun NativeMemoryMatchGame() {
+    val t = LocalKashishTheme.current
     val emojis = remember { listOf("💖", "🌹", "✨", "🎵", "🦋", "🌙") }
     var deck by remember { mutableStateOf((emojis + emojis).shuffled()) }
     var flipped by remember { mutableStateOf(setOf<Int>()) }
@@ -368,7 +414,7 @@ private fun NativeMemoryMatchGame() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Text("Matched ${matched.size / 2} / ${emojis.size}", color = Color(0xFFF9A8D4), fontWeight = FontWeight.Bold)
+        Text("Matched ${matched.size / 2} / ${emojis.size}", color = t.accent, fontWeight = FontWeight.Bold)
         for (row in 0 until 3) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 for (col in 0 until 4) {
@@ -378,13 +424,14 @@ private fun NativeMemoryMatchGame() {
                         modifier = Modifier
                             .size(58.dp)
                             .clip(RoundedCornerShape(14.dp))
-                            .background(if (isOpen) Color(0xFF2E1E44) else Color(0xFF211B31))
+                            .background(if (isOpen) t.accent.copy(alpha = 0.2f) else t.cardSubtle)
+                            .border(1.dp, if (isOpen) t.accent else t.cardBorder, RoundedCornerShape(14.dp))
                             .clickable(enabled = !isOpen && flipped.size < 2) {
                                 flipped = flipped + idx
                             },
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (isOpen) deck[idx] else "?", fontSize = 22.sp, color = Color.White)
+                        Text(if (isOpen) deck[idx] else "?", fontSize = 22.sp, color = t.text)
                     }
                 }
             }
@@ -392,34 +439,43 @@ private fun NativeMemoryMatchGame() {
         Button(
             onClick = { deck = (emojis + emojis).shuffled(); flipped = emptySet(); matched = emptySet() },
             shape = RoundedCornerShape(999.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899))
+            colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = t.accentText)
         ) {
-            Text("Shuffle Deck", color = Color.White)
+            Text("Shuffle Deck", fontWeight = FontWeight.Bold)
         }
     }
 }
 
 @Composable
 private fun NativeSpinWheelGame(compliments: List<String>) {
+    val t = LocalKashishTheme.current
     var result by remember { mutableStateOf("Tap Spin to get a sweet compliment ✨") }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(result, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(
+            result,
+            color = t.text,
+            fontSize = 16.sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
+        )
         Button(
             onClick = { result = compliments.randomOrNull() ?: "You are truly special 💖" },
             shape = RoundedCornerShape(999.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899))
+            colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = t.accentText)
         ) {
-            Text("Spin Compliment Wheel 🎡", color = Color.White, fontWeight = FontWeight.Bold)
+            Text("Spin Compliment Wheel 🎡", fontWeight = FontWeight.Bold)
         }
     }
 }
 
 @Composable
 private fun NativeScratchCardGame(name: String) {
+    val t = LocalKashishTheme.current
     var scratched by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -431,22 +487,28 @@ private fun NativeScratchCardGame(name: String) {
                 .fillMaxWidth()
                 .height(120.dp)
                 .clip(RoundedCornerShape(18.dp))
-                .background(if (scratched) Color(0xFF2B1738) else Color(0xFF94A3B8))
+                .background(if (scratched) t.accent.copy(alpha = 0.16f) else t.cardSubtle)
+                .border(1.dp, if (scratched) t.accent else t.cardBorder, RoundedCornerShape(18.dp))
                 .clickable { scratched = true },
             contentAlignment = Alignment.Center
         ) {
             Text(
                 text = if (scratched) "🎁 Unlimited hugs & smiles reserved just for you, $name! 💖" else "Tap to Scratch & Reveal ✨",
-                color = if (scratched) Color(0xFFFDE68A) else Color(0xFF0F172A),
+                color = t.text,
                 fontSize = 15.sp,
+                fontFamily = FontFamily.Serif,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(16.dp)
             )
         }
         if (scratched) {
-            OutlinedButton(onClick = { scratched = false }, shape = RoundedCornerShape(999.dp)) {
-                Text("Reset Card", color = Color(0xFFF9A8D4))
+            OutlinedButton(
+                onClick = { scratched = false },
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, t.cardBorder)
+            ) {
+                Text("Reset Card", color = t.accent)
             }
         }
     }
@@ -454,17 +516,24 @@ private fun NativeScratchCardGame(name: String) {
 
 @Composable
 private fun NativeLoveMeterGame(name: String) {
+    val t = LocalKashishTheme.current
     var percent by remember { mutableIntStateOf(100) }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("Bond Meter for $name: $percent% 💖", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(
+            "Bond Meter for $name: $percent% 💖",
+            color = t.text,
+            fontSize = 18.sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.Bold
+        )
         LinearProgressIndicator(
             progress = { percent / 100f },
-            color = Color(0xFFEC4899),
-            trackColor = Color(0x33FFFFFF),
+            color = t.accent,
+            trackColor = t.cardSubtle,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(10.dp)
@@ -473,15 +542,16 @@ private fun NativeLoveMeterGame(name: String) {
         Button(
             onClick = { percent = Random.nextInt(96, 101) },
             shape = RoundedCornerShape(999.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899))
+            colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = t.accentText)
         ) {
-            Text("Measure Again ✨", color = Color.White)
+            Text("Measure Again ✨", fontWeight = FontWeight.Bold)
         }
     }
 }
 
 @Composable
 private fun NativeTruthOrDareGame() {
+    val t = LocalKashishTheme.current
     val truths = remember {
         listOf(
             "What is your favorite memory we share together?",
@@ -503,21 +573,28 @@ private fun NativeTruthOrDareGame() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text(prompt, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        Text(
+            prompt,
+            color = t.text,
+            fontSize = 16.sp,
+            fontFamily = FontFamily.Serif,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(
                 onClick = { prompt = "Truth: ${truths.random()}" },
                 shape = RoundedCornerShape(999.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899))
+                colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = t.accentText)
             ) {
-                Text("Truth", color = Color.White)
+                Text("Truth", fontWeight = FontWeight.Bold)
             }
             OutlinedButton(
                 onClick = { prompt = "Dare: ${dares.random()}" },
                 shape = RoundedCornerShape(999.dp),
-                border = BorderStroke(1.dp, Color(0x66F472B6))
+                border = BorderStroke(1.dp, t.cardBorder)
             ) {
-                Text("Dare", color = Color(0xFFF9A8D4))
+                Text("Dare", color = t.accent, fontWeight = FontWeight.Bold)
             }
         }
     }

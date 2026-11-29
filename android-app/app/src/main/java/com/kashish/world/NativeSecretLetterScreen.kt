@@ -1,8 +1,13 @@
 package com.kashish.world
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -10,122 +15,382 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import java.util.Calendar
+import java.util.TimeZone
+import kotlin.math.roundToInt
 
 @Composable
 fun NativeSecretLetterScreen(
     site: NativeSiteConfig,
-    onBack: () -> Unit,
-    onNavigateTab: (String) -> Unit,
-    onPlayMusicQuery: (String) -> Unit
+    bottomInsetDp: Int
 ) {
-    var unlocked by remember { mutableStateOf(false) }
+    val t = LocalKashishTheme.current
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0A0810)),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        item(key = "header") {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+    var inputCode by remember { mutableStateOf("") }
+    var unlocked by remember { mutableStateOf(false) }
+    var showHint by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf("") }
+    val shakeOffset = remember { Animatable(0f) }
+
+    // Exact dynamic MMYYDD password matching SecretLetterSection.tsx (IST timezone)
+    val expectedCode = remember {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata"))
+        val mm = (cal.get(Calendar.MONTH) + 1).toString().padStart(2, '0')
+        val yy = (cal.get(Calendar.YEAR) % 100).toString().padStart(2, '0')
+        val dd = cal.get(Calendar.DAY_OF_MONTH).toString().padStart(2, '0')
+        "$mm$yy$dd"
+    }
+
+    fun tryUnlock() {
+        val cleaned = inputCode.trim()
+        if (cleaned == expectedCode || cleaned.equals(site.name, ignoreCase = true)) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            unlocked = true
+            errorText = ""
+        } else {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            errorText = "That code doesn't match today's key. Tap Hint for a clue 💌"
+            scope.launch {
+                val pattern = listOf(-16f, 16f, -12f, 12f, -6f, 6f, 0f)
+                for (dx in pattern) {
+                    shakeOffset.animateTo(dx, tween(45))
                 }
-                Icon(
-                    imageVector = if (unlocked) Icons.Rounded.LockOpen else Icons.Rounded.Lock,
-                    contentDescription = null,
-                    tint = Color(0xFFFBBF24)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "The Secret Letter",
-                    color = Color(0xFFFFF1F2),
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold
-                )
             }
         }
+    }
 
-        item(key = "letter_card") {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1326)),
-                border = BorderStroke(1.dp, Color(0x44FBBF24))
-            ) {
-                Column(
-                    modifier = Modifier.padding(22.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 12.dp,
+            bottom = (bottomInsetDp + 24).dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item(key = "secret_letter_content") {
+            if (!unlocked) {
+                KashishSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset { IntOffset(shakeOffset.value.roundToInt(), 0) },
+                    shape = RoundedCornerShape(30.dp)
                 ) {
-                    if (!unlocked) {
-                        Text(
-                            text = "A private letter sealed for ${site.name} 💌",
-                            color = Color(0xFFFDE68A),
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Button(
-                            onClick = { unlocked = true },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(66.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.linearGradient(listOf(Color(0xFFF59E0B), t.accent))
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Text("Open Secret Letter ✨", color = Color.White, fontWeight = FontWeight.Bold)
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "Locked",
+                                tint = Color.White,
+                                modifier = Modifier.size(30.dp)
+                            )
                         }
-                    } else {
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
                         Text(
-                            text = "For ${site.name},",
-                            color = Color(0xFFFDE68A),
-                            fontSize = 18.sp,
+                            text = "The Secret Letter",
+                            color = t.text,
+                            fontSize = 24.sp,
+                            fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = "Sealed exclusively for ${site.name}. Enter today's 6-digit date code to read what's inside.",
+                            color = t.textSoft,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(20.dp))
+
+                        OutlinedTextField(
+                            value = inputCode,
+                            onValueChange = { next ->
+                                if (next.length <= 12) {
+                                    inputCode = next
+                                    errorText = ""
+                                }
+                            },
+                            placeholder = {
+                                Text(
+                                    text = "Enter secret code (MMYYDD)",
+                                    color = t.textSoft.copy(alpha = 0.65f),
+                                    fontSize = 14.sp
+                                )
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Done
+                            ),
+                            keyboardActions = KeyboardActions(onDone = { tryUnlock() }),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = t.inputBg,
+                                unfocusedContainerColor = t.inputBg,
+                                focusedBorderColor = t.accent,
+                                unfocusedBorderColor = t.cardBorder,
+                                focusedTextColor = t.text,
+                                unfocusedTextColor = t.text,
+                                cursorColor = t.accent
+                            ),
                             modifier = Modifier.fillMaxWidth()
                         )
+
+                        if (errorText.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = errorText,
+                                color = Color(0xFFFB7185),
+                                fontSize = 12.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Button(
+                            onClick = { tryUnlock() },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = t.accent,
+                                contentColor = t.accentText
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LockOpen,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Unlock Letter 💌",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
                         Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(t.cardSubtle)
+                                .border(1.dp, t.cardBorder, RoundedCornerShape(999.dp))
+                                .clickable { showHint = !showHint }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.HelpOutline,
+                                contentDescription = null,
+                                tint = t.accent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (showHint) "Hide Hint" else "Need a Hint?",
+                                color = t.textSoft,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showHint) {
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 12.dp)
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(t.cardSubtle)
+                                    .border(1.dp, t.cardBorder, RoundedCornerShape(14.dp))
+                                    .padding(12.dp)
+                            ) {
+                                Text(
+                                    text = site.passwordHint,
+                                    color = t.text,
+                                    fontSize = 12.5.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                KashishSurfaceCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(30.dp),
+                    borderWidth = 1.5.dp,
+                    borderColor = Color(0x88F59E0B)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 26.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0x28F59E0B))
+                                .border(1.dp, Color(0x66F59E0B), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color(0xFFF59E0B),
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Unlocked With Love",
+                                color = if (t.isDark) Color(0xFFFDE68A) else Color(0xFFB45309),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
                         Text(
-                            text = site.personalMessage,
-                            color = Color(0xFFFFFBEB),
-                            fontSize = 15.sp,
-                            fontStyle = FontStyle.Italic,
-                            lineHeight = 23.sp,
-                            modifier = Modifier.fillMaxWidth()
+                            text = "Dearest ${site.name},",
+                            color = t.text,
+                            fontSize = 24.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(t.cardSubtle)
+                                .border(1.dp, t.cardBorder, RoundedCornerShape(20.dp))
+                                .padding(18.dp)
+                        ) {
+                            Text(
+                                text = site.personalMessage,
+                                color = t.text,
+                                fontSize = 15.5.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontStyle = FontStyle.Italic,
+                                lineHeight = 25.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(18.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = null,
+                                tint = t.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Always & Forever Yours",
+                                color = t.textSoft,
+                                fontSize = 13.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        Text(
+                            text = "Seal Letter Again",
+                            color = t.accent,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable {
+                                    unlocked = false
+                                    inputCode = ""
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
                 }
-            }
-        }
-
-        val bottomSlots = site.dynamicSlots["secret_letter_bottom"].orEmpty()
-        if (bottomSlots.isNotEmpty()) {
-            item(key = "secret_letter_bottom_slots") {
-                NativeDynamicSlotList(bottomSlots, onNavigateTab, onPlayMusicQuery)
             }
         }
     }

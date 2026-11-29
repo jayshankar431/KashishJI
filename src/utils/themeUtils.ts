@@ -46,8 +46,10 @@ export function applyThemeToDocument(theme: AppThemeId): void {
     if (typeof window !== 'undefined' && window.localStorage) {
       window.localStorage.setItem('kashishTheme', theme);
     }
+    const androidBridge = (window as unknown as { AndroidApp?: { syncNativeTheme?: (t: string) => void } }).AndroidApp;
+    androidBridge?.syncNativeTheme?.(theme);
   } catch {
-    // Safe fallback if localStorage is blocked
+    // Safe fallback if localStorage or native bridge is unavailable
   }
 }
 

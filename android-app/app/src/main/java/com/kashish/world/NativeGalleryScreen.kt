@@ -1,8 +1,8 @@
 package com.kashish.world
 
 import android.content.Context
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,23 +15,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +45,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,6 +62,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+@Immutable
 data class NativeGalleryItem(
     val id: String,
     val url: String,
@@ -68,10 +72,12 @@ data class NativeGalleryItem(
 @Composable
 fun NativeGalleryScreen(
     site: NativeSiteConfig,
-    onBack: () -> Unit
+    bottomInsetDp: Int
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val t = LocalKashishTheme.current
+
     var items by remember { mutableStateOf(loadCachedGallery(context)) }
     var isLoading by remember { mutableStateOf(false) }
     var selectedPhoto by remember { mutableStateOf<NativeGalleryItem?>(null) }
@@ -91,86 +97,133 @@ fun NativeGalleryScreen(
         refreshGallery()
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF0A0810))
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(2),
+        contentPadding = PaddingValues(
+            start = 14.dp,
+            end = 14.dp,
+            top = 12.dp,
+            bottom = (bottomInsetDp + 24).dp
+        ),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
-            }
-            Icon(Icons.Rounded.Collections, contentDescription = null, tint = Color(0xFFF472B6))
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Memories of ${site.name}",
-                color = Color(0xFFFFF1F2),
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(onClick = { refreshGallery() }) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh", tint = Color(0xFFCBD5E1))
+        item(key = "gallery_header", span = { GridItemSpan(2) }) {
+            KashishSurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(t.accent.copy(alpha = 0.16f))
+                            .border(1.dp, t.accent.copy(alpha = 0.35f), RoundedCornerShape(14.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Collections,
+                            contentDescription = null,
+                            tint = t.accent,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Memories of ${site.name}",
+                            color = t.text,
+                            fontSize = 18.sp,
+                            fontFamily = FontFamily.Serif,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (items.isNotEmpty()) "${items.size} cherished moments" else "Tap refresh to sync memories",
+                            color = t.textSoft,
+                            fontSize = 12.sp
+                        )
+                    }
+                    IconButton(
+                        onClick = { refreshGallery() },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(t.cardSubtle)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Refresh,
+                            contentDescription = "Refresh",
+                            tint = t.accent,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
             }
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            if (isLoading && items.isEmpty()) {
-                CircularProgressIndicator(
-                    color = Color(0xFFEC4899),
-                    modifier = Modifier.align(Alignment.Center)
-                )
-            } else if (items.isEmpty()) {
-                Text(
-                    text = "No photos synced yet. Upload from Admin Panel & tap Refresh ✨",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 13.sp,
-                    modifier = Modifier.align(Alignment.Center).padding(24.dp)
-                )
-            } else {
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 96.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize()
+        if (isLoading && items.isEmpty()) {
+            item(key = "gallery_loading", span = { GridItemSpan(2) }) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    items(items, key = { it.id }) { photo ->
-                        Card(
+                    CircularProgressIndicator(color = t.accent)
+                }
+            }
+        } else if (items.isEmpty()) {
+            item(key = "gallery_empty", span = { GridItemSpan(2) }) {
+                KashishSurfaceCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp)
+                ) {
+                    Text(
+                        text = "No photos synced yet. Upload from Admin Panel & tap Refresh ✨",
+                        color = t.textSoft,
+                        fontSize = 13.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp)
+                    )
+                }
+            }
+        } else {
+            items(items, key = { it.id }) { photo ->
+                KashishSurfaceCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectedPhoto = photo },
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    Column {
+                        AsyncImage(
+                            model = photo.url,
+                            contentDescription = photo.caption,
+                            contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { selectedPhoto = photo },
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color(0xFF151220)),
-                            border = BorderStroke(1.dp, Color(0x26FFFFFF))
-                        ) {
-                            Column {
-                                AsyncImage(
-                                    model = photo.url,
-                                    contentDescription = photo.caption,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(1f)
-                                        .background(Color(0xFF211B31))
-                                )
-                                if (photo.caption.isNotBlank()) {
-                                    Text(
-                                        text = photo.caption,
-                                        color = Color(0xFFE2E8F0),
-                                        fontSize = 11.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
+                                .aspectRatio(1f)
+                                .background(t.cardSubtle)
+                        )
+                        if (photo.caption.isNotBlank()) {
+                            Text(
+                                text = photo.caption,
+                                color = t.text,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            )
                         }
                     }
                 }
@@ -186,7 +239,7 @@ fun NativeGalleryScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color(0xF2050507))
+                    .background(Color(0xF5050409))
                     .clickable { selectedPhoto = null }
             ) {
                 AsyncImage(
@@ -201,7 +254,9 @@ fun NativeGalleryScreen(
                     onClick = { selectedPhoto = null },
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(16.dp)
+                        .padding(20.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x66FFFFFF))
                 ) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
                 }
@@ -211,6 +266,7 @@ fun NativeGalleryScreen(
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(24.dp)

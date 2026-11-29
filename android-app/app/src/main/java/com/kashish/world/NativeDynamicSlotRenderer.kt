@@ -3,7 +3,6 @@ package com.kashish.world
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,15 +13,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -37,24 +34,24 @@ fun NativeDynamicSlotList(
 ) {
     if (items.isEmpty()) return
     val context = LocalContext.current
+    val t = LocalKashishTheme.current
 
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         items.forEach { item ->
-            Card(
+            KashishSurfaceCard(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF171322)),
-                border = BorderStroke(1.dp, Color(0x33F472B6))
+                shape = RoundedCornerShape(22.dp)
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     if (item.title.isNotBlank()) {
                         Text(
                             text = item.title,
-                            color = Color(0xFFFFF1F2),
+                            color = t.text,
                             fontSize = 16.sp,
+                            fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -62,7 +59,7 @@ fun NativeDynamicSlotList(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = item.subtitle,
-                            color = Color(0xFFF9A8D4),
+                            color = t.textSoft,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
                         )
@@ -71,7 +68,7 @@ fun NativeDynamicSlotList(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = item.content,
-                            color = Color(0xFFE2D9F3),
+                            color = t.text.copy(alpha = 0.88f),
                             fontSize = 14.sp,
                             fontStyle = if (item.type == "quote") FontStyle.Italic else FontStyle.Normal,
                             lineHeight = 20.sp
@@ -91,7 +88,10 @@ fun NativeDynamicSlotList(
                     }
                     if (item.actionType.isNotBlank() && item.actionTarget.isNotBlank()) {
                         Spacer(modifier = Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            horizontalArrangement = Arrangement.End,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
                             Button(
                                 onClick = {
                                     handleDynamicSlotAction(
@@ -103,11 +103,13 @@ fun NativeDynamicSlotList(
                                     )
                                 },
                                 shape = RoundedCornerShape(999.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFEC4899))
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = t.accent,
+                                    contentColor = t.accentText
+                                )
                             ) {
                                 Text(
                                     text = item.buttonLabel.ifBlank { "Open" },
-                                    color = Color.White,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold
                                 )

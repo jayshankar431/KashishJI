@@ -51,6 +51,7 @@ data class NativeSiteConfig(
     val homeMessage: String = "A private sanctuary crafted for every smile, memory, and quiet moment.",
     val personalMessage: String = "My dearest Kashish, every moment with you is a treasure I hold close to my heart.",
     val lockPhotoUrl: String = "",
+    val passwordHint: String = "Hint: Today's date in MMYYDD format",
     val callPhoneNumber: String = "9817905531",
     val features: NativeAppFeatures = NativeAppFeatures(),
     val dynamicSlots: Map<String, List<NativeDynamicSlotItem>> = emptyMap(),
@@ -328,6 +329,10 @@ object NativeSiteRepository {
                 "My dearest Kashish, every moment with you is a treasure I hold close to my heart."
             ).ifBlank { "My dearest Kashish, every moment with you is a treasure I hold close to my heart." },
             lockPhotoUrl = obj.optString("lockPhotoUrl", ""),
+            passwordHint = obj.optString(
+                "passwordHint",
+                "Hint: Today's date in MMYYDD format"
+            ).ifBlank { "Hint: Today's date in MMYYDD format" },
             callPhoneNumber = obj.optString("callPhoneNumber", "9817905531").ifBlank { "9817905531" },
             features = features,
             dynamicSlots = slotsMap,

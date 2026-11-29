@@ -445,58 +445,63 @@ object NativeMediaDataService {
         }
     }
 
+    fun fetchLyricsSync(context: Context, title: String, artist: String): String {
+        val appCtx = context.applicationContext
+        val cleanTitle = sanitizeSongTitle(title)
+        val primaryArtist = artist.split(",", "&").firstOrNull()?.trim() ?: ""
+        val cacheKey = "${cleanTitle.lowercase()}::${primaryArtist.lowercase()}"
+
+        readDiskOrMemCache(appCtx, "lyrics_lrc", cacheKey, LYRICS_TTL_MS)?.let { cached ->
+            return cached
+        }
+
+        fun queryLrclib(urlStr: String): JSONObject? {
+            var conn: HttpURLConnection? = null
+            return try {
+                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    setRequestProperty("User-Agent", "KashishWorldApp/3.2 (Android)")
+                }
+                if (conn.responseCode !in 200..299) return null
+                val raw = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val item = arr.optJSONObject(i) ?: continue
+                    val synced = item.optString("syncedLyrics", "").trim()
+                    val plain = item.optString("plainLyrics", "").trim()
+                    if (synced.isNotEmpty() || plain.isNotEmpty()) {
+                        return JSONObject().apply {
+                            put("syncedLyrics", synced)
+                            put("plainLyrics", plain)
+                        }
+                    }
+                }
+                null
+            } catch (_: Exception) {
+                null
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+        }
+
+        val encodedTitle = URLEncoder.encode(cleanTitle, "UTF-8")
+        val encodedArtist = URLEncoder.encode(primaryArtist, "UTF-8")
+        val hit = queryLrclib("https://lrclib.net/api/search?track_name=$encodedTitle&artist_name=$encodedArtist")
+            ?: queryLrclib("https://lrclib.net/api/search?q=${URLEncoder.encode("$cleanTitle $primaryArtist".trim(), "UTF-8")}")
+
+        val out = hit?.toString() ?: "{}"
+        if (hit != null) {
+            writeDiskAndMemCache(appCtx, "lyrics_lrc", cacheKey, out)
+        }
+        return out
+    }
+
     fun fetchLyricsAsync(context: Context, reqId: String, title: String, artist: String) {
         val appCtx = context.applicationContext
         ioExecutor.execute {
-            val cleanTitle = sanitizeSongTitle(title)
-            val primaryArtist = artist.split(",", "&").firstOrNull()?.trim() ?: ""
-            val cacheKey = "${cleanTitle.lowercase()}::${primaryArtist.lowercase()}"
-
-            readDiskOrMemCache(appCtx, "lyrics_lrc", cacheKey, LYRICS_TTL_MS)?.let { cached ->
-                MainActivity.resolveNativeAsyncCallback(reqId, cached)
-                return@execute
-            }
-
-            fun queryLrclib(urlStr: String): JSONObject? {
-                var conn: HttpURLConnection? = null
-                return try {
-                    conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                        requestMethod = "GET"
-                        connectTimeout = 5000
-                        readTimeout = 5000
-                        setRequestProperty("User-Agent", "KashishWorldApp/3.2 (Android)")
-                    }
-                    if (conn.responseCode !in 200..299) return null
-                    val raw = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
-                    val arr = JSONArray(raw)
-                    for (i in 0 until arr.length()) {
-                        val item = arr.optJSONObject(i) ?: continue
-                        val synced = item.optString("syncedLyrics", "").trim()
-                        val plain = item.optString("plainLyrics", "").trim()
-                        if (synced.isNotEmpty() || plain.isNotEmpty()) {
-                            return JSONObject().apply {
-                                put("syncedLyrics", synced)
-                                put("plainLyrics", plain)
-                            }
-                        }
-                    }
-                    null
-                } catch (_: Exception) {
-                    null
-                } finally {
-                    try { conn?.disconnect() } catch (_: Exception) {}
-                }
-            }
-
-            val encodedTitle = URLEncoder.encode(cleanTitle, "UTF-8")
-            val encodedArtist = URLEncoder.encode(primaryArtist, "UTF-8")
-            val hit = queryLrclib("https://lrclib.net/api/search?track_name=$encodedTitle&artist_name=$encodedArtist")
-                ?: queryLrclib("https://lrclib.net/api/search?q=${URLEncoder.encode("$cleanTitle $primaryArtist".trim(), "UTF-8")}")
-
-            val out = hit?.toString() ?: "{}"
-            if (hit != null) {
-                writeDiskAndMemCache(appCtx, "lyrics_lrc", cacheKey, out)
-            }
+            val out = fetchLyricsSync(appCtx, title, artist)
             MainActivity.resolveNativeAsyncCallback(reqId, out)
         }
     }

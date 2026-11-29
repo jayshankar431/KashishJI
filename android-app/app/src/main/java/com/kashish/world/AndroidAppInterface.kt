@@ -150,6 +150,21 @@ class AndroidAppInterface(private val context: Context) {
         PermissionReporter.reportStatusAsync(context)
         FirestoreOverlayBackgroundService.startServiceSafely(context)
         NativeSiteRepository.refreshFromFirestoreAsync(context)
+        if (token.isNotBlank()) {
+            MainActivity.onWebAuthReady()
+        }
+    }
+
+    @JavascriptInterface
+    fun syncNativeTheme(themeId: String) {
+        if (!isTrustedOrigin()) return
+        NativeThemeStore.setTheme(context.applicationContext, themeId)
+    }
+
+    @JavascriptInterface
+    fun returnToNativeShell() {
+        if (!isTrustedOrigin()) return
+        MainActivity.returnToNativeFromWeb()
     }
 
     @JavascriptInterface

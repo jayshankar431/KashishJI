@@ -16,12 +16,13 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.view.View
 import android.widget.FrameLayout
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ComposeView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -35,6 +36,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowInsetsControllerCompat
 import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
@@ -61,9 +63,26 @@ class MainActivity : AppCompatActivity() {
         @Volatile
         private var activeWebViewRef: WeakReference<WebView>? = null
         @Volatile
+        private var activeActivityRef: WeakReference<MainActivity>? = null
+        @Volatile
         var isTrustedOriginLoaded: Boolean = true
             private set
         private val mainHandler = Handler(Looper.getMainLooper())
+
+        fun onWebAuthReady() {
+            mainHandler.post {
+                val act = activeActivityRef?.get() ?: return@post
+                if (!act.isNativeMode && !act.isExplicitWebSubRoom) {
+                    act.switchToNativeMode()
+                }
+            }
+        }
+
+        fun returnToNativeFromWeb() {
+            mainHandler.post {
+                activeActivityRef?.get()?.switchToNativeMode()
+            }
+        }
 
         fun isTrustedAppUrl(url: String?): Boolean {
             if (url.isNullOrBlank()) return false
@@ -79,6 +98,15 @@ class MainActivity : AppCompatActivity() {
 
         fun dispatchMediaAction(action: String) {
             mainHandler.post {
+                val act = activeActivityRef?.get()
+                if (act != null && act.isNativeMode) {
+                    when (action.lowercase(Locale.US)) {
+                        "next" -> NativeMusicSession.skipNext(act)
+                        "prev", "previous" -> NativeMusicSession.skipPrevious(act)
+                        "toggle", "play", "pause" -> NativeMusicSession.togglePlayPause()
+                    }
+                    return@post
+                }
                 val wv = activeWebViewRef?.get() ?: return@post
                 try {
                     wv.onResume()
@@ -143,6 +171,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var composeView: ComposeView
     private var activeNativeTab by mutableStateOf("home")
     private var isNativeMode by mutableStateOf(true)
+    private var isExplicitWebSubRoom: Boolean = false
     private var filePickerCallback: ValueCallback<Array<Uri>>? = null
     private var cameraImageUri: Uri? = null
     private var lastPermissionSyncElapsedMs: Long = 0L
@@ -211,7 +240,13 @@ class MainActivity : AppCompatActivity() {
                 .build()
         )
 
-        window.decorView.setBackgroundColor(Color.parseColor("#050507"))
+        activeActivityRef = WeakReference(this)
+        NativeThemeStore.init(this)
+        NativeMusicSession.initEq(this)
+
+        val initialPalette = KashishThemes.byId(NativeThemeStore.themeId.value)
+        window.decorView.setBackgroundColor(initialPalette.bg.toArgb())
+        applySystemBarsAppearance(isDarkTheme = initialPalette.isDark)
 
         // Create high-importance notification channels & start the Truecaller Background Service
         SoundCacheManager.ensureDefaultChannels(this)
@@ -219,18 +254,29 @@ class MainActivity : AppCompatActivity() {
         NativeSiteRepository.initAndRefresh(this)
 
         val hasSavedAuth = PermissionReporter.getSavedAuthToken(this).isNotBlank()
-        isNativeMode = false
+        isNativeMode = hasSavedAuth
 
         rootContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#0A0810"))
+            setBackgroundColor(initialPalette.bg.toArgb())
         }
 
         composeView = ComposeView(this).apply {
             visibility = if (isNativeMode) View.VISIBLE else View.GONE
             setContent {
-                MaterialTheme(colorScheme = darkColorScheme()) {
+                val activeThemeId by NativeThemeStore.themeId.collectAsStateWithLifecycle()
+                val currentPalette = KashishThemes.byId(activeThemeId)
+
+                LaunchedEffect(activeThemeId) {
+                    val bgArgb = currentPalette.bg.toArgb()
+                    window.decorView.setBackgroundColor(bgArgb)
+                    rootContainer.setBackgroundColor(bgArgb)
+                    applySystemBarsAppearance(isDarkTheme = currentPalette.isDark)
+                }
+
+                KashishTheme(themeId = activeThemeId) {
                     NativeMainShell(
                         activeTab = activeNativeTab,
+                        activeThemeId = activeThemeId,
                         onSelectTab = { tab ->
                             activeNativeTab = tab
                             switchToNativeMode()
@@ -260,6 +306,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun applySystemBarsAppearance(isDarkTheme: Boolean) {
+        try {
+            val controller = WindowInsetsControllerCompat(window, window.decorView)
+            controller.isAppearanceLightStatusBars = !isDarkTheme
+            controller.isAppearanceLightNavigationBars = !isDarkTheme
+        } catch (_: Exception) {}
+    }
+
     private fun ensureWebViewCreated(): WebView {
         webView?.let { return it }
         val wv = KeepAliveWebView(this).apply {
@@ -282,13 +336,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun switchToNativeMode() {
+        isExplicitWebSubRoom = false
         isNativeMode = true
         composeView.visibility = View.VISIBLE
         webView?.visibility = View.GONE
+        val palette = KashishThemes.byId(NativeThemeStore.themeId.value)
+        applySystemBarsAppearance(isDarkTheme = palette.isDark)
         NativeSiteRepository.refreshFromFirestoreAsync(this)
     }
 
     private fun openWebSection(sectionId: String) {
+        isExplicitWebSubRoom = true
         isNativeMode = false
         composeView.visibility = View.GONE
         val wv = ensureWebViewCreated()
@@ -404,6 +462,8 @@ class MainActivity : AppCompatActivity() {
         filePickerCallback = null
         activeWebViewRef?.clear()
         activeWebViewRef = null
+        activeActivityRef?.clear()
+        activeActivityRef = null
         isTrustedOriginLoaded = false
         try {
             webView?.let { wv ->
@@ -441,6 +501,16 @@ class MainActivity : AppCompatActivity() {
         val section = incoming.getStringExtra("open_section")?.trim() ?: return
         if (section.isNotEmpty()) {
             incoming.removeExtra("open_section")
+            val nativeTabs = setOf("home", "music", "rooms", "gallery", "games", "secret-letter", "name-game", "theme")
+            if (isNativeMode && section in nativeTabs) {
+                activeNativeTab = section
+                switchToNativeMode()
+                return
+            }
+            if (isNativeMode && section !in nativeTabs) {
+                openWebSection(section)
+                return
+            }
             try {
                 webView?.evaluateJavascript(
                     "window.dispatchEvent(new CustomEvent('kashish-open-section', { detail: ${JSONObject.quote(section)} }));",
