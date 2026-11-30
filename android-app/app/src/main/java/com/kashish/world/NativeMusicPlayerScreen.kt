@@ -843,7 +843,7 @@ fun NativeMusicPlayerScreen(
                         .border(1.dp, t.ytmBorder, CircleShape)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            showLibraryInPlayer = true
+                            onOpenLibrary()
                         },
                     contentAlignment = Alignment.Center
                 ) {

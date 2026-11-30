@@ -352,6 +352,77 @@ object NativeCloudActions {
     }
 
     /**
+     * Uploads a photo or video URI from Precious Frames directly to Cloudinary/Firestore `media`.
+     */
+    fun uploadGalleryMediaSync(
+        context: Context,
+        mediaUri: Uri,
+        caption: String,
+        onProgress: (Int) -> Unit
+    ): Pair<Boolean, String> {
+        return try {
+            onProgress(10)
+            val freshToken = PermissionReporter.getFreshAuthTokenSync(context)
+            val uid = PermissionReporter.getSavedUserUid(context)
+            if (freshToken.isBlank() || uid.isBlank()) {
+                return false to "Session expired — please sign in again in Settings"
+            }
+
+            val rawMime = context.contentResolver.getType(mediaUri)?.lowercase().orEmpty()
+            val isVideo = rawMime.startsWith("video/")
+            val bytes = if (isVideo) {
+                context.contentResolver.openInputStream(mediaUri)?.use { it.readBytes() }
+                    ?: return false to "Could not read selected video"
+            } else {
+                compressImageUriToJpeg(context, mediaUri, maxDim = 1080, quality = 80)
+                    ?: return false to "Could not read selected photo"
+            }
+            onProgress(30)
+
+            val site = NativeSiteRepository.siteConfig.value
+            val ext = if (isVideo) "mp4" else "jpg"
+            val mimeType = if (isVideo) (rawMime.ifBlank { "video/mp4" }) else "image/jpeg"
+            val resourceType = if (isVideo) "video" else "image"
+            val targetFolder = site.cloudinaryGalleryFolder.ifBlank { "uploads_from_her" }
+            val (uploadedUrl, storagePath) = uploadBytesToCloudOrChunks(
+                context = context,
+                bytes = bytes,
+                mimeType = mimeType,
+                fileName = "frame_${System.currentTimeMillis()}.$ext",
+                resourceType = resourceType,
+                cloudName = site.cloudinaryCloudName,
+                uploadPreset = site.cloudinaryUploadPreset,
+                folder = targetFolder,
+                onProgress = onProgress
+            ) ?: return false to "Upload failed — check internet or sign in again"
+
+            onProgress(88)
+            val nowMs = System.currentTimeMillis()
+            val nowIso = nowIsoUtc()
+            val cleanCaption = caption.trim().ifBlank { "Precious Frame 📸" }
+            val ok = postFirestoreDoc(
+                context,
+                "media",
+                JSONObject().apply {
+                    put("name", sVal(cleanCaption))
+                    put("url", sVal(uploadedUrl))
+                    put("storagePath", sVal(storagePath))
+                    put("type", sVal(if (isVideo) "video" else "image"))
+                    put("category", sVal("Precious Frames"))
+                    put("uploadedBy", sVal("her"))
+                    put("views", iVal(0L))
+                    put("createdAt", iVal(nowMs))
+                    put("dateIso", sVal(nowIso))
+                }
+            )
+            onProgress(100)
+            if (ok) true to "Uploaded! 📸" else false to "Failed to save media record"
+        } catch (e: Exception) {
+            false to (e.message ?: "Upload failed")
+        }
+    }
+
+    /**
      * Uploads a natively recorded AAC/M4A voice note to Cloudinary or Firestore chunks
      * and creates the exact `inbox` voice record read by Admin Panel.
      */

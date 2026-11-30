@@ -26,7 +26,7 @@ object NativeMediaDataService {
     private val ioExecutor = Executors.newFixedThreadPool(4)
     private val memoryCache = ConcurrentHashMap<String, Pair<Long, String>>()
 
-    private const val SEARCH_TTL_MS = 15L * 60L * 1000L       // 15 minutes
+    private const val SEARCH_TTL_MS = 4L * 60L * 60L * 1000L // 4 hours for instant repeat searches & Up Next
     private const val SUGGEST_TTL_MS = 20L * 60L * 1000L      // 20 minutes
     private const val LYRICS_TTL_MS = 30L * 24L * 60L * 60L * 1000L // 30 days on disk
 

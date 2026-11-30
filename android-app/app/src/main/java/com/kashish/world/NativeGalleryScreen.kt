@@ -1,6 +1,10 @@
 package com.kashish.world
 
 import android.content.Context
+import android.net.Uri
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,11 +29,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Collections
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -160,6 +171,18 @@ fun NativeGalleryScreen(
 
     val topSlots = site.dynamicSlots["gallery_top"].orEmpty()
     val bottomSlots = site.dynamicSlots["gallery_bottom"].orEmpty()
+    val videoItems = remember(displayItems) {
+        displayItems.filter { item ->
+            val u = item.url.lowercase()
+            u.contains(".mp4") || u.contains(".mov") || u.contains(".webm") || u.contains("/video/upload/")
+        }
+    }
+    val photoItems = remember(displayItems, videoItems) {
+        val videoIds = videoItems.map { it.id }.toSet()
+        displayItems.filter { it.id !in videoIds }
+    }
+    var activeMediaTab by remember { mutableStateOf("photos") }
+    val filteredItems = if (activeMediaTab == "videos") videoItems else photoItems
 
     LazyVerticalGrid(
         columns = GridCells.Fixed(2),
@@ -202,17 +225,98 @@ fun NativeGalleryScreen(
                     Spacer(modifier = Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Memories of ${site.name}",
+                            text = "Precious Frames 📸",
                             color = t.text,
                             fontSize = 18.sp,
                             fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (displayItems.isNotEmpty()) "${displayItems.size} cherished moments" else "Tap refresh to sync memories",
+                            text = if (displayItems.isNotEmpty()) "${displayItems.size} cherished moments" else "Tap refresh to sync frames",
                             color = t.textSoft,
                             fontSize = 12.sp
                         )
+                    }
+                    var showUploadPicker by remember { mutableStateOf(false) }
+                    var isUploadingMedia by remember { mutableStateOf(false) }
+                    var uploadStatusText by remember { mutableStateOf("") }
+
+                    fun uploadUriBatch(uris: List<Uri>) {
+                        if (uris.isEmpty() || isUploadingMedia) return
+                        isUploadingMedia = true
+                        uploadStatusText = "Uploading 0/${uris.size}..."
+                        scope.launch(Dispatchers.IO) {
+                            var done = 0
+                            var succeeded = 0
+                            for (u in uris) {
+                                val (ok, _) = NativeCloudActions.uploadGalleryMediaSync(
+                                    context = context,
+                                    mediaUri = u,
+                                    caption = "Precious Frame 📸",
+                                    onProgress = {}
+                                )
+                                if (ok) succeeded++
+                                done++
+                                withContext(Dispatchers.Main) {
+                                    uploadStatusText = "Uploading $done/${uris.size}..."
+                                }
+                            }
+                            withContext(Dispatchers.Main) {
+                                isUploadingMedia = false
+                                uploadStatusText = ""
+                                Toast.makeText(context, "Uploaded $succeeded/${uris.size} item(s) to Precious Frames 📸", Toast.LENGTH_SHORT).show()
+                                refreshGallery()
+                            }
+                        }
+                    }
+
+                    val multiMediaLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.GetMultipleContents()
+                    ) { uris ->
+                        if (uris.isNotEmpty()) uploadUriBatch(uris)
+                    }
+
+                    val folderTreeLauncher = rememberLauncherForActivityResult(
+                        contract = ActivityResultContracts.OpenDocumentTree()
+                    ) { treeUri ->
+                        if (treeUri != null) {
+                            val rootDoc = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri)
+                            val mediaUris = rootDoc?.listFiles()
+                                ?.filter { doc ->
+                                    val m = doc.type.orEmpty().lowercase()
+                                    doc.isFile && (m.startsWith("image/") || m.startsWith("video/"))
+                                }
+                                ?.map { it.uri }
+                                .orEmpty()
+                            if (mediaUris.isNotEmpty()) {
+                                uploadUriBatch(mediaUris)
+                            } else {
+                                Toast.makeText(context, "No photos or videos found in folder", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+
+                    if (site.features.galleryUpload) {
+                        IconButton(
+                            onClick = { showUploadPicker = true },
+                            enabled = !isUploadingMedia,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(t.accent.copy(alpha = 0.16f))
+                        ) {
+                            if (isUploadingMedia) {
+                                CircularProgressIndicator(color = t.accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.CloudUpload,
+                                    contentDescription = "Upload",
+                                    tint = t.accent,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
                     }
                     IconButton(
                         onClick = { refreshGallery() },
@@ -226,6 +330,128 @@ fun NativeGalleryScreen(
                             contentDescription = "Refresh",
                             tint = t.accent,
                             modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    if (showUploadPicker) {
+                        Dialog(onDismissRequest = { showUploadPicker = false }) {
+                            KashishSurfaceCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(24.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(20.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Text(
+                                        text = "Upload to Precious Frames 📸",
+                                        color = t.text,
+                                        fontSize = 17.sp,
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Button(
+                                        onClick = {
+                                            showUploadPicker = false
+                                            multiMediaLauncher.launch("*/*")
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = t.accentText),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Pick Photos / Videos (1 or More)", fontWeight = FontWeight.SemiBold)
+                                    }
+                                    Button(
+                                        onClick = {
+                                            showUploadPicker = false
+                                            folderTreeLauncher.launch(null)
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = t.cardSubtle, contentColor = t.text),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Upload Entire Folder", fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Storage Usage Progress Bar (25 GB Cloudinary Free Tier)
+        item(key = "gallery_storage_bar", span = { GridItemSpan(2) }) {
+            val estimatedMb = remember(displayItems) {
+                (displayItems.size * 1.8).coerceAtLeast(0.0)
+            }
+            val usedFraction = (estimatedMb / (25.0 * 1024.0)).toFloat().coerceIn(0.01f, 1f)
+            val usedLabel = if (estimatedMb >= 1024.0) {
+                String.format(java.util.Locale.US, "%.2f GB", estimatedMb / 1024.0)
+            } else {
+                String.format(java.util.Locale.US, "%.1f MB", estimatedMb)
+            }
+            KashishSurfaceCard(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Cloud Storage", color = t.text, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        Text("$usedLabel / 25 GB used", color = t.accent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    LinearProgressIndicator(
+                        progress = { usedFraction },
+                        color = t.accent,
+                        trackColor = t.cardSubtle,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                    )
+                }
+            }
+        }
+
+        item(key = "gallery_media_tabs", span = { GridItemSpan(2) }) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(t.cardSubtle, RoundedCornerShape(16.dp))
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val tabs = listOf(
+                    "photos" to "Photos (${photoItems.size})",
+                    "videos" to "Videos (${videoItems.size})"
+                )
+                tabs.forEach { (key, label) ->
+                    val selected = activeMediaTab == key
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) t.accent else Color.Transparent)
+                            .clickable { activeMediaTab = key }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (selected) Color.White else t.textSoft,
+                            fontSize = 13.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         )
                     }
                 }
@@ -249,14 +475,18 @@ fun NativeGalleryScreen(
                     CircularProgressIndicator(color = t.accent)
                 }
             }
-        } else if (displayItems.isEmpty()) {
+        } else if (filteredItems.isEmpty()) {
             item(key = "gallery_empty", span = { GridItemSpan(2) }) {
                 KashishSurfaceCard(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(22.dp)
                 ) {
                     Text(
-                        text = "No photos synced yet. Upload from Admin Panel or Send Pic & tap Refresh ✨",
+                        text = if (activeMediaTab == "videos") {
+                            "No videos synced yet. Tap Upload to add videos ✨"
+                        } else {
+                            "No photos synced yet. Tap Upload or Refresh ✨"
+                        },
                         color = t.textSoft,
                         fontSize = 13.sp,
                         textAlign = TextAlign.Center,
@@ -267,7 +497,7 @@ fun NativeGalleryScreen(
                 }
             }
         } else {
-            items(displayItems, key = { it.id }, contentType = { "gallery_photo" }) { photo ->
+            items(filteredItems, key = { it.id }, contentType = { "gallery_photo" }) { photo ->
                 val resolvedModel = rememberResolvedImageModel(photo.url)
                 KashishSurfaceCard(
                     modifier = Modifier
@@ -296,6 +526,22 @@ fun NativeGalleryScreen(
                                     strokeWidth = 2.dp,
                                     modifier = Modifier.size(22.dp)
                                 )
+                            }
+                            if (activeMediaTab == "videos") {
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.55f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PlayArrow,
+                                        contentDescription = "Video",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                         if (photo.caption.isNotBlank()) {

@@ -239,13 +239,13 @@ class MainActivity : AppCompatActivity() {
                 .allowHardware(true)
                 .memoryCache {
                     MemoryCache.Builder(applicationContext)
-                        .maxSizePercent(0.25)
+                        .maxSizePercent(0.30)
                         .build()
                 }
                 .diskCache {
                     DiskCache.Builder()
                         .directory(File(cacheDir, "kashish_coil_cache"))
-                        .maxSizeBytes(100L * 1024L * 1024L)
+                        .maxSizeBytes(180L * 1024L * 1024L)
                         .build()
                 }
                 // Disable global crossfade so recycled LazyColumn/LazyGrid thumbnails render instantly at 120fps

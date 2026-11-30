@@ -635,7 +635,16 @@ object NativeMusicPlayerEngine {
     fun resume() {
         mainHandler.post {
             try {
-                val p = exoPlayer ?: return@post
+                val p = exoPlayer
+                if (p == null || p.playbackState == Player.STATE_IDLE || p.mediaItemCount == 0) {
+                    val ctx = appContext
+                    val vid = currentVideoId
+                    if (ctx != null && vid.isNotEmpty()) {
+                        val resumePos = _playbackStateFlow.value.currentPosSec.coerceAtLeast(0.0)
+                        playTrack(ctx, vid, currentTitle, currentArtist, currentThumbnail, resumePos)
+                    }
+                    return@post
+                }
                 if (p.playbackState == Player.STATE_ENDED) {
                     p.seekTo(0L)
                 }

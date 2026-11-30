@@ -82,7 +82,7 @@ fun NativeRoomsScreen(
                 add(
                     RoomCardEntry(
                         id = "gallery",
-                        title = "Memories of ${site.name}",
+                        title = "Precious Frames 📸",
                         subtitle = "Cherished photos, smiles & treasured moments",
                         icon = Icons.Rounded.Collections,
                         gradient = listOf(Color(0xFFEC4899), Color(0xFFF43F5E))

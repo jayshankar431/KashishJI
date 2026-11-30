@@ -33,7 +33,7 @@ import java.io.IOException
 object Media3CacheManager {
     private const val TAG = "Media3CacheManager"
     private const val CACHE_DIR_NAME = "kashish_audio_cache"
-    private const val HARD_MAX_CACHE_BYTES = 200L * 1024L * 1024L // 200 MB upper bound
+    private const val HARD_MAX_CACHE_BYTES = 300L * 1024L * 1024L // 300 MB upper bound
     private const val PRELOAD_WARM_BYTES = 320L * 1024L // ~320KB initial chunk (~40s at 64kbps)
     private const val MIN_OFFLINE_PLAYABLE_BYTES = 64L * 1024L
 
