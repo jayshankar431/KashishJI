@@ -1699,7 +1699,7 @@ export default function App() {
                   borderColor: 'var(--card-border)',
                   transform: 'translate3d(0, calc(var(--kashish-player-morph, 0) * 105%), 0)',
                   transition:
-                    'var(--kashish-player-transition, transform 340ms cubic-bezier(0.22, 1, 0.36, 1))',
+                    'var(--kashish-player-transition, transform 210ms cubic-bezier(0.22, 1, 0.36, 1))',
                   willChange: 'transform',
                   backfaceVisibility: 'hidden',
                   contain: 'layout style paint',

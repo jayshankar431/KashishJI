@@ -2234,9 +2234,11 @@ fun NativeUnifiedMusicPlayerSheet(
 
     val density = LocalDensity.current
     val sheetScope = rememberCoroutineScope()
-    val miniDismissThresholdPx = remember(density) { with(density) { 28.dp.toPx() } }
+    val miniDismissThresholdPx = remember(density) { with(density) { 24.dp.toPx() } }
     val maxMiniSlidePx = remember(density) { with(density) { 88.dp.toPx() } }
-    val upNextThresholdPx = remember(density) { with(density) { 60.dp.toPx() } }
+    val upNextThresholdPx = remember(density) { with(density) { 32.dp.toPx() } }
+    val quickCollapseDragPx = remember(density) { with(density) { 34.dp.toPx() } }
+    val quickExpandDragPx = remember(density) { with(density) { 26.dp.toPx() } }
 
     val miniDismissOffsetPx = remember(playback.videoId) { Animatable(0f) }
     val upNextPullOffsetPx = remember { Animatable(0f) }
@@ -2247,7 +2249,7 @@ fun NativeUnifiedMusicPlayerSheet(
         }
         expandFraction.animateTo(
             targetValue = if (isExpanded) 1f else 0f,
-            animationSpec = spring(dampingRatio = 1f, stiffness = 360f)
+            animationSpec = spring(dampingRatio = 1f, stiffness = 780f)
         )
     }
 
@@ -2257,7 +2259,7 @@ fun NativeUnifiedMusicPlayerSheet(
         sheetScope.launch {
             expandFraction.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 1f, stiffness = 360f),
+                animationSpec = spring(dampingRatio = 1f, stiffness = 780f),
                 initialVelocity = initialVelocity
             )
         }
@@ -2269,7 +2271,7 @@ fun NativeUnifiedMusicPlayerSheet(
             miniDismissOffsetPx.snapTo(0f)
             expandFraction.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 1f, stiffness = 360f),
+                animationSpec = spring(dampingRatio = 1f, stiffness = 780f),
                 initialVelocity = initialVelocity
             )
         }
@@ -2289,12 +2291,12 @@ fun NativeUnifiedMusicPlayerSheet(
         visible = playback.videoId.isNotEmpty(),
         enter = slideInVertically(
             initialOffsetY = { it / 3 },
-            animationSpec = spring(dampingRatio = 0.90f, stiffness = 380f)
-        ) + fadeIn(tween(180)),
+            animationSpec = spring(dampingRatio = 0.95f, stiffness = 680f)
+        ) + fadeIn(tween(140)),
         exit = slideOutVertically(
             targetOffsetY = { it / 3 },
-            animationSpec = tween(150)
-        ) + fadeOut(tween(130))
+            animationSpec = tween(130)
+        ) + fadeOut(tween(110))
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val fullWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -2309,14 +2311,17 @@ fun NativeUnifiedMusicPlayerSheet(
             fun attachVerticalSheetGesture(mod: Modifier): Modifier = mod.pointerInput(activeBottomTab, playback.videoId, travelPx) {
                 val velocityTracker = VelocityTracker()
                 var dragMode = 0 // 0 = undecided, 1 = morph (expand/collapse), 2 = mini dismiss, 3 = upnext pull
+                var totalDragDy = 0f
                 detectVerticalDragGestures(
                     onDragStart = {
                         velocityTracker.resetTracking()
                         dragMode = 0
+                        totalDragDy = 0f
                     },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        totalDragDy += dragAmount
                         val curP = expandFraction.value
                         if (dragMode == 0) {
                             dragMode = when {
@@ -2328,7 +2333,7 @@ fun NativeUnifiedMusicPlayerSheet(
                         }
                         when (dragMode) {
                             1 -> {
-                                val deltaP = -dragAmount / travelPx
+                                val deltaP = (-dragAmount * 1.45f) / travelPx
                                 val nextP = (expandFraction.value + deltaP).coerceIn(0f, 1f)
                                 sheetScope.launch {
                                     miniDismissOffsetPx.snapTo(0f)
@@ -2339,7 +2344,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                 val rawNext = miniDismissOffsetPx.value + dragAmount
                                 if (rawNext < 0f) {
                                     dragMode = 1
-                                    val nextP = (-rawNext / travelPx).coerceIn(0f, 1f)
+                                    val nextP = ((-rawNext * 1.45f) / travelPx).coerceIn(0f, 1f)
                                     sheetScope.launch {
                                         miniDismissOffsetPx.snapTo(0f)
                                         expandFraction.snapTo(nextP)
@@ -2355,7 +2360,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                 val rawPull = upNextPullOffsetPx.value + dragAmount
                                 if (activeBottomTab == "player" && rawPull > 0f) {
                                     dragMode = 1
-                                    val nextP = (1f - (rawPull / travelPx)).coerceIn(0f, 1f)
+                                    val nextP = (1f - ((rawPull * 1.45f) / travelPx)).coerceIn(0f, 1f)
                                     sheetScope.launch {
                                         upNextPullOffsetPx.snapTo(0f)
                                         expandFraction.snapTo(nextP)
@@ -2373,12 +2378,13 @@ fun NativeUnifiedMusicPlayerSheet(
                         when (dragMode) {
                             1 -> {
                                 val curP = expandFraction.value
-                                val vProgress = -vy / travelPx
-                                val shouldExpand = when {
-                                    vy <= -320f -> true
-                                    vy >= 320f -> false
-                                    isExpanded -> curP > 0.80f
-                                    else -> curP >= 0.18f
+                                val vProgress = (-vy * 1.25f) / travelPx
+                                val shouldExpand = if (isExpanded) {
+                                    // Short downward swipe (34dp) or light downward flick immediately collapses
+                                    !(vy >= 130f || (vy > -180f && (totalDragDy >= quickCollapseDragPx || curP <= 0.94f)))
+                                } else {
+                                    // Short upward swipe (26dp) or light upward flick immediately expands
+                                    vy <= -130f || (vy < 180f && (totalDragDy <= -quickExpandDragPx || curP >= 0.06f))
                                 }
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 if (shouldExpand) {
@@ -2389,34 +2395,35 @@ fun NativeUnifiedMusicPlayerSheet(
                             }
                             2 -> {
                                 val curY = miniDismissOffsetPx.value
-                                if (curY >= miniDismissThresholdPx || (curY >= miniDismissThresholdPx * 0.45f && vy >= 380f)) {
+                                if (curY >= miniDismissThresholdPx || (curY >= miniDismissThresholdPx * 0.4f && vy >= 220f)) {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     NativeMusicPlayerEngine.stopAndClear(context)
                                 } else {
                                     sheetScope.launch {
-                                        miniDismissOffsetPx.animateTo(0f, tween(durationMillis = 120))
+                                        miniDismissOffsetPx.animateTo(0f, tween(durationMillis = 100))
                                     }
                                 }
                             }
                             3 -> {
                                 val curPull = upNextPullOffsetPx.value
                                 if (activeBottomTab == "upnext") {
-                                    if (curPull >= upNextThresholdPx || vy >= 380f) {
+                                    if (curPull >= upNextThresholdPx || vy >= 160f) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         activeBottomTab = "player"
                                     }
                                 } else {
-                                    if (curPull <= -upNextThresholdPx || (curPull <= -20f && vy <= -420f)) {
+                                    if (curPull <= -upNextThresholdPx || (curPull <= -14f && vy <= -180f)) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         activeBottomTab = "upnext"
                                     }
                                 }
                                 sheetScope.launch {
-                                    upNextPullOffsetPx.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+                                    upNextPullOffsetPx.animateTo(0f, spring(dampingRatio = 1f, stiffness = 680f))
                                 }
                             }
                         }
                         dragMode = 0
+                        totalDragDy = 0f
                     },
                     onDragCancel = {
                         val curP = expandFraction.value
@@ -2426,10 +2433,11 @@ fun NativeUnifiedMusicPlayerSheet(
                             collapseToMiniPlayer()
                         }
                         sheetScope.launch {
-                            miniDismissOffsetPx.animateTo(0f, tween(120))
-                            upNextPullOffsetPx.animateTo(0f, tween(120))
+                            miniDismissOffsetPx.animateTo(0f, tween(100))
+                            upNextPullOffsetPx.animateTo(0f, tween(100))
                         }
                         dragMode = 0
+                        totalDragDy = 0f
                     }
                 )
             }

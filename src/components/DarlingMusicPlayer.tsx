@@ -6040,7 +6040,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       setIsNowPlayingMorphing(true);
       const timer = window.setTimeout(() => {
         setIsNowPlayingMorphing(false);
-      }, 360);
+      }, 220);
       return () => window.clearTimeout(timer);
     }
   }, [isNowPlayingOpen]);
@@ -6051,7 +6051,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     !isMiniPlayerDismissed &&
     (isNowPlayingOpen || isNowPlayingMorphing || isMiniExpandingUp);
   const morphTravelPx =
-    typeof window !== 'undefined' ? Math.max(320, Math.round(window.innerHeight * 0.76)) : 520;
+    typeof window !== 'undefined' ? Math.max(280, Math.round(window.innerHeight * 0.68)) : 460;
   const unifiedMorphProgress = isNowPlayingOpen
     ? isNowPlayingDragging && nowPlayingDragY > 0
       ? Math.max(0, Math.min(1, 1 - nowPlayingDragY / morphTravelPx))
@@ -6074,7 +6074,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     root.style.setProperty('--kashish-player-morph', activeMorph.toFixed(4));
     root.style.setProperty(
       '--kashish-player-transition',
-      isDraggingMorph ? 'none' : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)'
+      isDraggingMorph ? 'none' : 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1)'
     );
   }, [
     isMelodiesPage,
@@ -6798,14 +6798,14 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               setIsNowPlayingDragging(false);
               return;
             }
-            if (isNowPlayingDragging || (dy > 5 && dy > dx * 1.1)) {
+            if (isNowPlayingDragging || (dy > 4 && dy > dx * 1.05)) {
               const now = performance.now();
               const dt = Math.max(8, now - st.lastT);
               st.vy = (t.clientY - st.lastY) / dt;
               st.lastY = t.clientY;
               st.lastT = now;
               setIsNowPlayingDragging(true);
-              setNowPlayingDragY(Math.max(0, Math.min(morphTravelPx, dy)));
+              setNowPlayingDragY(Math.max(0, Math.min(morphTravelPx, dy * 1.35)));
             }
           }}
           onTouchEnd={() => {
@@ -6815,7 +6815,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             st.active = false;
             setIsNowPlayingDragging(false);
             setNowPlayingDragY(0);
-            if (finalVy > -0.25 && (finalDy >= 85 || (finalDy >= 32 && finalVy >= 0.36))) {
+            if (finalVy > -0.2 && (finalDy >= 32 || (finalDy >= 14 && finalVy >= 0.14))) {
               triggerHaptic(14);
               setIsNowPlayingOpen(false);
             }
@@ -6841,7 +6841,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                   transition:
                     isNowPlayingDragging || isMiniDragging
                       ? 'none'
-                      : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 340ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      : 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 210ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }
               : undefined
           }
@@ -7694,7 +7694,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               setMiniDragY(0);
               return;
             }
-            if (st.moved || (Math.abs(dy) > 5 && Math.abs(dy) > dx)) {
+            if (st.moved || (Math.abs(dy) > 4 && Math.abs(dy) > dx)) {
               const now = performance.now();
               const dt = Math.max(8, now - st.lastT);
               st.vy = (t.clientY - st.lastY) / dt;
@@ -7703,7 +7703,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               st.moved = true;
               setIsMiniDragging(true);
               if (dy < 0) {
-                setMiniDragY(Math.max(-morphTravelPx, dy));
+                setMiniDragY(Math.max(-morphTravelPx, dy * 1.35));
               } else {
                 setMiniDragY(Math.min(84, dy));
               }
@@ -7718,12 +7718,12 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             setIsMiniDragging(false);
             setMiniDragY(0);
             if (wasMoved) {
-              miniSwipeSuppressClickUntilRef.current = performance.now() + 260;
+              miniSwipeSuppressClickUntilRef.current = performance.now() + 220;
             }
-            if (finalDy <= -44 || (finalDy <= -18 && finalVy <= -0.25)) {
+            if (finalDy <= -24 || (finalDy <= -10 && finalVy <= -0.14)) {
               triggerHaptic(14);
               setIsNowPlayingOpen(true);
-            } else if (finalDy >= 26 || (finalDy >= 14 && finalVy >= 0.28)) {
+            } else if (finalDy >= 22 || (finalDy >= 12 && finalVy >= 0.22)) {
               stopPlaybackAndDismissMiniPlayer();
             }
           }}
@@ -7756,7 +7756,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             transition:
               isMiniDragging || isNowPlayingDragging
                 ? 'none'
-                : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 250ms cubic-bezier(0.22, 1, 0.36, 1)',
+                : 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
           className="ytm-mini-opaque relative h-14 sm:h-16 mx-2 mb-1 sm:mx-3 sm:mb-1.5 rounded-2xl border shadow-lg px-3 sm:px-4 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 z-40 cursor-pointer overflow-hidden"
         >
