@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -11,7 +13,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -100,6 +103,7 @@ fun NativeMainShell(
 
     var pendingMusicQuery by remember { mutableStateOf("") }
     var showNowPlayingSheet by remember { mutableStateOf(false) }
+    val playerExpandFraction = remember { Animatable(0f) }
     var showEqualizerModal by remember { mutableStateOf(false) }
     var showLibrarySheet by remember { mutableStateOf(false) }
     var showSendPicSheet by remember { mutableStateOf(false) }
@@ -391,31 +395,16 @@ fun NativeMainShell(
                         }
                     }
 
-                    // Bottom Dock: Sticky Mini-Player + Rock-Solid Fixed 3-Icon Bottom Bar
+                    // Bottom Dock: Rock-Solid Fixed 3-Icon Bottom Bar (slides down smoothly when music player maximizes)
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                     ) {
-                        AnimatedVisibility(
-                            visible = hasActiveTrack && !showNowPlayingSheet,
-                            enter = fadeIn(tween(180)) + scaleIn(
-                                initialScale = 0.97f,
-                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 360f)
-                            ),
-                            exit = fadeOut(tween(120)) + scaleOut(
-                                targetScale = 0.97f,
-                                animationSpec = spring(dampingRatio = 0.90f, stiffness = 420f)
-                            )
-                        ) {
-                            NativeMiniPlayerBar(
-                                onExpand = { showNowPlayingSheet = true }
-                            )
-                        }
-
                         NativeBottomNavBar(
                             activeTab = activeTab,
                             showMusicTab = site.features.music,
+                            expandFraction = playerExpandFraction,
                             onSelectTab = { target ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelectTab(target)
@@ -425,16 +414,17 @@ fun NativeMainShell(
                 }
             }
 
-            if (showNowPlayingSheet) {
-                NativeFullNowPlayingSheet(
-                    onDismiss = { showNowPlayingSheet = false },
-                    onOpenEqualizer = { showEqualizerModal = true },
-                    onOpenLibrary = {
-                        showNowPlayingSheet = false
-                        showLibrarySheet = true
-                    }
-                )
-            }
+            // Combined Unified Mini-Player <-> Full-Screen Music Player Morphing Surface
+            NativeUnifiedMusicPlayerSheet(
+                isExpanded = showNowPlayingSheet,
+                expandFraction = playerExpandFraction,
+                onExpandChange = { expanded -> showNowPlayingSheet = expanded },
+                onOpenEqualizer = { showEqualizerModal = true },
+                onOpenLibrary = {
+                    showNowPlayingSheet = false
+                    showLibrarySheet = true
+                }
+            )
 
             // Admin-controlled Native Gates (Maintenance / Mandatory APK Update / Force Lock)
             NativeAdminControlGatesOverlay(
@@ -631,6 +621,7 @@ private fun NativeTopNavbar(
 private fun NativeBottomNavBar(
     activeTab: String,
     showMusicTab: Boolean = true,
+    expandFraction: Animatable<Float, AnimationVector1D>,
     onSelectTab: (String) -> Unit
 ) {
     val t = LocalKashishTheme.current
@@ -639,6 +630,11 @@ private fun NativeBottomNavBar(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                val p = expandFraction.value.coerceIn(0f, 1f)
+                translationY = p * size.height
+                alpha = (1f - p * 1.05f).coerceIn(0f, 1f)
+            }
             .background(t.navBg)
             .navigationBarsPadding()
     ) {

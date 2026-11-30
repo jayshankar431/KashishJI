@@ -1842,7 +1842,7 @@ html[data-perf="low"] .animate-sparkle {
 
 html[data-perf="low"]:not([data-theme-transition="smooth"]) button,
 html[data-perf="low"]:not([data-theme-transition="smooth"]) header,
-html[data-perf="low"]:not([data-theme-transition="smooth"]) nav,
+html[data-perf="low"]:not([data-theme-transition="smooth"]) nav:not([data-player-morph-nav]),
 html[data-perf="low"]:not([data-theme-transition="smooth"]) .glass-surface,
 html[data-perf="low"]:not([data-theme-transition="smooth"]) .glass-card {
   transition-property: transform, opacity !important;

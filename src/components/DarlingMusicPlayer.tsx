@@ -6032,8 +6032,73 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     };
   }, [isMelodiesPage]);
 
-  const isTopPinnedSheet = isNowPlayingOpen || isKashishHubOpen;
+  const [isNowPlayingMorphing, setIsNowPlayingMorphing] = useState<boolean>(false);
+  const prevNowPlayingOpenRef = useRef<boolean>(isNowPlayingOpen);
+  useEffect(() => {
+    if (prevNowPlayingOpenRef.current !== isNowPlayingOpen) {
+      prevNowPlayingOpenRef.current = isNowPlayingOpen;
+      setIsNowPlayingMorphing(true);
+      const timer = window.setTimeout(() => {
+        setIsNowPlayingMorphing(false);
+      }, 360);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isNowPlayingOpen]);
+
+  const isMiniExpandingUp = isMiniDragging && miniDragY < 0;
+  const isPlayerSheetActive =
+    isMelodiesPage &&
+    !isMiniPlayerDismissed &&
+    (isNowPlayingOpen || isNowPlayingMorphing || isMiniExpandingUp);
+  const morphTravelPx =
+    typeof window !== 'undefined' ? Math.max(320, Math.round(window.innerHeight * 0.76)) : 520;
+  const unifiedMorphProgress = isNowPlayingOpen
+    ? isNowPlayingDragging && nowPlayingDragY > 0
+      ? Math.max(0, Math.min(1, 1 - nowPlayingDragY / morphTravelPx))
+      : 1
+    : isMiniExpandingUp
+      ? Math.max(0, Math.min(1, Math.abs(miniDragY) / morphTravelPx))
+      : 0;
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const activeMorph = isMelodiesPage
+      ? isKashishHubOpen || isFullSearchOpen
+        ? 1
+        : !isMiniPlayerDismissed
+          ? unifiedMorphProgress
+          : 0
+      : 0;
+    const isDraggingMorph = isNowPlayingDragging || isMiniDragging;
+    root.style.setProperty('--kashish-player-morph', activeMorph.toFixed(4));
+    root.style.setProperty(
+      '--kashish-player-transition',
+      isDraggingMorph ? 'none' : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)'
+    );
+  }, [
+    isMelodiesPage,
+    isMiniPlayerDismissed,
+    isKashishHubOpen,
+    isFullSearchOpen,
+    unifiedMorphProgress,
+    isNowPlayingDragging,
+    isMiniDragging,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof document !== 'undefined') {
+        document.documentElement.style.setProperty('--kashish-player-morph', '0');
+      }
+    };
+  }, []);
+
+  // Keep the Melodies workspace & Mini Player permanently docked at its fixed position above the bottom navbar.
+  // Only pin to top when the full-screen Library Hub overlay is open.
+  const isTopPinnedSheet = isKashishHubOpen;
   const isElevatedModalOpen =
+    isPlayerSheetActive ||
     isEqMenuOpen ||
     isSleepMenuOpen ||
     isCreatePlaylistOpen ||
@@ -6071,8 +6136,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
           ? isTopPinnedSheet
             ? 'ytm-opaque-dark fixed inset-0 top-0 z-[130] w-screen h-[100dvh] pb-0 flex flex-col overflow-hidden select-none'
             : isElevatedModalOpen
-              ? 'ytm-opaque-dark fixed inset-0 top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-[130] w-full h-[calc(var(--stable-vh,100dvh)-3.5rem-env(safe-area-inset-top,0px))] pb-[calc(3rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none'
-              : 'ytm-opaque-dark fixed inset-0 top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-30 w-full h-[calc(var(--stable-vh,100dvh)-3.5rem-env(safe-area-inset-top,0px))] pb-[calc(3rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none'
+              ? 'ytm-opaque-dark fixed inset-0 top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-[130] w-full h-[calc(var(--stable-vh,100dvh)-3.5rem-env(safe-area-inset-top,0px))] pb-[calc(3.5rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none'
+              : 'ytm-opaque-dark fixed inset-0 top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-30 w-full h-[calc(var(--stable-vh,100dvh)-3.5rem-env(safe-area-inset-top,0px))] pb-[calc(3.5rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none'
           : 'fixed -top-[9999px] -left-[9999px] w-px h-px overflow-hidden opacity-0 pointer-events-none'
       }
     >
@@ -6733,14 +6798,14 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               setIsNowPlayingDragging(false);
               return;
             }
-            if (dy > 6 && dy > dx * 1.15) {
+            if (isNowPlayingDragging || (dy > 5 && dy > dx * 1.1)) {
               const now = performance.now();
               const dt = Math.max(8, now - st.lastT);
               st.vy = (t.clientY - st.lastY) / dt;
               st.lastY = t.clientY;
               st.lastT = now;
               setIsNowPlayingDragging(true);
-              setNowPlayingDragY(Math.min(260, dy * 0.85));
+              setNowPlayingDragY(Math.max(0, Math.min(morphTravelPx, dy)));
             }
           }}
           onTouchEnd={() => {
@@ -6750,7 +6815,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             st.active = false;
             setIsNowPlayingDragging(false);
             setNowPlayingDragY(0);
-            if (finalDy >= 85 || (finalDy >= 36 && finalVy >= 0.42)) {
+            if (finalVy > -0.25 && (finalDy >= 85 || (finalDy >= 32 && finalVy >= 0.36))) {
               triggerHaptic(14);
               setIsNowPlayingOpen(false);
             }
@@ -6761,27 +6826,35 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             setNowPlayingDragY(0);
           }}
           style={
-            isMelodiesPage && isNowPlayingOpen
+            isMelodiesPage && !isMiniPlayerDismissed
               ? {
                   ...musicPlayerDarkThemeVars,
                   backgroundColor: '#07060b',
                   backgroundImage: dynamicNowPlayingDarkGradient,
                   color: '#f8fafc',
-                  transform: nowPlayingDragY > 0 ? `translate3d(0, ${nowPlayingDragY}px, 0)` : undefined,
-                  transition: isNowPlayingDragging ? 'none' : 'transform 220ms cubic-bezier(0.22, 1, 0.36, 1)',
+                  transformOrigin: '50% calc(100% - 88px)',
+                  transform: `translate3d(0, ${Math.round((1 - unifiedMorphProgress) * morphTravelPx)}px, 0) scale3d(${(0.95 + 0.05 * unifiedMorphProgress).toFixed(4)}, ${(0.90 + 0.10 * unifiedMorphProgress).toFixed(4)}, 1)`,
+                  borderRadius: `${Math.round((1 - unifiedMorphProgress) * 22)}px`,
+                  opacity: Math.max(0, Math.min(1, (unifiedMorphProgress - 0.02) / 0.98)),
+                  pointerEvents: isNowPlayingOpen ? 'auto' : 'none',
+                  willChange: 'transform, opacity, border-radius',
+                  transition:
+                    isNowPlayingDragging || isMiniDragging
+                      ? 'none'
+                      : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms cubic-bezier(0.22, 1, 0.36, 1), border-radius 340ms cubic-bezier(0.22, 1, 0.36, 1)',
                 }
               : undefined
           }
           className={
-            isMelodiesPage && isNowPlayingOpen
-              ? 'ytm-opaque-dark fixed inset-0 z-[130] w-screen h-[var(--stable-vh,100dvh)] pt-[max(0.5rem,env(safe-area-inset-top,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden opacity-100 pointer-events-auto liquid-sheet-in'
+            isMelodiesPage && !isMiniPlayerDismissed
+              ? 'ytm-opaque-dark fixed inset-0 z-[130] w-screen h-[var(--stable-vh,100dvh)] pt-[max(0.5rem,env(safe-area-inset-top,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden'
               : 'fixed -top-[9999px] -left-[9999px] w-px h-px opacity-0 pointer-events-none overflow-hidden z-[-1]'
           }
         >
           {/* Single Continuous Full-Screen Player Container */}
           <div className="w-full max-w-xl mx-auto flex-1 min-h-0 flex flex-col justify-between overflow-hidden px-4 sm:px-8 pt-1.5 pb-2">
             {/* TOP BAR: Minimize Chevron + Smart Song | Video Toggle Pill (Video Tracks Only) + Actions */}
-            {isMelodiesPage && isNowPlayingOpen && (
+            {keepMelodiesUiMounted && (
               <div className="w-full flex flex-col items-center shrink-0 pb-1 z-20">
                 {/* Sheet Grabber Handle */}
                 <button
@@ -7047,7 +7120,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             </div>
 
             {/* 2A. MAIN ARTWORK & CONTROLS SCREEN (WHEN UP NEXT / LYRICS / RELATED DRAWER IS CLOSED) */}
-            {isMelodiesPage && isNowPlayingOpen && !isAppleSheetDrawerOpen && (
+            {keepMelodiesUiMounted && !isAppleSheetDrawerOpen && (
               <div className="flex-1 min-h-0 flex flex-col justify-evenly py-1 overflow-hidden">
                 {/* Responsive 1:1 Square Album Artwork */}
                 {(!showVideoViewport || !isVideoAvailableForCurrentTrack) && (
@@ -7226,7 +7299,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             )}
 
             {/* 2B. COMPACT HEADER + INTEGRATED UP NEXT / LYRICS / RELATED VIEW (WHEN DRAWER IS OPEN) */}
-            {isMelodiesPage && isNowPlayingOpen && isAppleSheetDrawerOpen && (
+            {keepMelodiesUiMounted && isAppleSheetDrawerOpen && (
               <div className="flex-1 min-h-0 flex flex-col overflow-hidden pt-1">
                 {/* Compact Mini-Header (Tap thumbnail/title to return to full Artwork view) */}
                 <div
@@ -7489,7 +7562,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             )}
 
             {/* 3. YOUTUBE MUSIC BOTTOM TAB BAR (UP NEXT | LYRICS | RELATED) */}
-            {isMelodiesPage && isNowPlayingOpen && (
+            {keepMelodiesUiMounted && (
               <div
                 style={{ borderColor: 'var(--ytm-border)' }}
                 className="w-full grid grid-cols-3 gap-2 pt-2 pb-1 shrink-0 border-t z-20"
@@ -7589,11 +7662,11 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
         </div>
       </div>
 
-      {/* ==================== 4. OPAQUE DARK-GRADIENT MINI-PLAYER BAR ==================== */}
-      {isMelodiesPage && !isNowPlayingOpen && !isMiniPlayerDismissed && (
+      {/* ==================== 4. OPAQUE DARK-GRADIENT MINI-PLAYER BAR (UNIFIED MORPH ANCHOR) ==================== */}
+      {isMelodiesPage && !isMiniPlayerDismissed && (
         <footer
           onTouchStart={(e) => {
-            if (e.touches.length !== 1) return;
+            if (isNowPlayingOpen || e.touches.length !== 1) return;
             const target = e.target as HTMLElement | null;
             if (target?.closest('input[type="range"]')) return;
             const t = e.touches[0];
@@ -7615,13 +7688,13 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             const t = e.touches[0];
             const dy = t.clientY - st.startY;
             const dx = Math.abs(t.clientX - st.startX);
-            if (!st.moved && (dy < -8 || (dx > 18 && dx > Math.max(6, dy)))) {
+            if (!st.moved && dx > 18 && dx > Math.max(6, Math.abs(dy))) {
               st.active = false;
               setIsMiniDragging(false);
               setMiniDragY(0);
               return;
             }
-            if (dy > 5 && dy > dx) {
+            if (st.moved || (Math.abs(dy) > 5 && Math.abs(dy) > dx)) {
               const now = performance.now();
               const dt = Math.max(8, now - st.lastT);
               st.vy = (t.clientY - st.lastY) / dt;
@@ -7629,7 +7702,11 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               st.lastT = now;
               st.moved = true;
               setIsMiniDragging(true);
-              setMiniDragY(Math.min(84, dy));
+              if (dy < 0) {
+                setMiniDragY(Math.max(-morphTravelPx, dy));
+              } else {
+                setMiniDragY(Math.min(84, dy));
+              }
             }
           }}
           onTouchEnd={() => {
@@ -7643,7 +7720,10 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             if (wasMoved) {
               miniSwipeSuppressClickUntilRef.current = performance.now() + 260;
             }
-            if (finalDy >= 26 || (finalDy >= 14 && finalVy >= 0.28)) {
+            if (finalDy <= -44 || (finalDy <= -18 && finalVy <= -0.25)) {
+              triggerHaptic(14);
+              setIsNowPlayingOpen(true);
+            } else if (finalDy >= 26 || (finalDy >= 14 && finalVy >= 0.28)) {
               stopPlaybackAndDismissMiniPlayer();
             }
           }}
@@ -7661,9 +7741,22 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             backgroundImage: dynamicMiniPlayerDarkGradient,
             borderColor: 'rgba(255,255,255,0.14)',
             color: '#f8fafc',
-            transform: miniDragY > 0 ? `translate3d(0, ${miniDragY}px, 0)` : undefined,
-            opacity: miniDragY > 0 ? Math.max(0.28, 1 - miniDragY / 72) : undefined,
-            transition: isMiniDragging ? 'none' : 'transform 180ms ease-out, opacity 180ms ease-out',
+            transform:
+              miniDragY > 0
+                ? `translate3d(0, ${miniDragY}px, 0)`
+                : unifiedMorphProgress > 0
+                  ? `translate3d(0, ${-Math.round(unifiedMorphProgress * 44)}px, 0) scale3d(${(1 + unifiedMorphProgress * 0.03).toFixed(4)}, ${(1 + unifiedMorphProgress * 0.12).toFixed(4)}, 1)`
+                  : 'translate3d(0, 0, 0) scale3d(1, 1, 1)',
+            opacity:
+              miniDragY > 0
+                ? Math.max(0.28, 1 - miniDragY / 72)
+                : Math.max(0, Math.min(1, 1 - unifiedMorphProgress * 1.85)),
+            pointerEvents: isNowPlayingOpen ? 'none' : 'auto',
+            willChange: 'transform, opacity',
+            transition:
+              isMiniDragging || isNowPlayingDragging
+                ? 'none'
+                : 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 250ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
           className="ytm-mini-opaque relative h-14 sm:h-16 mx-2 mb-1 sm:mx-3 sm:mb-1.5 rounded-2xl border shadow-lg px-3 sm:px-4 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 z-40 cursor-pointer overflow-hidden"
         >

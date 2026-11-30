@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -22,18 +23,23 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -92,17 +98,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -110,27 +121,32 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -1980,9 +1996,6 @@ fun NativeMiniPlayerBar(
     val t = LocalKashishTheme.current
     val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
     if (playback.videoId.isEmpty()) return
-    val (ambientTop, ambientMid) = remember(playback.videoId) {
-        coverAmbientPalette(playback.videoId)
-    }
 
     val dragOffsetPx = remember(playback.videoId) { Animatable(0f) }
     val dismissThresholdPx = remember(density) { with(density) { 28.dp.toPx() } }
@@ -1993,28 +2006,12 @@ fun NativeMiniPlayerBar(
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 4.dp)
             .graphicsLayer {
-                val dragProgress = (dragOffsetPx.value.coerceAtLeast(0f) / maxSlidePx).coerceIn(0f, 1f)
-                translationY = dragOffsetPx.value.coerceAtLeast(0f)
-                scaleX = 1f - (dragProgress * 0.025f)
-                alpha = 1f - (dragProgress * 0.48f)
-                shape = RoundedCornerShape((18f + dragProgress * 8f).dp)
-                clip = true
+                val y = dragOffsetPx.value.coerceAtLeast(0f)
+                translationY = y
+                alpha = (1f - (y / maxSlidePx) * 0.72f).coerceIn(0.25f, 1f)
             }
             .clip(RoundedCornerShape(18.dp))
-            .drawWithCache {
-                val baseGrad = Brush.verticalGradient(
-                    colors = listOf(ambientTop, ambientMid, Color(0xFF07060B))
-                )
-                val glowGrad = Brush.radialGradient(
-                    colors = listOf(ambientTop.copy(alpha = 0.65f), Color.Transparent),
-                    center = Offset(size.width * 0.5f, size.height * 0.24f),
-                    radius = size.width * 0.9f
-                )
-                onDrawBehind {
-                    drawRect(baseGrad)
-                    drawRect(glowGrad)
-                }
-            }
+            .background(t.ytmSheetBg)
             .border(1.dp, t.ytmBorder, RoundedCornerShape(18.dp))
             .pointerInput(playback.videoId) {
                 val velocityTracker = VelocityTracker()
@@ -2026,7 +2023,7 @@ fun NativeMiniPlayerBar(
                         change.consume()
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                         val next = (dragOffsetPx.value + dragAmount).coerceIn(0f, maxSlidePx)
-                        scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetPx.snapTo(next) }
+                        scope.launch { dragOffsetPx.snapTo(next) }
                     },
                     onDragEnd = {
                         val vy = velocityTracker.calculateVelocity().y
@@ -2038,7 +2035,7 @@ fun NativeMiniPlayerBar(
                             scope.launch {
                                 dragOffsetPx.animateTo(
                                     0f,
-                                    spring(dampingRatio = 0.72f, stiffness = 520f)
+                                    tween(durationMillis = 120)
                                 )
                             }
                         }
@@ -2047,7 +2044,7 @@ fun NativeMiniPlayerBar(
                         scope.launch {
                                 dragOffsetPx.animateTo(
                                     0f,
-                                    spring(dampingRatio = 0.72f, stiffness = 520f)
+                                    tween(durationMillis = 120)
                                 )
                             }
                     }
@@ -2163,8 +2160,32 @@ fun NativeFullNowPlayingSheet(
     onOpenEqualizer: () -> Unit,
     onOpenLibrary: () -> Unit = {}
 ) {
+    NativeUnifiedMusicPlayerSheet(
+        isExpanded = true,
+        onExpandChange = { expanded -> if (!expanded) onDismiss() },
+        onOpenEqualizer = onOpenEqualizer,
+        onOpenLibrary = onOpenLibrary
+    )
+}
+
+/**
+ * Combined Unified Mini-Player <-> Full-Screen Music Player Morphing Surface:
+ * - Single persistent surface that smoothly morphs between the docked 64.dp Mini Player pill
+ *   (`expandFraction = 0f`) and the edge-to-edge Full-Screen Now Playing Sheet (`expandFraction = 1f`).
+ * - Supports 1:1 real-time finger drag UP from Mini Player to expand, DOWN from Full Player to collapse,
+ *   instant direction reversal mid-gesture, and DOWN from Mini Player to stop & dismiss playback.
+ */
+@Composable
+fun NativeUnifiedMusicPlayerSheet(
+    isExpanded: Boolean,
+    onExpandChange: (Boolean) -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onOpenLibrary: () -> Unit = {},
+    expandFraction: Animatable<Float, AnimationVector1D> = remember { Animatable(if (isExpanded) 1f else 0f) }
+) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val t = LocalKashishTheme.current
     val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
     val queue by NativeMusicSession.queue.collectAsStateWithLifecycle()
     val eqState by NativeMusicSession.eqState.collectAsStateWithLifecycle()
@@ -2213,187 +2234,391 @@ fun NativeFullNowPlayingSheet(
 
     val density = LocalDensity.current
     val sheetScope = rememberCoroutineScope()
-    val sheetDismissThresholdPx = remember(density) { with(density) { 96.dp.toPx() } }
+    val miniDismissThresholdPx = remember(density) { with(density) { 28.dp.toPx() } }
+    val maxMiniSlidePx = remember(density) { with(density) { 88.dp.toPx() } }
     val upNextThresholdPx = remember(density) { with(density) { 60.dp.toPx() } }
-    val configuration = LocalConfiguration.current
-    // Distance from the expanded sheet's center to the mini-player dock's center.
-    // This lets the full sheet physically shrink into the dock instead of simply disappearing.
-    val sheetMaxDragPx = remember(density, configuration.screenHeightDp) {
-        with(density) {
-            val screenHeightPx = configuration.screenHeightDp.dp.toPx()
-            val miniDockCenterOffsetPx = 120.dp.toPx()
-            (screenHeightPx / 2f - miniDockCenterOffsetPx).coerceAtLeast(180.dp.toPx())
-        }
-    }
-    val sheetDragOffsetPx = remember { Animatable(sheetMaxDragPx) }
 
-    LaunchedEffect(Unit) {
-        sheetDragOffsetPx.animateTo(
-            targetValue = 0f,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f)
+    val miniDismissOffsetPx = remember(playback.videoId) { Animatable(0f) }
+    val upNextPullOffsetPx = remember { Animatable(0f) }
+
+    LaunchedEffect(isExpanded) {
+        if (!isExpanded) {
+            activeBottomTab = "player"
+        }
+        expandFraction.animateTo(
+            targetValue = if (isExpanded) 1f else 0f,
+            animationSpec = spring(dampingRatio = 1f, stiffness = 360f)
         )
     }
 
-    fun dismissAnimated() {
+    fun collapseToMiniPlayer(initialVelocity: Float = 0f) {
+        activeBottomTab = "player"
+        onExpandChange(false)
         sheetScope.launch {
-            sheetDragOffsetPx.animateTo(
-                targetValue = sheetMaxDragPx,
-                animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f)
+            expandFraction.animateTo(
+                targetValue = 0f,
+                animationSpec = spring(dampingRatio = 1f, stiffness = 360f),
+                initialVelocity = initialVelocity
             )
-            onDismiss()
         }
     }
 
-    fun attachVerticalSheetGesture(mod: Modifier): Modifier = mod.pointerInput(activeBottomTab) {
-        val velocityTracker = VelocityTracker()
-        detectVerticalDragGestures(
-            onDragStart = { velocityTracker.resetTracking() },
-            onVerticalDrag = { change, dragAmount ->
-                change.consume()
-                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                val minDrag = if (activeBottomTab == "player") -upNextThresholdPx * 1.5f else 0f
-                val next = (sheetDragOffsetPx.value + dragAmount).coerceIn(minDrag, sheetMaxDragPx)
-                sheetScope.launch(start = CoroutineStart.UNDISPATCHED) { sheetDragOffsetPx.snapTo(next) }
-            },
-            onDragEnd = {
-                val vy = velocityTracker.calculateVelocity().y
-                val cur = sheetDragOffsetPx.value
-                if (activeBottomTab == "upnext") {
-                    if (cur >= upNextThresholdPx || vy >= 380f) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        activeBottomTab = "player"
-                    }
-                    sheetScope.launch {
-                        sheetDragOffsetPx.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
-                    }
-                } else {
-                    if (cur <= -upNextThresholdPx || (cur <= -20f && vy <= -420f)) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        activeBottomTab = "upnext"
-                        sheetScope.launch {
-                            sheetDragOffsetPx.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
+    fun expandToFullPlayer(initialVelocity: Float = 0f) {
+        onExpandChange(true)
+        sheetScope.launch {
+            miniDismissOffsetPx.snapTo(0f)
+            expandFraction.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(dampingRatio = 1f, stiffness = 360f),
+                initialVelocity = initialVelocity
+            )
+        }
+    }
+
+    BackHandler(enabled = isExpanded) {
+        when {
+            showLibraryInPlayer -> showLibraryInPlayer = false
+            showSearchInPlayer -> showSearchInPlayer = false
+            selectedArtistForProfile != null -> selectedArtistForProfile = null
+            activeBottomTab == "upnext" -> activeBottomTab = "player"
+            else -> collapseToMiniPlayer()
+        }
+    }
+
+    AnimatedVisibility(
+        visible = playback.videoId.isNotEmpty(),
+        enter = slideInVertically(
+            initialOffsetY = { it / 3 },
+            animationSpec = spring(dampingRatio = 0.90f, stiffness = 380f)
+        ) + fadeIn(tween(180)),
+        exit = slideOutVertically(
+            targetOffsetY = { it / 3 },
+            animationSpec = tween(150)
+        ) + fadeOut(tween(130))
+    ) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val fullWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+            val fullHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            val navBarBottomInsetPx = WindowInsets.navigationBars.getBottom(density).toFloat()
+            val miniHeightPx = with(density) { 64.dp.toPx() }
+            val miniBottomOffsetPx = with(density) { 69.dp.toPx() } + navBarBottomInsetPx
+            val miniTopPx = (fullHeightPx - miniBottomOffsetPx - miniHeightPx).coerceAtLeast(0f)
+            val miniSidePadPx = with(density) { 10.dp.toPx() }
+            val travelPx = miniTopPx.coerceAtLeast(1f)
+
+            fun attachVerticalSheetGesture(mod: Modifier): Modifier = mod.pointerInput(activeBottomTab, playback.videoId, travelPx) {
+                val velocityTracker = VelocityTracker()
+                var dragMode = 0 // 0 = undecided, 1 = morph (expand/collapse), 2 = mini dismiss, 3 = upnext pull
+                detectVerticalDragGestures(
+                    onDragStart = {
+                        velocityTracker.resetTracking()
+                        dragMode = 0
+                    },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        val curP = expandFraction.value
+                        if (dragMode == 0) {
+                            dragMode = when {
+                                curP >= 0.95f && activeBottomTab == "upnext" -> 3
+                                curP >= 0.98f && activeBottomTab == "player" && dragAmount < 0f && upNextPullOffsetPx.value <= 0f -> 3
+                                curP <= 0.02f && dragAmount > 0f && miniDismissOffsetPx.value >= 0f -> 2
+                                else -> 1
+                            }
                         }
-                    } else if (cur >= sheetDismissThresholdPx || (cur >= sheetDismissThresholdPx * 0.35f && vy >= 480f)) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        dismissAnimated()
+                        when (dragMode) {
+                            1 -> {
+                                val deltaP = -dragAmount / travelPx
+                                val nextP = (expandFraction.value + deltaP).coerceIn(0f, 1f)
+                                sheetScope.launch {
+                                    miniDismissOffsetPx.snapTo(0f)
+                                    expandFraction.snapTo(nextP)
+                                }
+                            }
+                            2 -> {
+                                val rawNext = miniDismissOffsetPx.value + dragAmount
+                                if (rawNext < 0f) {
+                                    dragMode = 1
+                                    val nextP = (-rawNext / travelPx).coerceIn(0f, 1f)
+                                    sheetScope.launch {
+                                        miniDismissOffsetPx.snapTo(0f)
+                                        expandFraction.snapTo(nextP)
+                                    }
+                                } else {
+                                    val clamped = rawNext.coerceIn(0f, maxMiniSlidePx)
+                                    sheetScope.launch { miniDismissOffsetPx.snapTo(clamped) }
+                                }
+                            }
+                            3 -> {
+                                val minPull = if (activeBottomTab == "player") -upNextThresholdPx * 1.5f else 0f
+                                val maxPull = if (activeBottomTab == "upnext") upNextThresholdPx * 1.8f else 0f
+                                val rawPull = upNextPullOffsetPx.value + dragAmount
+                                if (activeBottomTab == "player" && rawPull > 0f) {
+                                    dragMode = 1
+                                    val nextP = (1f - (rawPull / travelPx)).coerceIn(0f, 1f)
+                                    sheetScope.launch {
+                                        upNextPullOffsetPx.snapTo(0f)
+                                        expandFraction.snapTo(nextP)
+                                    }
+                                } else {
+                                    sheetScope.launch {
+                                        upNextPullOffsetPx.snapTo(rawPull.coerceIn(minPull, maxPull))
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    onDragEnd = {
+                        val vy = velocityTracker.calculateVelocity().y
+                        when (dragMode) {
+                            1 -> {
+                                val curP = expandFraction.value
+                                val vProgress = -vy / travelPx
+                                val shouldExpand = when {
+                                    vy <= -320f -> true
+                                    vy >= 320f -> false
+                                    isExpanded -> curP > 0.80f
+                                    else -> curP >= 0.18f
+                                }
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                if (shouldExpand) {
+                                    expandToFullPlayer(initialVelocity = vProgress)
+                                } else {
+                                    collapseToMiniPlayer(initialVelocity = vProgress)
+                                }
+                            }
+                            2 -> {
+                                val curY = miniDismissOffsetPx.value
+                                if (curY >= miniDismissThresholdPx || (curY >= miniDismissThresholdPx * 0.45f && vy >= 380f)) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    NativeMusicPlayerEngine.stopAndClear(context)
+                                } else {
+                                    sheetScope.launch {
+                                        miniDismissOffsetPx.animateTo(0f, tween(durationMillis = 120))
+                                    }
+                                }
+                            }
+                            3 -> {
+                                val curPull = upNextPullOffsetPx.value
+                                if (activeBottomTab == "upnext") {
+                                    if (curPull >= upNextThresholdPx || vy >= 380f) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        activeBottomTab = "player"
+                                    }
+                                } else {
+                                    if (curPull <= -upNextThresholdPx || (curPull <= -20f && vy <= -420f)) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        activeBottomTab = "upnext"
+                                    }
+                                }
+                                sheetScope.launch {
+                                    upNextPullOffsetPx.animateTo(0f, spring(dampingRatio = 0.88f, stiffness = 420f))
+                                }
+                            }
+                        }
+                        dragMode = 0
+                    },
+                    onDragCancel = {
+                        val curP = expandFraction.value
+                        if (curP >= 0.5f) {
+                            expandToFullPlayer()
+                        } else {
+                            collapseToMiniPlayer()
+                        }
+                        sheetScope.launch {
+                            miniDismissOffsetPx.animateTo(0f, tween(120))
+                            upNextPullOffsetPx.animateTo(0f, tween(120))
+                        }
+                        dragMode = 0
+                    }
+                )
+            }
+
+            // Full-screen backdrop scrim (evaluated strictly in Layout/Draw phase so 0 recompositions occur)
+            Box(
+                modifier = Modifier
+                    .layout { measurable, constraints ->
+                        val p = expandFraction.value.coerceIn(0f, 1f)
+                        val placeable = measurable.measure(constraints)
+                        layout(placeable.width, placeable.height) {
+                            if (p > 0.01f) {
+                                placeable.placeRelative(0, 0)
+                            } else {
+                                placeable.placeRelative(placeable.width * 2, placeable.height * 2)
+                            }
+                        }
+                    }
+                    .fillMaxSize()
+                    .drawBehind {
+                        val p = expandFraction.value.coerceIn(0f, 1f)
+                        if (p > 0.005f) {
+                            drawRect(Color.Black.copy(alpha = 0.58f * p))
+                        }
+                    }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        if (expandFraction.value > 0.15f) {
+                            collapseToMiniPlayer()
+                        }
+                    }
+            )
+
+            // Single unified morphing container surface:
+            // Computes size & position in Layout phase and clip/gradient/border in Draw phase (ZERO recomposition per frame)
+            val surfaceModifier = Modifier
+                .layout { measurable, _ ->
+                    val p = expandFraction.value.coerceIn(0f, 1f)
+                    val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
+                    val curTopPx = (miniTopPx * (1f - p) + dismissY).coerceIn(0f, fullHeightPx)
+                    val curBottomPadPx = (miniBottomOffsetPx * (1f - p) - dismissY).coerceAtLeast(0f)
+                    val curHeightPx = (fullHeightPx - curTopPx - curBottomPadPx).coerceAtLeast(miniHeightPx)
+                    val curSidePadPx = miniSidePadPx * (1f - p)
+                    val curWidthPx = (fullWidthPx - 2f * curSidePadPx).coerceAtLeast(1f)
+                    val wInt = curWidthPx.roundToInt().coerceAtLeast(1)
+                    val hInt = curHeightPx.roundToInt().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(wInt, hInt))
+                    layout(fullWidthPx.roundToInt(), fullHeightPx.roundToInt()) {
+                        placeable.placeRelative(curSidePadPx.roundToInt(), curTopPx.roundToInt())
+                    }
+                }
+                .graphicsLayer {
+                    val p = expandFraction.value.coerceIn(0f, 1f)
+                    val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
+                    alpha = (1f - (dismissY / maxMiniSlidePx) * 0.72f).coerceIn(0.25f, 1f)
+                    val cornerDp = (18f * (1f - p)).coerceAtLeast(0f).dp
+                    shape = RoundedCornerShape(cornerDp)
+                    clip = true
+                }
+                .drawBehind {
+                    val p = expandFraction.value.coerceIn(0f, 1f)
+                    val topColor = lerp(t.ytmSheetBg, ambientTop, p)
+                    val midColor = lerp(t.ytmSheetBg, ambientMid, p)
+                    val bottomColor = lerp(t.ytmSheetBg, Color(0xFF07060B), p)
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(topColor, midColor, bottomColor)
+                        )
+                    )
+                    if (p > 0.01f) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(ambientTop.copy(alpha = 0.65f * p), Color.Transparent),
+                                center = Offset(size.width * 0.5f, size.height * 0.24f),
+                                radius = (size.width * 0.9f).coerceAtLeast(1f)
+                            )
+                        )
+                    }
+                    val cornerPx = (18f * (1f - p)).coerceAtLeast(0f).dp.toPx()
+                    val strokeAlpha = (1f - p * 0.85f).coerceIn(0.15f, 1f)
+                    drawRoundRect(
+                        color = t.ytmBorder.copy(alpha = strokeAlpha),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx),
+                        style = Stroke(width = 1.dp.toPx())
+                    )
+                }
+                .then(
+                    if (activeBottomTab == "player") {
+                        attachVerticalSheetGesture(Modifier)
                     } else {
-                        sheetScope.launch {
-                            sheetDragOffsetPx.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
-                        }
+                        Modifier
+                    }
+                )
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    if (expandFraction.value < 0.15f) {
+                        expandToFullPlayer()
                     }
                 }
-            },
-            onDragCancel = {
-                sheetScope.launch {
-                    sheetDragOffsetPx.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
-                }
-            }
-        )
-    }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        BackHandler(enabled = true) {
-            when {
-                showLibraryInPlayer -> showLibraryInPlayer = false
-                showSearchInPlayer -> showSearchInPlayer = false
-                selectedArtistForProfile != null -> selectedArtistForProfile = null
-                activeBottomTab == "upnext" -> activeBottomTab = "player"
-                else -> dismissAnimated()
-            }
-        }
-        val baseModifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                val collapseProgress = if (activeBottomTab == "player") {
-                    (sheetDragOffsetPx.value / sheetMaxDragPx).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
-                val miniScaleY = (64.dp.toPx() / size.height).coerceIn(0.08f, 0.18f)
-                translationY = collapseProgress * sheetMaxDragPx
-                scaleX = 1f - (collapseProgress * 0.075f)
-                scaleY = 1f - (collapseProgress * (1f - miniScaleY))
-                alpha = 1f - (collapseProgress * 0.12f)
-                transformOrigin = TransformOrigin.Center
-                shape = RoundedCornerShape((22f * collapseProgress).dp)
-                clip = true
-            }
-            .drawWithCache {
-                val baseGrad = Brush.verticalGradient(
-                    colors = listOf(ambientTop, ambientMid, Color(0xFF07060B))
-                )
-                val glowGrad = Brush.radialGradient(
-                    colors = listOf(ambientTop.copy(alpha = 0.65f), Color.Transparent),
-                    center = Offset(size.width * 0.5f, size.height * 0.24f),
-                    radius = size.width * 0.9f
-                )
-                onDrawBehind {
-                    drawRect(baseGrad)
-                    drawRect(glowGrad)
-                }
-            }
-            .statusBarsPadding()
-            .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 10.dp)
-
-        val sheetContentModifier =
-            if (activeBottomTab == "player") attachVerticalSheetGesture(baseModifier) else baseModifier
-
-        Column(
-            modifier = sheetContentModifier
-        ) {
-            // Top Sheet Grab Handle + Header (always supports swipe down even inside Up Next without conflicting with LazyColumn!)
-            Column(
-                modifier = attachVerticalSheetGesture(Modifier.fillMaxWidth()),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
+            Box(modifier = surfaceModifier) {
+                // Full-Player Content Layer: stays permanently composed & pre-measured while song is loaded
+                // so frame 1 of expand/collapse never triggers a composition hitch.
                 Box(
                     modifier = Modifier
-                        .padding(top = 2.dp, bottom = 4.dp)
-                        .size(width = 40.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0x55FFFFFF))
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            val p = expandFraction.value.coerceIn(0f, 1f)
+                            alpha = ((p - 0.08f) / 0.92f).coerceIn(0f, 1f)
+                            translationY = -(1f - p) * 18.dp.toPx()
+                        }
+                        .layout { measurable, _ ->
+                            val p = expandFraction.value.coerceIn(0f, 1f)
+                            val fullW = fullWidthPx.roundToInt().coerceAtLeast(1)
+                            val fullH = fullHeightPx.roundToInt().coerceAtLeast(1)
+                            val placeable = measurable.measure(Constraints.fixed(fullW, fullH))
+                            layout(placeable.width, placeable.height) {
+                                if (p > 0.01f) {
+                                    placeable.placeRelative(0, 0)
+                                } else {
+                                    // Park offscreen when collapsed so Mini Player buttons receive all taps
+                                    placeable.placeRelative(fullW * 2, fullH * 2)
+                                }
+                            }
+                        }
                 ) {
-                    IconButton(onClick = { dismissAnimated() }) {
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Minimize",
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                    Text(
-                        text = "NOW PLAYING",
-                        color = Color(0xB8FFFFFF),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.4.sp
-                    )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { showSleepTimerSheet = true }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Timer,
-                            contentDescription = "Sleep Timer",
-                            tint = if (sleepSecLeft > 0 || sleepAtEnd) Color(0xFF06B6D4) else Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    IconButton(onClick = onOpenEqualizer) {
-                        Icon(
-                            imageVector = Icons.Rounded.Equalizer,
-                            contentDescription = "Equalizer",
-                            tint = if (eqState.preset != "Flat") Color(0xFFF43F5E) else Color.White,
-                            modifier = Modifier.size(23.dp)
-                        )
-                    }
-                }
-            }
-            }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
+                            // Top Sheet Grab Handle + Header (always supports swipe down even inside Up Next without conflicting with LazyColumn!)
+                            Column(
+                                modifier = attachVerticalSheetGesture(Modifier.fillMaxWidth()),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(top = 2.dp, bottom = 4.dp)
+                                        .size(width = 40.dp, height = 4.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0x55FFFFFF))
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    IconButton(onClick = { collapseToMiniPlayer() }) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardArrowDown,
+                                            contentDescription = "Minimize",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = "NOW PLAYING",
+                                        color = Color(0xB8FFFFFF),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        letterSpacing = 2.4.sp
+                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(onClick = { showSleepTimerSheet = true }) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Timer,
+                                                contentDescription = "Sleep Timer",
+                                                tint = if (sleepSecLeft > 0 || sleepAtEnd) Color(0xFF06B6D4) else Color.White,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        IconButton(onClick = onOpenEqualizer) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Equalizer,
+                                                contentDescription = "Equalizer",
+                                                tint = if (eqState.preset != "Flat") Color(0xFFF43F5E) else Color.White,
+                                                modifier = Modifier.size(23.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
 
             AnimatedContent(
                 targetState = activeBottomTab,
@@ -2434,11 +2659,8 @@ fun NativeFullNowPlayingSheet(
                         .padding(horizontal = 18.dp)
                         .aspectRatio(1f)
                         .graphicsLayer {
-                            val dragProgress = (kotlin.math.abs(artworkDragX.value) / 220f).coerceIn(0f, 1f)
                             translationX = artworkDragX.value
-                            scaleX = 1f - (dragProgress * 0.035f)
-                            rotationZ = (artworkDragX.value / 220f) * 1.15f
-                            alpha = 1f - (dragProgress * 0.12f)
+                            alpha = (1f - (kotlin.math.abs(artworkDragX.value) / 600f)).coerceIn(0.65f, 1f)
                         }
                         .clip(RoundedCornerShape(24.dp))
                         .background(Color(0xFF16111F))
@@ -2449,7 +2671,7 @@ fun NativeFullNowPlayingSheet(
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
                                     val nextX = (artworkDragX.value + dragAmount).coerceIn(-220f, 220f)
-                                    sheetScope.launch(start = CoroutineStart.UNDISPATCHED) { artworkDragX.snapTo(nextX) }
+                                    sheetScope.launch { artworkDragX.snapTo(nextX) }
                                 },
                                 onDragEnd = {
                                     val curX = artworkDragX.value
@@ -2461,12 +2683,12 @@ fun NativeFullNowPlayingSheet(
                                         NativeMusicSession.skipPrevious(context)
                                     }
                                     sheetScope.launch {
-                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f))
+                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 450f))
                                     }
                                 },
                                 onDragCancel = {
                                     sheetScope.launch {
-                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f))
+                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 450f))
                                     }
                                 }
                             )
@@ -3033,6 +3255,129 @@ fun NativeFullNowPlayingSheet(
                         fontWeight = FontWeight.Medium
                     )
                 }
+            }
+                        }
+                    }
+
+                // Mini-Player Header Row inside the same unified morphing surface (permanently composed, cross-fades on RenderThread)
+                Column(
+                    modifier = Modifier
+                        .layout { measurable, constraints ->
+                            val p = expandFraction.value.coerceIn(0f, 1f)
+                            val placeable = measurable.measure(constraints)
+                            layout(placeable.width, placeable.height) {
+                                if (p < 0.42f) {
+                                    placeable.placeRelative(0, 0)
+                                } else {
+                                    // Park offscreen when expanded so Full Player header receives all taps
+                                    placeable.placeRelative(placeable.width * 2, 0)
+                                }
+                            }
+                        }
+                        .fillMaxWidth()
+                        .height(64.dp)
+                        .graphicsLayer {
+                            val p = expandFraction.value.coerceIn(0f, 1f)
+                            alpha = (1f - (p / 0.36f)).coerceIn(0f, 1f)
+                            translationY = -p * 16.dp.toPx()
+                        },
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AsyncImage(
+                                model = playback.thumbnail,
+                                contentDescription = playback.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(t.ytmSurfaceElevated)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = playback.title,
+                                    color = t.ytmText,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (playback.isBuffering) "Buffering..." else playback.artist,
+                                    color = t.ytmTextMuted,
+                                    fontSize = 11.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { NativeMusicSession.togglePlayPause() },
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                if (playback.isBuffering) {
+                                    CircularProgressIndicator(
+                                        color = t.ytmAccent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (playback.isPlaying) "Pause" else "Play",
+                                        tint = t.ytmText,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { NativeMusicSession.skipNext(context) },
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = "Next",
+                                    tint = t.ytmText,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                        }
+                        val progress = if (playback.durationSec > 0.5) {
+                            (playback.currentPosSec / playback.durationSec).toFloat().coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        val bufferedProgress = if (playback.durationSec > 0.5) {
+                            (playback.bufferedPosSec / playback.durationSec).toFloat().coerceIn(progress, 1f)
+                        } else {
+                            0f
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .background(t.ytmBorder.copy(alpha = 0.35f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(bufferedProgress)
+                                    .height(3.dp)
+                                    .background(Color(0x66FFFFFF))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progress)
+                                    .height(3.dp)
+                                    .background(t.ytmAccent)
+                            )
+                        }
+                    }
             }
         }
     }

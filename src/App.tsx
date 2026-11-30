@@ -1692,17 +1692,21 @@ export default function App() {
             return (
               <nav
                 aria-label="Primary Bottom Navigation"
+                data-player-morph-nav="true"
                 style={{
                   paddingBottom: 'env(safe-area-inset-bottom, 0px)',
                   backgroundColor: 'var(--nav-bg)',
                   borderColor: 'var(--card-border)',
-                  transform: 'translate3d(0, 0, 0)',
+                  transform: 'translate3d(0, calc(var(--kashish-player-morph, 0) * 105%), 0)',
+                  transition:
+                    'var(--kashish-player-transition, transform 340ms cubic-bezier(0.22, 1, 0.36, 1))',
+                  willChange: 'transform',
                   backfaceVisibility: 'hidden',
                   contain: 'layout style paint',
                   overscrollBehavior: 'none',
                   touchAction: 'manipulation',
                 }}
-                className="fixed bottom-0 left-0 right-0 z-[88] w-full border-t select-none"
+                className="fixed bottom-0 left-0 right-0 z-[135] w-full border-t select-none"
               >
                 <div className={`max-w-lg mx-auto h-14 px-4 grid ${site.features?.music !== false ? 'grid-cols-3' : 'grid-cols-2'} items-center justify-items-center`}>
                   {/* Melodies (Icon Only) */}
