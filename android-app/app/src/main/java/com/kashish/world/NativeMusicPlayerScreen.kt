@@ -92,7 +92,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -116,7 +115,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -126,13 +124,13 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -1982,6 +1980,9 @@ fun NativeMiniPlayerBar(
     val t = LocalKashishTheme.current
     val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
     if (playback.videoId.isEmpty()) return
+    val (ambientTop, ambientMid) = remember(playback.videoId) {
+        coverAmbientPalette(playback.videoId)
+    }
 
     val dragOffsetPx = remember(playback.videoId) { Animatable(0f) }
     val dismissThresholdPx = remember(density) { with(density) { 28.dp.toPx() } }
@@ -1997,7 +1998,20 @@ fun NativeMiniPlayerBar(
                 alpha = (1f - (y / maxSlidePx) * 0.72f).coerceIn(0.25f, 1f)
             }
             .clip(RoundedCornerShape(18.dp))
-            .background(t.ytmSheetBg)
+            .drawWithCache {
+                val baseGrad = Brush.verticalGradient(
+                    colors = listOf(ambientTop, ambientMid, Color(0xFF07060B))
+                )
+                val glowGrad = Brush.radialGradient(
+                    colors = listOf(ambientTop.copy(alpha = 0.65f), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.24f),
+                    radius = size.width * 0.9f
+                )
+                onDrawBehind {
+                    drawRect(baseGrad)
+                    drawRect(glowGrad)
+                }
+            }
             .border(1.dp, t.ytmBorder, RoundedCornerShape(18.dp))
             .pointerInput(playback.videoId) {
                 val velocityTracker = VelocityTracker()
@@ -2236,7 +2250,7 @@ fun NativeFullNowPlayingSheet(
                 velocityTracker.addPosition(change.uptimeMillis, change.position)
                 val minDrag = if (activeBottomTab == "player") -upNextThresholdPx * 1.5f else 0f
                 val next = (sheetDragOffsetPx.value + dragAmount).coerceIn(minDrag, sheetMaxDragPx)
-                sheetScope.launch { sheetDragOffsetPx.snapTo(next) }
+                sheetScope.launch(start = CoroutineStart.UNDISPATCHED) { sheetDragOffsetPx.snapTo(next) }
             },
             onDragEnd = {
                 val vy = velocityTracker.calculateVelocity().y
@@ -2274,10 +2288,7 @@ fun NativeFullNowPlayingSheet(
         )
     }
 
-    Dialog(
-        onDismissRequest = { dismissAnimated() },
-        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
         BackHandler(enabled = true) {
             when {
                 showLibraryInPlayer -> showLibraryInPlayer = false
@@ -2322,21 +2333,7 @@ fun NativeFullNowPlayingSheet(
             .padding(horizontal = 20.dp, vertical = 10.dp)
 
         val sheetContentModifier =
-            (if (activeBottomTab == "player") attachVerticalSheetGesture(baseModifier) else baseModifier)
-                .graphicsLayer {
-                    val collapseProgress = if (activeBottomTab == "player") {
-                        (sheetDragOffsetPx.value / sheetMaxDragPx).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-                    alpha = 1f - collapseProgress
-                }
-
-        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
-        SideEffect {
-            // The dock remains visible underneath during the shared-surface morph.
-            dialogWindow?.setDimAmount(0f)
-        }
+            if (activeBottomTab == "player") attachVerticalSheetGesture(baseModifier) else baseModifier
 
         Column(
             modifier = sheetContentModifier
