@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/AdminPanel-DmHUsive.js","assets/rolldown-runtime-CuZPuSbt.js","assets/vendor-icons-DvDqPPWX.js","assets/vendor-firebase-zQSCo761.js","assets/vendor-motion-CzZNkbN0.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/AdminPanel-D50a9eqd.js","assets/rolldown-runtime-CuZPuSbt.js","assets/vendor-icons-DvDqPPWX.js","assets/vendor-firebase-zQSCo761.js","assets/vendor-motion-CzZNkbN0.js"])))=>i.map(i=>d[i]);
 import { n as __toESM } from "./rolldown-runtime-CuZPuSbt.js";
 import { n as require_react_dom, t as require_client } from "./vendor-react-C5sHkshM.js";
 import { $ as Library, A as Quote, At as ChevronDown, B as Minimize2, Bt as require_react, Ct as Compass, D as Repeat, Dt as CircleCheck, E as RotateCcw, Et as CircleQuestionMark, F as Pause, G as Maximize2, I as PartyPopper, J as LogIn, K as Mail, L as Palette, Lt as ArrowUpLeft, M as Plus, Mt as Camera, N as Play, Nt as Calendar, O as Repeat1, Ot as ChevronUp, P as Phone, Pt as Cake, Q as ListMusic, R as Music, Rt as ArrowLeft, S as ShieldAlert, T as Search, Tt as CircleStop, U as MessageCircle, V as Mic, X as LockOpen, Y as Lock, Z as LoaderCircle, _ as SlidersVertical, _t as EyeOff, a as Volume2, b as Shuffle, bt as Download, ct as House, d as Trash2, dt as Gamepad2, et as LayoutGrid, f as Sun, ft as FolderPlus, gt as Eye, h as Smile, i as X, it as Info, j as Podcast, jt as Check, k as RefreshCw, kt as ChevronRight, l as Upload, lt as Heart, m as Sparkles, mt as Film, n as ZoomIn, nt as Layers, o as User, ot as Images, p as Star, pt as Flame, q as LogOut, r as Zap, rt as KeyRound, s as UserPlus, t as ZoomOut, u as Trophy, ut as Gift, v as SkipForward, vt as ExternalLink, w as Send, wt as Clock, x as ShieldCheck, xt as Disc3, y as SkipBack, yt as Droplets, z as Moon } from "./vendor-icons-DvDqPPWX.js";
@@ -9709,27 +9709,88 @@ function buildInitialRelatedQueries(seedTrack, moodFilter = "context", userId = 
 	for (const relArtist of cluster.slice(5)) pushUnique(`${relArtist} hit songs`);
 	return queries;
 }
-var REGIONAL_DUB_PATTERN = /\b(tamil|telugu|malayalam|kannada|bhojpuri|bengali|marathi|gujarati|odia|assamese)\b/i;
-function isContentAwareRelatedTrack(candidate, seedTrack, _moodFilter) {
+var REGIONAL_DUB_PATTERN = /\b(tamil|telugu|malayalam|kannada|bhojpuri|bengali|marathi|gujarati|odia|assamese|haryanvi|rajasthani)\b/i;
+var IRRELEVANT_NON_SONG_PATTERN = /\b(making\s*of|trailer|teaser|jukebox|full\s*movie|dialogue\s*promo|interview|behind\s*the\s*scenes|karaoke|ringtone|whatsapp\s*status|status\s*video|reaction|review|mashup\s*20\d\d|nonstop\s*dj|dj\s*mix|podcast|speech|lecture|comedy|standup|shorts|reels|bgm\s*only|instrumental\s*ringtone|8d\s*audio|1\s*hour|2\s*hours|full\s*album\s*jukebox)\b/i;
+/**
+* Computes a calibrated similarity score between a candidate track and the currently playing seed track
+* using artist affinity, artist cluster overlap, language match, primary genre match, and mood tag intersection.
+*/
+function computeMoreLikeThisAffinityScore(candidate, seedTrack, moodFilter = "context", userId = "guest") {
+	let score = 0;
+	const seedArtists = parseArtistNames(seedTrack.artist).map((a) => a.toLowerCase());
+	const candArtists = parseArtistNames(candidate.artist).map((a) => a.toLowerCase());
+	const seedContext = inferTrackMusicalContext(seedTrack);
+	const candContext = inferTrackMusicalContext(candidate);
+	const candMeta = DISCOVERY_ITEMS_BY_ID.get(candidate.videoId);
+	const seedMoods = new Set(seedContext.moods);
+	const seedGenre = moodFilter && moodFilter !== "context" && moodFilter !== "all" ? moodFilter : seedContext.primaryGenre;
+	const profile = loadUserListeningProfile(userId);
+	const favorites = loadUserFavorites(userId);
+	const clusterArtists = /* @__PURE__ */ new Set();
+	for (const sa of seedArtists) {
+		const cluster = RELATED_ARTIST_CLUSTERS[sa];
+		if (cluster) for (const rel of cluster) clusterArtists.add(rel.toLowerCase());
+	}
+	let matchedSameArtist = false;
+	let matchedClusterArtist = false;
+	for (const ca of candArtists) {
+		if (seedArtists.some((sa) => ca.includes(sa) || sa.includes(ca))) matchedSameArtist = true;
+		else if (clusterArtists.has(ca) || Array.from(clusterArtists).some((cl) => ca.includes(cl) || cl.includes(ca))) matchedClusterArtist = true;
+		const artistPlays = profile.artistPlayCounts[ca] || 0;
+		if (artistPlays > 0) score += Math.min(20, artistPlays * 4);
+	}
+	if (matchedSameArtist) score += 75;
+	else if (matchedClusterArtist) score += 42;
+	if (candContext.language === seedContext.language) score += 45;
+	else if (!matchedSameArtist && !matchedClusterArtist) score -= 60;
+	if (candContext.primaryGenre === seedGenre) score += 40;
+	if (candMeta) {
+		if (candMeta.genreId === seedGenre) score += 25;
+		if (seedMoods.has(candMeta.genreId)) score += 18;
+		for (const sg of candMeta.secondaryGenres || []) {
+			if (sg === seedGenre) score += 20;
+			if (seedMoods.has(sg)) score += 14;
+		}
+	}
+	let sharedMoodCount = 0;
+	for (const m of candContext.moods) if (seedMoods.has(m)) sharedMoodCount += 1;
+	score += sharedMoodCount * 16;
+	if ((seedGenre === "romantic" || seedGenre === "sad" || seedGenre === "acoustic" || seedGenre === "lofi" || seedGenre === "sufi" || seedGenre === "chill") && (candContext.primaryGenre === "workout" || candContext.primaryGenre === "energetic") && !matchedSameArtist) score -= 65;
+	if (moodFilter && moodFilter !== "context" && moodFilter !== "all") {
+		if (candMeta && matchesDiscoveryGenre(candMeta, moodFilter) || candContext.primaryGenre === moodFilter || candContext.moods.includes(moodFilter)) score += 80;
+		else score -= 50;
+	}
+	const seedAlbum = (seedTrack.album || "").trim().toLowerCase();
+	if (seedAlbum && candidate.album && candidate.album.trim().toLowerCase() === seedAlbum) score += 38;
+	if (favorites.has(candidate.videoId)) score += 14;
+	const skips = profile.skippedTrackCounts[candidate.videoId] || 0;
+	if (skips > 0) score -= skips * 30;
+	return score;
+}
+function isContentAwareRelatedTrack(candidate, seedTrack, moodFilter) {
 	if (!candidate || !candidate.videoId || !candidate.title) return false;
 	if (candidate.videoId === seedTrack.videoId) return false;
 	if (!candidate.artist || candidate.artist.trim().length < 2) return false;
-	if (typeof candidate.durationSeconds === "number" && candidate.durationSeconds > 0 && (candidate.durationSeconds < 45 || candidate.durationSeconds > 900)) return false;
+	if (typeof candidate.durationSeconds === "number" && candidate.durationSeconds > 0 && (candidate.durationSeconds < 60 || candidate.durationSeconds > 720)) return false;
 	const seedCombined = `${seedTrack.title || ""} ${seedTrack.artist || ""} ${seedTrack.album || ""}`;
 	if (`${candidate.title || ""} ${candidate.artist || ""} ${candidate.album || ""}`.match(REGIONAL_DUB_PATTERN) && !REGIONAL_DUB_PATTERN.test(seedCombined)) return false;
 	const seedContext = inferTrackMusicalContext(seedTrack);
 	const candContext = inferTrackMusicalContext(candidate);
-	if (seedContext.language === "punjabi" && candContext.language !== "punjabi") {
-		const seedArtists = parseArtistNames(seedTrack.artist).map((a) => a.toLowerCase());
-		const candArtists = parseArtistNames(candidate.artist).map((a) => a.toLowerCase());
-		if (!seedArtists.some((sa) => candArtists.some((ca) => ca.includes(sa) || sa.includes(ca)))) return false;
+	const seedArtists = parseArtistNames(seedTrack.artist).map((a) => a.toLowerCase());
+	const candArtists = parseArtistNames(candidate.artist).map((a) => a.toLowerCase());
+	const hasArtistOverlap = seedArtists.some((sa) => candArtists.some((ca) => ca.includes(sa) || sa.includes(ca)));
+	if (moodFilter === "context" && !hasArtistOverlap) {
+		if (seedContext.language === "punjabi" && candContext.language !== "punjabi") return false;
+		if (seedContext.language === "english" && candContext.language !== "english") return false;
+		if ((seedContext.language === "hindi" || seedContext.language === "urdu_sufi") && candContext.language === "english") return false;
 	}
+	if (moodFilter === "context" && !hasArtistOverlap && (seedContext.primaryGenre === "sad" || seedContext.primaryGenre === "lofi" || seedContext.primaryGenre === "acoustic" || seedContext.primaryGenre === "sufi") && candContext.primaryGenre === "workout") return false;
 	return true;
 }
 function isGenuineYouTubeMusicSong(track) {
 	if (!track || !track.videoId || !track.title) return false;
 	if (track.mediaType === "video" || track.catalogSource === "youtube_video") return false;
-	if (/\b(making\s*of|trailer|teaser|jukebox|full\s*movie|dialogue\s*promo|interview|behind\s*the\s*scenes|karaoke|ringtone|whatsapp\s*status|status\s*video|reaction|review)\b/i.test(track.title)) return false;
+	if (IRRELEVANT_NON_SONG_PATTERN.test(track.title) || IRRELEVANT_NON_SONG_PATTERN.test(track.artist || "")) return false;
 	return true;
 }
 function getOrCreateRelatedEntry(seedTrack, moodFilter = "context", userId = "guest") {
@@ -9745,7 +9806,7 @@ function getOrCreateRelatedEntry(seedTrack, moodFilter = "context", userId = "gu
 	const seenTitleKeys = /* @__PURE__ */ new Set();
 	const seedTitleKey = normalizeTrackTitleKey(seedTrack.title);
 	if (seedTitleKey) seenTitleKeys.add(seedTitleKey);
-	const instantSeeds = getInstantRelatedTracks(seedTrack, 8, normalizedMood, userId);
+	const instantSeeds = getInstantRelatedTracks(seedTrack, 12, normalizedMood, userId).filter((t) => isGenuineYouTubeMusicSong(t) && isContentAwareRelatedTrack(t, seedTrack, normalizedMood) && computeMoreLikeThisAffinityScore(t, seedTrack, normalizedMood, userId) >= 25);
 	const initialTracks = [];
 	for (const t of instantSeeds) if (!seenVideoIds.has(t.videoId)) {
 		const tk = normalizeTrackTitleKey(t.title);
@@ -9790,8 +9851,8 @@ function getCachedRelatedTracks(seedTrack, moodFilter = "context", userId = "gue
 }
 /**
 * Loads the next cursor page of related songs exclusively from YouTube Music (`searchYouTubeSongs`),
-* automatically expanding the discovery cursor graph with newly discovered artists and albums
-* so continuous scrolling never hits an arbitrary fixed limit.
+* ranking each candidate with `computeMoreLikeThisAffinityScore` based on the current playing artist's
+* genre and mood tags, and filtering out irrelevant tracks.
 */
 async function fetchNextRelatedTracksBatch(seedTrack, signal, moodFilter = "context", userId = "guest") {
 	const entry = getOrCreateRelatedEntry(seedTrack, moodFilter, userId);
@@ -9800,12 +9861,12 @@ async function fetchNextRelatedTracksBatch(seedTrack, signal, moodFilter = "cont
 	const startCount = entry.tracks.length;
 	while (entry.cursorIndex < entry.queries.length && attempts < 2) {
 		if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-		const batchQueries = entry.queries.slice(entry.cursorIndex, entry.cursorIndex + 2);
+		const batchQueries = entry.queries.slice(entry.cursorIndex, entry.cursorIndex + 3);
 		entry.cursorIndex += batchQueries.length;
 		attempts += 1;
 		const outcomes = await Promise.allSettled(batchQueries.map((q) => searchYouTubeSongs(q, signal)));
 		if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
-		const newlyDiscovered = [];
+		const scoredBatch = [];
 		for (const outcome of outcomes) {
 			if (outcome.status !== "fulfilled") continue;
 			for (const rawTrack of outcome.value) {
@@ -9816,6 +9877,8 @@ async function fetchNextRelatedTracksBatch(seedTrack, signal, moodFilter = "cont
 				if ((profile.skippedTrackCounts[canonical.videoId] || 0) > 2) continue;
 				const titleKey = normalizeTrackTitleKey(canonical.title);
 				if (titleKey && entry.seenTitleKeys.has(titleKey)) continue;
+				const affinityScore = computeMoreLikeThisAffinityScore(canonical, seedTrack, moodFilter, userId);
+				if (affinityScore < 20) continue;
 				entry.seenVideoIds.add(canonical.videoId);
 				if (titleKey) entry.seenTitleKeys.add(titleKey);
 				const ytmSong = {
@@ -9824,35 +9887,41 @@ async function fetchNextRelatedTracksBatch(seedTrack, signal, moodFilter = "cont
 					mediaType: "song",
 					catalogSource: "youtube_music"
 				};
-				newlyDiscovered.push(ytmSong);
-				const newArtists = parseArtistNames(ytmSong.artist);
-				for (const artistName of newArtists) {
-					const candidates = [
-						`${artistName} best songs`,
-						`${artistName} hit melody songs`,
-						`${artistName} latest songs`
-					];
-					for (const cq of candidates) {
-						const lower = cq.toLowerCase();
-						if (!entry.queriedSet.has(lower) && entry.queries.length < 160) {
-							entry.queriedSet.add(lower);
-							entry.queries.push(cq);
+				scoredBatch.push({
+					track: ytmSong,
+					score: affinityScore
+				});
+				if (affinityScore >= 55) {
+					const newArtists = parseArtistNames(ytmSong.artist);
+					for (const artistName of newArtists) {
+						const candidates = [`${artistName} best songs`, `${artistName} hit melody songs`];
+						for (const cq of candidates) {
+							const lower = cq.toLowerCase();
+							if (!entry.queriedSet.has(lower) && entry.queries.length < 160) {
+								entry.queriedSet.add(lower);
+								entry.queries.push(cq);
+							}
 						}
 					}
-				}
-				if (ytmSong.album && ytmSong.album.length >= 3) {
-					const albumQuery = `${ytmSong.album} movie songs`;
-					const lowerAlbum = albumQuery.toLowerCase();
-					if (!entry.queriedSet.has(lowerAlbum) && entry.queries.length < 160) {
-						entry.queriedSet.add(lowerAlbum);
-						entry.queries.push(albumQuery);
+					if (ytmSong.album && ytmSong.album.length >= 3) {
+						const albumQuery = `${ytmSong.album} movie songs`;
+						const lowerAlbum = albumQuery.toLowerCase();
+						if (!entry.queriedSet.has(lowerAlbum) && entry.queries.length < 160) {
+							entry.queriedSet.add(lowerAlbum);
+							entry.queries.push(albumQuery);
+						}
 					}
 				}
 			}
 		}
-		if (newlyDiscovered.length > 0) {
-			if (entry.cursorIndex <= 2 && startCount <= 8) entry.tracks = [...newlyDiscovered, ...entry.tracks];
-			else entry.tracks.push(...newlyDiscovered);
+		if (scoredBatch.length > 0) {
+			scoredBatch.sort((a, b) => b.score - a.score);
+			const newlyDiscovered = scoredBatch.map((s) => s.track);
+			if (entry.cursorIndex <= 3 && startCount <= 12) {
+				const combined = [...newlyDiscovered, ...entry.tracks];
+				combined.sort((a, b) => computeMoreLikeThisAffinityScore(b, seedTrack, moodFilter, userId) - computeMoreLikeThisAffinityScore(a, seedTrack, moodFilter, userId));
+				entry.tracks = combined;
+			} else entry.tracks.push(...newlyDiscovered);
 			break;
 		}
 	}
@@ -11312,7 +11381,7 @@ var MemoTrackCard = (0, import_react.memo)(({ song, isCurrent, isRowPlaying, isF
 			backgroundColor: "var(--ytm-surface)",
 			borderColor: isCurrent ? "var(--ytm-accent)" : "var(--ytm-border)"
 		},
-		className: isCarousel ? "group w-[132px] min-w-[132px] max-w-[132px] sm:w-[164px] sm:min-w-[164px] sm:max-w-[164px] shrink-0 rounded-2xl p-2 sm:p-2.5 border transition-transform cursor-pointer flex flex-col justify-between overflow-hidden shadow-xs active:scale-[0.97]" : "cv-card-auto group min-w-0 w-full rounded-xl sm:rounded-2xl border p-1.5 sm:p-2.5 transition-transform cursor-pointer flex flex-col overflow-hidden shadow-xs active:scale-[0.97]",
+		className: isCarousel ? "group w-[136px] min-w-[136px] max-w-[136px] sm:w-[164px] sm:min-w-[164px] sm:max-w-[164px] shrink-0 rounded-2xl p-2 sm:p-2.5 pb-2.5 sm:pb-3 border transition-transform cursor-pointer flex flex-col justify-between shadow-xs active:scale-[0.97]" : "cv-card-auto group min-w-0 w-full rounded-xl sm:rounded-2xl border p-1.5 sm:p-2.5 pb-2 sm:pb-3 transition-transform cursor-pointer flex flex-col shadow-xs active:scale-[0.97]",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 			style: { backgroundColor: "var(--ytm-surface-elevated)" },
 			className: `relative w-full aspect-square rounded-lg sm:rounded-xl overflow-hidden ${isCarousel ? "mb-2 shadow-sm" : "mb-1.5 sm:mb-2"} shrink-0`,
@@ -11349,14 +11418,16 @@ var MemoTrackCard = (0, import_react.memo)(({ song, isCurrent, isRowPlaying, isF
 				})
 			]
 		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-			className: "min-w-0 w-full overflow-hidden",
+			className: "min-w-0 w-full px-1 pb-0.5 flex flex-col justify-start",
 			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 				style: { color: isCurrent ? "var(--ytm-accent)" : "var(--ytm-text)" },
-				className: isCarousel ? "block text-xs sm:text-sm font-bold truncate whitespace-nowrap" : "block text-[11px] sm:text-xs font-bold truncate leading-snug",
+				title: song.title,
+				className: isCarousel ? "block text-xs sm:text-sm font-bold line-clamp-1 break-words leading-snug" : "block text-[11px] sm:text-xs font-bold line-clamp-1 break-words leading-snug",
 				children: song.title
 			}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 				style: { color: "var(--ytm-text-muted)" },
-				className: isCarousel ? "block text-[11px] truncate whitespace-nowrap mt-0.5" : "block text-[10px] sm:text-[11px] truncate mt-0.5",
+				title: song.artist,
+				className: isCarousel ? "block text-[11px] line-clamp-2 break-words leading-tight mt-0.5" : "block text-[10px] sm:text-[11px] line-clamp-2 break-words leading-tight mt-0.5",
 				children: song.artist
 			})]
 		})]
@@ -13829,21 +13900,24 @@ var DarlingMusicPlayer = (0, import_react.memo)(({ activeTab, recipientName = "D
 		if (!incomingRelated.length) return;
 		if (activeQueueLabelRef.current !== "RELATED" && customQueueRef.current.length > 1) return;
 		const existing = customQueueRef.current;
-		if (existing.some((t) => t.videoId === seedTrack.videoId) && existing.length > 1) {
-			const seen = new Set(existing.map((t) => t.videoId));
-			const additions = incomingRelated.filter((t) => !seen.has(t.videoId));
-			if (additions.length > 0) {
-				const merged = [...existing, ...additions];
-				customQueueRef.current = merged;
-				setCustomQueue(merged);
-			}
-		} else {
-			const merged = [seedTrack, ...incomingRelated.filter((t) => t.videoId !== seedTrack.videoId)];
-			customQueueRef.current = merged;
-			setCustomQueue(merged);
-			activeQueueLabelRef.current = "RELATED";
-			setActiveQueueLabel("RELATED");
+		const existingContainsSeed = existing.some((t) => t.videoId === seedTrack.videoId);
+		const seen = /* @__PURE__ */ new Set([seedTrack.videoId]);
+		const prioritizedRelated = [];
+		for (const rel of incomingRelated) if (rel?.videoId && !seen.has(rel.videoId)) {
+			seen.add(rel.videoId);
+			prioritizedRelated.push(rel);
 		}
+		if (existingContainsSeed && existing.length > 1) {
+			for (const ext of existing) if (ext?.videoId && !seen.has(ext.videoId)) {
+				seen.add(ext.videoId);
+				prioritizedRelated.push(ext);
+			}
+		}
+		const merged = [seedTrack, ...prioritizedRelated];
+		customQueueRef.current = merged;
+		setCustomQueue(merged);
+		activeQueueLabelRef.current = "RELATED";
+		setActiveQueueLabel("RELATED");
 	}, []);
 	(0, import_react.useEffect)(() => {
 		const contextTrack = displayTrack;
@@ -14598,43 +14672,44 @@ var DarlingMusicPlayer = (0, import_react.memo)(({ activeTab, recipientName = "D
 											borderColor: isCurrent ? "var(--ytm-accent)" : "var(--ytm-border)"
 										},
 										className: "group rounded-2xl border p-2.5 transition-all cursor-pointer",
-										children: [
-											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-												className: "relative w-full aspect-square rounded-xl overflow-hidden bg-[#120f1c] mb-2.5",
-												children: [
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)(HighResThumbnail, {
-														videoId: vid.videoId,
-														rawThumbnail: vid.thumbnail,
-														alt: vid.title,
-														aspect: "square",
-														size: "md",
-														className: "w-full h-full object-cover group-hover:scale-105 transition-transform"
-													}),
-													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-														className: "absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity",
-														children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-															style: { backgroundColor: "var(--ytm-accent)" },
-															className: "w-10 h-10 rounded-full text-white flex items-center justify-center shadow-lg",
-															children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-5 h-5 fill-white ml-0.5" })
-														})
-													}),
-													vid.durationText && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-														className: "absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white",
-														children: vid.durationText
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "relative w-full aspect-square rounded-xl overflow-hidden bg-[#120f1c] mb-2.5",
+											children: [
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)(HighResThumbnail, {
+													videoId: vid.videoId,
+													rawThumbnail: vid.thumbnail,
+													alt: vid.title,
+													aspect: "square",
+													size: "md",
+													className: "w-full h-full object-cover group-hover:scale-105 transition-transform"
+												}),
+												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+													className: "absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity",
+													children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+														style: { backgroundColor: "var(--ytm-accent)" },
+														className: "w-10 h-10 rounded-full text-white flex items-center justify-center shadow-lg",
+														children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-5 h-5 fill-white ml-0.5" })
 													})
-												]
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												}),
+												vid.durationText && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+													className: "absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white",
+													children: vid.durationText
+												})
+											]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "px-1 pb-0.5 min-w-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 												style: { color: "var(--ytm-text)" },
-												className: "text-xs sm:text-sm font-bold truncate",
+												title: vid.title,
+												className: "text-xs sm:text-sm font-bold line-clamp-1 break-words",
 												children: vid.title
-											}),
-											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 												style: { color: "var(--ytm-text-muted)" },
-												className: "text-[11px] truncate mt-0.5",
+												title: vid.artist,
+												className: "text-[11px] line-clamp-2 break-words leading-tight mt-0.5",
 												children: vid.artist
-											})
-										]
+											})]
+										})]
 									}, `vid-${vid.videoId}`);
 								})
 							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
@@ -14958,14 +15033,16 @@ var DarlingMusicPlayer = (0, import_react.memo)(({ activeTab, recipientName = "D
 									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 										className: "w-full flex items-center justify-between gap-3 pt-1",
 										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "min-w-0 flex-1 overflow-hidden",
+											className: "min-w-0 flex-1 overflow-hidden pr-1",
 											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
 												style: { color: "var(--ytm-text)" },
-												className: "block text-lg sm:text-2xl font-bold tracking-tight truncate whitespace-nowrap",
+												title: displayTrack.title,
+												className: "block text-lg sm:text-2xl font-bold tracking-tight line-clamp-2 break-words leading-snug",
 												children: displayTrack.title
 											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 												style: { color: "var(--ytm-text-muted)" },
-												className: "block text-xs sm:text-base font-medium truncate whitespace-nowrap mt-0.5",
+												title: displayTrack.artist,
+												className: "block text-xs sm:text-base font-medium line-clamp-2 break-words leading-tight mt-0.5",
 												children: displayTrack.artist
 											})]
 										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -15445,14 +15522,16 @@ var DarlingMusicPlayer = (0, import_react.memo)(({ activeTab, recipientName = "D
 								className: "w-full h-full object-cover"
 							})
 						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "min-w-0 flex-1 overflow-hidden",
+							className: "min-w-0 flex-1 overflow-hidden pr-1",
 							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 								style: { color: "var(--ytm-text)" },
-								className: "block text-xs sm:text-sm font-bold truncate whitespace-nowrap",
+								title: displayTrack.title,
+								className: "block text-xs sm:text-sm font-bold truncate",
 								children: displayTrack.title
 							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 								style: { color: "var(--ytm-text-muted)" },
-								className: "block text-[11px] sm:text-xs truncate whitespace-nowrap",
+								title: displayTrack.artist,
+								className: "block text-[11px] sm:text-xs truncate",
 								children: displayTrack.artist
 							})]
 						})]
@@ -19889,7 +19968,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 };
 //#endregion
 //#region src/App.tsx
-var AdminPanel = (0, import_react.lazy)(() => __vitePreload(() => import("./AdminPanel-DmHUsive.js").then((m) => ({ default: m.AdminPanel })), __vite__mapDeps([0,1,2,3,4])));
+var AdminPanel = (0, import_react.lazy)(() => __vitePreload(() => import("./AdminPanel-D50a9eqd.js").then((m) => ({ default: m.AdminPanel })), __vite__mapDeps([0,1,2,3,4])));
 var SectionSuspenseFallback = () => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 	className: "min-h-[45vh] flex flex-col items-center justify-center gap-3 py-12 select-none",
 	children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Heart, { className: "w-8 h-8 text-rose-500 fill-rose-500 animate-heartbeat" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {

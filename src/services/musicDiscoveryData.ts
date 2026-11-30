@@ -1675,22 +1675,143 @@ function buildInitialRelatedQueries(
 }
 
 const REGIONAL_DUB_PATTERN =
-  /\b(tamil|telugu|malayalam|kannada|bhojpuri|bengali|marathi|gujarati|odia|assamese)\b/i;
+  /\b(tamil|telugu|malayalam|kannada|bhojpuri|bengali|marathi|gujarati|odia|assamese|haryanvi|rajasthani)\b/i;
+
+const IRRELEVANT_NON_SONG_PATTERN =
+  /\b(making\s*of|trailer|teaser|jukebox|full\s*movie|dialogue\s*promo|interview|behind\s*the\s*scenes|karaoke|ringtone|whatsapp\s*status|status\s*video|reaction|review|mashup\s*20\d\d|nonstop\s*dj|dj\s*mix|podcast|speech|lecture|comedy|standup|shorts|reels|bgm\s*only|instrumental\s*ringtone|8d\s*audio|1\s*hour|2\s*hours|full\s*album\s*jukebox)\b/i;
+
+/**
+ * Computes a calibrated similarity score between a candidate track and the currently playing seed track
+ * using artist affinity, artist cluster overlap, language match, primary genre match, and mood tag intersection.
+ */
+export function computeMoreLikeThisAffinityScore(
+  candidate: YouTubeTrack,
+  seedTrack: YouTubeTrack,
+  moodFilter = 'context',
+  userId = 'guest'
+): number {
+  let score = 0;
+  const seedArtists = parseArtistNames(seedTrack.artist).map((a) => a.toLowerCase());
+  const candArtists = parseArtistNames(candidate.artist).map((a) => a.toLowerCase());
+  const seedContext = inferTrackMusicalContext(seedTrack);
+  const candContext = inferTrackMusicalContext(candidate);
+  const candMeta = DISCOVERY_ITEMS_BY_ID.get(candidate.videoId);
+  const seedMoods = new Set(seedContext.moods);
+  const seedGenre =
+    moodFilter && moodFilter !== 'context' && moodFilter !== 'all'
+      ? moodFilter
+      : seedContext.primaryGenre;
+  const profile = loadUserListeningProfile(userId);
+  const favorites = loadUserFavorites(userId);
+
+  const clusterArtists = new Set<string>();
+  for (const sa of seedArtists) {
+    const cluster = RELATED_ARTIST_CLUSTERS[sa];
+    if (cluster) {
+      for (const rel of cluster) clusterArtists.add(rel.toLowerCase());
+    }
+  }
+
+  // 1. Direct artist or co-artist match (+75) or same artist-style cluster (+42)
+  let matchedSameArtist = false;
+  let matchedClusterArtist = false;
+  for (const ca of candArtists) {
+    if (seedArtists.some((sa) => ca.includes(sa) || sa.includes(ca))) {
+      matchedSameArtist = true;
+    } else if (
+      clusterArtists.has(ca) ||
+      Array.from(clusterArtists).some((cl) => ca.includes(cl) || cl.includes(ca))
+    ) {
+      matchedClusterArtist = true;
+    }
+    const artistPlays = profile.artistPlayCounts[ca] || 0;
+    if (artistPlays > 0) score += Math.min(20, artistPlays * 4);
+  }
+  if (matchedSameArtist) score += 75;
+  else if (matchedClusterArtist) score += 42;
+
+  // 2. Language consistency (+45 for same language, -60 for mismatched language without artist overlap)
+  if (candContext.language === seedContext.language) {
+    score += 45;
+  } else if (!matchedSameArtist && !matchedClusterArtist) {
+    score -= 60;
+  }
+
+  // 3. Genre & Mood Tag Alignment
+  if (candContext.primaryGenre === seedGenre) {
+    score += 40;
+  }
+  if (candMeta) {
+    if (candMeta.genreId === seedGenre) score += 25;
+    if (seedMoods.has(candMeta.genreId)) score += 18;
+    for (const sg of candMeta.secondaryGenres || []) {
+      if (sg === seedGenre) score += 20;
+      if (seedMoods.has(sg)) score += 14;
+    }
+  }
+  let sharedMoodCount = 0;
+  for (const m of candContext.moods) {
+    if (seedMoods.has(m)) sharedMoodCount += 1;
+  }
+  score += sharedMoodCount * 16;
+
+  // Penalize jarring mood clashes (e.g., gym/workout or high-energy party tracks when playing a sad/acoustic/sufi/romantic ballad)
+  const isCalmOrSoulfulSeed =
+    seedGenre === 'romantic' ||
+    seedGenre === 'sad' ||
+    seedGenre === 'acoustic' ||
+    seedGenre === 'lofi' ||
+    seedGenre === 'sufi' ||
+    seedGenre === 'chill';
+  if (
+    isCalmOrSoulfulSeed &&
+    (candContext.primaryGenre === 'workout' || candContext.primaryGenre === 'energetic') &&
+    !matchedSameArtist
+  ) {
+    score -= 65;
+  }
+
+  // 4. Explicit mood chip filter boost/penalty
+  if (moodFilter && moodFilter !== 'context' && moodFilter !== 'all') {
+    if (
+      (candMeta && matchesDiscoveryGenre(candMeta, moodFilter)) ||
+      candContext.primaryGenre === moodFilter ||
+      candContext.moods.includes(moodFilter)
+    ) {
+      score += 80;
+    } else {
+      score -= 50;
+    }
+  }
+
+  // 5. Same album / movie soundtrack bonus
+  const seedAlbum = (seedTrack.album || '').trim().toLowerCase();
+  if (seedAlbum && candidate.album && candidate.album.trim().toLowerCase() === seedAlbum) {
+    score += 38;
+  }
+
+  // 6. User favorites & skip history
+  if (favorites.has(candidate.videoId)) score += 14;
+  const skips = profile.skippedTrackCounts[candidate.videoId] || 0;
+  if (skips > 0) score -= skips * 30;
+
+  return score;
+}
 
 function isContentAwareRelatedTrack(
   candidate: YouTubeTrack,
   seedTrack: YouTubeTrack,
-  _moodFilter: string
+  moodFilter: string
 ): boolean {
   if (!candidate || !candidate.videoId || !candidate.title) return false;
   if (candidate.videoId === seedTrack.videoId) return false;
   if (!candidate.artist || candidate.artist.trim().length < 2) return false;
 
-  // Exclude ringtones/shorts (<45s) and marathon jukeboxes/compilations (>15m)
+  // Exclude ringtones/shorts (<60s) and marathon jukeboxes/compilations (>12m)
   if (
     typeof candidate.durationSeconds === 'number' &&
     candidate.durationSeconds > 0 &&
-    (candidate.durationSeconds < 45 || candidate.durationSeconds > 900)
+    (candidate.durationSeconds < 60 || candidate.durationSeconds > 720)
   ) {
     return false;
   }
@@ -1706,14 +1827,39 @@ function isContentAwareRelatedTrack(
 
   const seedContext = inferTrackMusicalContext(seedTrack);
   const candContext = inferTrackMusicalContext(candidate);
+  const seedArtists = parseArtistNames(seedTrack.artist).map((a) => a.toLowerCase());
+  const candArtists = parseArtistNames(candidate.artist).map((a) => a.toLowerCase());
+  const hasArtistOverlap = seedArtists.some((sa) =>
+    candArtists.some((ca) => ca.includes(sa) || sa.includes(ca))
+  );
 
-  if (seedContext.language === 'punjabi' && candContext.language !== 'punjabi') {
-    const seedArtists = parseArtistNames(seedTrack.artist).map((a) => a.toLowerCase());
-    const candArtists = parseArtistNames(candidate.artist).map((a) => a.toLowerCase());
-    const hasOverlap = seedArtists.some((sa) =>
-      candArtists.some((ca) => ca.includes(sa) || sa.includes(ca))
-    );
-    if (!hasOverlap) return false;
+  // Enforce language boundary when in 'context' mode unless there is a direct artist match
+  if (moodFilter === 'context' && !hasArtistOverlap) {
+    if (seedContext.language === 'punjabi' && candContext.language !== 'punjabi') {
+      return false;
+    }
+    if (seedContext.language === 'english' && candContext.language !== 'english') {
+      return false;
+    }
+    if (
+      (seedContext.language === 'hindi' || seedContext.language === 'urdu_sufi') &&
+      candContext.language === 'english'
+    ) {
+      return false;
+    }
+  }
+
+  // Reject jarring genre mismatch (e.g. workout/gym songs during a sad/lofi/sufi/acoustic song)
+  if (
+    moodFilter === 'context' &&
+    !hasArtistOverlap &&
+    (seedContext.primaryGenre === 'sad' ||
+      seedContext.primaryGenre === 'lofi' ||
+      seedContext.primaryGenre === 'acoustic' ||
+      seedContext.primaryGenre === 'sufi') &&
+    candContext.primaryGenre === 'workout'
+  ) {
+    return false;
   }
 
   return true;
@@ -1722,10 +1868,10 @@ function isContentAwareRelatedTrack(
 function isGenuineYouTubeMusicSong(track: YouTubeTrack): boolean {
   if (!track || !track.videoId || !track.title) return false;
   if (track.mediaType === 'video' || track.catalogSource === 'youtube_video') return false;
-  // Filter out non-song uploads (Trailers, Teasers, Making Of, Full Movies, Jukeboxes, Karaoke, Ringtones)
-  const nonSongPattern =
-    /\b(making\s*of|trailer|teaser|jukebox|full\s*movie|dialogue\s*promo|interview|behind\s*the\s*scenes|karaoke|ringtone|whatsapp\s*status|status\s*video|reaction|review)\b/i;
-  if (nonSongPattern.test(track.title)) return false;
+  // Filter out non-song uploads (Trailers, Teasers, Making Of, Full Movies, Jukeboxes, Karaoke, Ringtones, Mashups, Podcasts)
+  if (IRRELEVANT_NON_SONG_PATTERN.test(track.title) || IRRELEVANT_NON_SONG_PATTERN.test(track.artist || '')) {
+    return false;
+  }
   return true;
 }
 
@@ -1748,8 +1894,13 @@ function getOrCreateRelatedEntry(
   const seedTitleKey = normalizeTrackTitleKey(seedTrack.title);
   if (seedTitleKey) seenTitleKeys.add(seedTitleKey);
 
-  // Immediately seed with high-affinity canonical songs so the Related Songs list is never empty (0ms instant response)
-  const instantSeeds = getInstantRelatedTracks(seedTrack, 8, normalizedMood, userId);
+  // Immediately seed with high-affinity canonical songs filtered by content & genre/mood affinity
+  const instantSeeds = getInstantRelatedTracks(seedTrack, 12, normalizedMood, userId).filter(
+    (t) =>
+      isGenuineYouTubeMusicSong(t) &&
+      isContentAwareRelatedTrack(t, seedTrack, normalizedMood) &&
+      computeMoreLikeThisAffinityScore(t, seedTrack, normalizedMood, userId) >= 25
+  );
   const initialTracks: YouTubeTrack[] = [];
   for (const t of instantSeeds) {
     if (!seenVideoIds.has(t.videoId)) {
@@ -1808,8 +1959,8 @@ export function getCachedRelatedTracks(
 
 /**
  * Loads the next cursor page of related songs exclusively from YouTube Music (`searchYouTubeSongs`),
- * automatically expanding the discovery cursor graph with newly discovered artists and albums
- * so continuous scrolling never hits an arbitrary fixed limit.
+ * ranking each candidate with `computeMoreLikeThisAffinityScore` based on the current playing artist's
+ * genre and mood tags, and filtering out irrelevant tracks.
  */
 export async function fetchNextRelatedTracksBatch(
   seedTrack: YouTubeTrack,
@@ -1828,7 +1979,7 @@ export async function fetchNextRelatedTracksBatch(
       throw new DOMException('Aborted', 'AbortError');
     }
 
-    const batchQueries = entry.queries.slice(entry.cursorIndex, entry.cursorIndex + 2);
+    const batchQueries = entry.queries.slice(entry.cursorIndex, entry.cursorIndex + 3);
     entry.cursorIndex += batchQueries.length;
     attempts += 1;
 
@@ -1840,7 +1991,7 @@ export async function fetchNextRelatedTracksBatch(
       throw new DOMException('Aborted', 'AbortError');
     }
 
-    const newlyDiscovered: YouTubeTrack[] = [];
+    const scoredBatch: { track: YouTubeTrack; score: number }[] = [];
 
     for (const outcome of outcomes) {
       if (outcome.status !== 'fulfilled') continue;
@@ -1856,6 +2007,15 @@ export async function fetchNextRelatedTracksBatch(
         const titleKey = normalizeTrackTitleKey(canonical.title);
         if (titleKey && entry.seenTitleKeys.has(titleKey)) continue;
 
+        const affinityScore = computeMoreLikeThisAffinityScore(
+          canonical,
+          seedTrack,
+          moodFilter,
+          userId
+        );
+        // Filter out low-affinity / irrelevant tracks that don't share artist, cluster, language, or genre/mood tags
+        if (affinityScore < 20) continue;
+
         entry.seenVideoIds.add(canonical.videoId);
         if (titleKey) entry.seenTitleKeys.add(titleKey);
 
@@ -1865,39 +2025,49 @@ export async function fetchNextRelatedTracksBatch(
           mediaType: 'song',
           catalogSource: 'youtube_music',
         };
-        newlyDiscovered.push(ytmSong);
+        scoredBatch.push({ track: ytmSong, score: affinityScore });
 
-        // Dynamically expand the pagination cursor graph using newly discovered related artists & albums
-        const newArtists = parseArtistNames(ytmSong.artist);
-        for (const artistName of newArtists) {
-          const candidates = [
-            `${artistName} best songs`,
-            `${artistName} hit melody songs`,
-            `${artistName} latest songs`,
-          ];
-          for (const cq of candidates) {
-            const lower = cq.toLowerCase();
-            if (!entry.queriedSet.has(lower) && entry.queries.length < 160) {
-              entry.queriedSet.add(lower);
-              entry.queries.push(cq);
+        // Dynamically expand the pagination cursor graph using newly discovered high-affinity artists & albums
+        if (affinityScore >= 55) {
+          const newArtists = parseArtistNames(ytmSong.artist);
+          for (const artistName of newArtists) {
+            const candidates = [
+              `${artistName} best songs`,
+              `${artistName} hit melody songs`,
+            ];
+            for (const cq of candidates) {
+              const lower = cq.toLowerCase();
+              if (!entry.queriedSet.has(lower) && entry.queries.length < 160) {
+                entry.queriedSet.add(lower);
+                entry.queries.push(cq);
+              }
             }
           }
-        }
-        if (ytmSong.album && ytmSong.album.length >= 3) {
-          const albumQuery = `${ytmSong.album} movie songs`;
-          const lowerAlbum = albumQuery.toLowerCase();
-          if (!entry.queriedSet.has(lowerAlbum) && entry.queries.length < 160) {
-            entry.queriedSet.add(lowerAlbum);
-            entry.queries.push(albumQuery);
+          if (ytmSong.album && ytmSong.album.length >= 3) {
+            const albumQuery = `${ytmSong.album} movie songs`;
+            const lowerAlbum = albumQuery.toLowerCase();
+            if (!entry.queriedSet.has(lowerAlbum) && entry.queries.length < 160) {
+              entry.queriedSet.add(lowerAlbum);
+              entry.queries.push(albumQuery);
+            }
           }
         }
       }
     }
 
-    if (newlyDiscovered.length > 0) {
-      // If this was the very first network fetch, place fresh live YouTube Music matches at the front!
-      if (entry.cursorIndex <= 2 && startCount <= 8) {
-        entry.tracks = [...newlyDiscovered, ...entry.tracks];
+    if (scoredBatch.length > 0) {
+      scoredBatch.sort((a, b) => b.score - a.score);
+      const newlyDiscovered = scoredBatch.map((s) => s.track);
+
+      // On initial fetch, re-rank combined list by affinity so the best artist/genre/mood matches lead Up Next
+      if (entry.cursorIndex <= 3 && startCount <= 12) {
+        const combined = [...newlyDiscovered, ...entry.tracks];
+        combined.sort(
+          (a, b) =>
+            computeMoreLikeThisAffinityScore(b, seedTrack, moodFilter, userId) -
+            computeMoreLikeThisAffinityScore(a, seedTrack, moodFilter, userId)
+        );
+        entry.tracks = combined;
       } else {
         entry.tracks.push(...newlyDiscovered);
       }

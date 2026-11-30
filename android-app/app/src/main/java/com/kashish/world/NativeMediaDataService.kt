@@ -316,21 +316,39 @@ object NativeMediaDataService {
             }
         }
 
-        // 2. Supplement / Fallback: Smart artist & song vibe queries if Automix returned fewer than 16 songs
+        // 2. Supplement / Fallback: Smart artist, genre & mood tag queries if Automix returned fewer than 16 songs
+        val seedCombined = "$cleanTitle $primaryArtist".lowercase()
+        val isPunjabiSeed = Regex("\\b(diljit|karan aujla|ap dhillon|shubh|sidhu moose|guru randhawa|amrinder gill|harrdy sandhu|ikky|jass manak|ammy virk|arjan dhillon|prem dhillon|gurinder gill|talwiinder|b praak|punjabi)\\b").containsMatchIn(seedCombined)
+        val isSufiSeed = Regex("\\b(rahat fateh|ali sethi|kaifi khalil|abdul hannan|coke studio|nusrat|sufi|qawwali|kun faya|afreen)\\b").containsMatchIn(seedCombined)
+        val isIndieAcousticSeed = Regex("\\b(anuv jain|prateek kuhad|local train|aditya rikhari|acoustic|unplugged|indie|husn|kasoor|baarishein)\\b").containsMatchIn(seedCombined)
+        val isSadSeed = Regex("\\b(sad|heartbreak|judai|bewafa|channa mereya|agar tum saath ho|bekhayali|kahani suno|faasle)\\b").containsMatchIn(seedCombined)
+        val isLofiSeed = Regex("\\b(lofi|lo-fi|slowed|reverb|chill)\\b").containsMatchIn(seedCombined)
+        val regionalPattern = Regex("\\b(tamil|telugu|malayalam|kannada|bhojpuri|bengali|marathi|gujarati|odia|assamese)\\b", RegexOption.IGNORE_CASE)
+        val seedHasRegional = regionalPattern.containsMatchIn(seedCombined)
+
+        val genreMoodTag = when {
+            isPunjabiSeed -> "Punjabi hit"
+            isSufiSeed -> "Sufi soulful"
+            isIndieAcousticSeed -> "Indie acoustic Hindi"
+            isSadSeed -> "Sad emotional Hindi"
+            isLofiSeed -> "Lo-Fi chill Hindi"
+            else -> "Romantic Bollywood melody"
+        }
+
         if (results.length() < 16) {
             val queries = mutableListOf<String>()
             val hasRealArtist = primaryArtist.isNotEmpty() &&
                 !primaryArtist.equals("Music Artist", true) &&
                 !primaryArtist.equals("Kashish World", true)
             if (cleanTitle.isNotEmpty() && hasRealArtist) {
-                queries.add("$cleanTitle $primaryArtist")
-                queries.add("Best of $primaryArtist songs")
-            } else if (cleanTitle.isNotEmpty()) {
-                queries.add("$cleanTitle romantic songs")
+                queries.add("$cleanTitle $primaryArtist $genreMoodTag songs")
+                queries.add("$primaryArtist best $genreMoodTag songs")
             } else if (hasRealArtist) {
-                queries.add("$primaryArtist hit songs")
+                queries.add("$primaryArtist top $genreMoodTag songs")
+            } else if (cleanTitle.isNotEmpty()) {
+                queries.add("$cleanTitle $genreMoodTag songs")
             }
-            queries.add("Bollywood trending romantic hits Hindi songs")
+            queries.add("Top $genreMoodTag songs")
 
             for (q in queries) {
                 if (results.length() >= 24) break
@@ -342,6 +360,10 @@ object NativeMediaDataService {
                         val item = arr.optJSONObject(i) ?: continue
                         val vid = item.optString("videoId", "").trim()
                         val itemTitle = item.optString("title", "").trim()
+                        val itemArtist = item.optString("artist", "").trim()
+                        val itemDur = item.optInt("durationSeconds", 0)
+                        if (isJunkNonSong(itemTitle, itemDur)) continue
+                        if (!seedHasRegional && regionalPattern.containsMatchIn("$itemTitle $itemArtist")) continue
                         val normTitle = itemTitle.lowercase().replace(Regex("[^a-z0-9]"), "")
                         if (vid.length == 11 && !seenIds.contains(vid) && normTitle.isNotEmpty() && !seenTitles.contains(normTitle)) {
                             seenIds.add(vid)

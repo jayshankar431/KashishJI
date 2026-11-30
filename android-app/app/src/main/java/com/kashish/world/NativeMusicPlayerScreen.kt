@@ -961,18 +961,20 @@ fun NativeMusicPlayerScreen(
                                         text = song.title,
                                         color = if (isCurrent) t.ytmAccent else t.ytmText,
                                         fontSize = 12.sp,
+                                        lineHeight = 15.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 4.dp)
                                     )
                                     Text(
                                         text = song.artist,
                                         color = t.ytmTextMuted,
                                         fontSize = 10.5.sp,
-                                        maxLines = 1,
+                                        lineHeight = 13.5.sp,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(horizontal = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                                     )
                                 }
                             }
@@ -1108,18 +1110,20 @@ private fun QuickPickSquareTile(
             text = song.title,
             color = if (isActive) t.ytmAccent else t.ytmText,
             fontSize = 12.sp,
+            lineHeight = 15.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp)
+            modifier = Modifier.padding(horizontal = 4.dp)
         )
         Text(
             text = song.artist,
             color = t.ytmTextMuted,
             fontSize = 10.5.sp,
-            maxLines = 1,
+            lineHeight = 13.5.sp,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 2.dp)
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
         )
     }
 }

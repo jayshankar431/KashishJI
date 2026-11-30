@@ -16,7 +16,6 @@
       --tw-pan-x: initial;
       --tw-pan-y: initial;
       --tw-pinch-zoom: initial;
-      --tw-scroll-snap-strictness: proximity;
       --tw-space-y-reverse: 0;
       --tw-space-x-reverse: 0;
       --tw-border-style: solid;
@@ -993,6 +992,13 @@
     margin-left: calc(var(--spacing) * 2);
   }
 
+  .line-clamp-1 {
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    display: -webkit-box;
+    overflow: hidden;
+  }
+
   .line-clamp-2 {
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
@@ -1480,6 +1486,10 @@
     width: 132px;
   }
 
+  .w-\[136px\] {
+    width: 136px;
+  }
+
   .w-\[164px\] {
     width: 164px;
   }
@@ -1538,6 +1548,10 @@
 
   .max-w-\[132px\] {
     max-width: 132px;
+  }
+
+  .max-w-\[136px\] {
+    max-width: 136px;
   }
 
   .max-w-\[164px\] {
@@ -1618,6 +1632,10 @@
 
   .min-w-\[132px\] {
     min-width: 132px;
+  }
+
+  .min-w-\[136px\] {
+    min-width: 136px;
   }
 
   .min-w-\[140px\] {
@@ -1814,22 +1832,6 @@
     resize: both;
   }
 
-  .snap-x {
-    scroll-snap-type: x var(--tw-scroll-snap-strictness);
-  }
-
-  .snap-mandatory {
-    --tw-scroll-snap-strictness: mandatory;
-  }
-
-  .snap-start {
-    scroll-snap-align: start;
-  }
-
-  .scroll-pl-3 {
-    scroll-padding-left: calc(var(--spacing) * 3);
-  }
-
   .scrollbar-none {
     scrollbar-width: none;
   }
@@ -1904,6 +1906,10 @@
 
   .justify-evenly {
     justify-content: space-evenly;
+  }
+
+  .justify-start {
+    justify-content: flex-start;
   }
 
   .justify-items-center {
@@ -6379,10 +6385,6 @@
       flex: 1;
     }
 
-    .sm\:scroll-pl-0 {
-      scroll-padding-left: 0;
-    }
-
     .sm\:grid-cols-2 {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -6541,6 +6543,10 @@
 
     .sm\:pr-3\.5 {
       padding-right: calc(var(--spacing) * 3.5);
+    }
+
+    .sm\:pb-3 {
+      padding-bottom: calc(var(--spacing) * 3);
     }
 
     .sm\:pb-6 {
@@ -8414,12 +8420,6 @@ input.ytm-search-input::-webkit-search-results-decoration {
 @property --tw-pinch-zoom {
   syntax: "*";
   inherits: false
-}
-
-@property --tw-scroll-snap-strictness {
-  syntax: "*";
-  inherits: false;
-  initial-value: proximity;
 }
 
 @property --tw-space-y-reverse {

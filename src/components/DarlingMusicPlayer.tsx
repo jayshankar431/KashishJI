@@ -1813,8 +1813,8 @@ const MemoTrackCard = memo(
         }}
         className={
           isCarousel
-            ? 'group w-[132px] min-w-[132px] max-w-[132px] sm:w-[164px] sm:min-w-[164px] sm:max-w-[164px] shrink-0 rounded-2xl p-2 sm:p-2.5 border transition-transform cursor-pointer flex flex-col justify-between overflow-hidden shadow-xs active:scale-[0.97]'
-            : 'cv-card-auto group min-w-0 w-full rounded-xl sm:rounded-2xl border p-1.5 sm:p-2.5 transition-transform cursor-pointer flex flex-col overflow-hidden shadow-xs active:scale-[0.97]'
+            ? 'group w-[136px] min-w-[136px] max-w-[136px] sm:w-[164px] sm:min-w-[164px] sm:max-w-[164px] shrink-0 rounded-2xl p-2 sm:p-2.5 pb-2.5 sm:pb-3 border transition-transform cursor-pointer flex flex-col justify-between shadow-xs active:scale-[0.97]'
+            : 'cv-card-auto group min-w-0 w-full rounded-xl sm:rounded-2xl border p-1.5 sm:p-2.5 pb-2 sm:pb-3 transition-transform cursor-pointer flex flex-col shadow-xs active:scale-[0.97]'
         }
       >
         <div
@@ -1865,23 +1865,25 @@ const MemoTrackCard = memo(
             />
           </button>
         </div>
-        <div className="min-w-0 w-full overflow-hidden">
+        <div className="min-w-0 w-full px-1 pb-0.5 flex flex-col justify-start">
           <p
             style={{ color: isCurrent ? 'var(--ytm-accent)' : 'var(--ytm-text)' }}
+            title={song.title}
             className={
               isCarousel
-                ? 'block text-xs sm:text-sm font-bold truncate whitespace-nowrap'
-                : 'block text-[11px] sm:text-xs font-bold truncate leading-snug'
+                ? 'block text-xs sm:text-sm font-bold line-clamp-1 break-words leading-snug'
+                : 'block text-[11px] sm:text-xs font-bold line-clamp-1 break-words leading-snug'
             }
           >
             {song.title}
           </p>
           <p
             style={{ color: 'var(--ytm-text-muted)' }}
+            title={song.artist}
             className={
               isCarousel
-                ? 'block text-[11px] truncate whitespace-nowrap mt-0.5'
-                : 'block text-[10px] sm:text-[11px] truncate mt-0.5'
+                ? 'block text-[11px] line-clamp-2 break-words leading-tight mt-0.5'
+                : 'block text-[10px] sm:text-[11px] line-clamp-2 break-words leading-tight mt-0.5'
             }
           >
             {song.artist}
@@ -5600,24 +5602,30 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       const existing = customQueueRef.current;
       const existingContainsSeed = existing.some((t) => t.videoId === seedTrack.videoId);
 
-      if (existingContainsSeed && existing.length > 1) {
-        const seen = new Set(existing.map((t) => t.videoId));
-        const additions = incomingRelated.filter((t) => !seen.has(t.videoId));
-        if (additions.length > 0) {
-          const merged = [...existing, ...additions];
-          customQueueRef.current = merged;
-          setCustomQueue(merged);
+      // Always keep the currently playing seedTrack first, followed by the highest-ranked
+      // artist/genre/mood-matched related songs (live YouTube Music + curated matches),
+      // while preserving any extra user-added tracks without duplicates.
+      const seen = new Set<string>([seedTrack.videoId]);
+      const prioritizedRelated: YouTubeTrack[] = [];
+      for (const rel of incomingRelated) {
+        if (rel?.videoId && !seen.has(rel.videoId)) {
+          seen.add(rel.videoId);
+          prioritizedRelated.push(rel);
         }
-      } else {
-        const merged = [
-          seedTrack,
-          ...incomingRelated.filter((t) => t.videoId !== seedTrack.videoId),
-        ];
-        customQueueRef.current = merged;
-        setCustomQueue(merged);
-        activeQueueLabelRef.current = 'RELATED';
-        setActiveQueueLabel('RELATED');
       }
+      if (existingContainsSeed && existing.length > 1) {
+        for (const ext of existing) {
+          if (ext?.videoId && !seen.has(ext.videoId)) {
+            seen.add(ext.videoId);
+            prioritizedRelated.push(ext);
+          }
+        }
+      }
+      const merged = [seedTrack, ...prioritizedRelated];
+      customQueueRef.current = merged;
+      setCustomQueue(merged);
+      activeQueueLabelRef.current = 'RELATED';
+      setActiveQueueLabel('RELATED');
     },
     []
   );
@@ -6643,18 +6651,22 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                               </span>
                             )}
                           </div>
-                          <p
-                            style={{ color: 'var(--ytm-text)' }}
-                            className="text-xs sm:text-sm font-bold truncate"
-                          >
-                            {vid.title}
-                          </p>
-                          <p
-                            style={{ color: 'var(--ytm-text-muted)' }}
-                            className="text-[11px] truncate mt-0.5"
-                          >
-                            {vid.artist}
-                          </p>
+                          <div className="px-1 pb-0.5 min-w-0">
+                            <p
+                              style={{ color: 'var(--ytm-text)' }}
+                              title={vid.title}
+                              className="text-xs sm:text-sm font-bold line-clamp-1 break-words"
+                            >
+                              {vid.title}
+                            </p>
+                            <p
+                              style={{ color: 'var(--ytm-text-muted)' }}
+                              title={vid.artist}
+                              className="text-[11px] line-clamp-2 break-words leading-tight mt-0.5"
+                            >
+                              {vid.artist}
+                            </p>
+                          </div>
                         </div>
                       );
                     })}
@@ -7064,16 +7076,18 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
 
                 {/* Track Title, Artist & Action Buttons */}
                 <div className="w-full flex items-center justify-between gap-3 pt-1">
-                  <div className="min-w-0 flex-1 overflow-hidden">
+                  <div className="min-w-0 flex-1 overflow-hidden pr-1">
                     <h2
                       style={{ color: 'var(--ytm-text)' }}
-                      className="block text-lg sm:text-2xl font-bold tracking-tight truncate whitespace-nowrap"
+                      title={displayTrack.title}
+                      className="block text-lg sm:text-2xl font-bold tracking-tight line-clamp-2 break-words leading-snug"
                     >
                       {displayTrack.title}
                     </h2>
                     <p
                       style={{ color: 'var(--ytm-text-muted)' }}
-                      className="block text-xs sm:text-base font-medium truncate whitespace-nowrap mt-0.5"
+                      title={displayTrack.artist}
+                      className="block text-xs sm:text-base font-medium line-clamp-2 break-words leading-tight mt-0.5"
                     >
                       {displayTrack.artist}
                     </p>
@@ -7682,16 +7696,18 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               />
             </div>
 
-            <div className="min-w-0 flex-1 overflow-hidden">
+            <div className="min-w-0 flex-1 overflow-hidden pr-1">
               <p
                 style={{ color: 'var(--ytm-text)' }}
-                className="block text-xs sm:text-sm font-bold truncate whitespace-nowrap"
+                title={displayTrack.title}
+                className="block text-xs sm:text-sm font-bold truncate"
               >
                 {displayTrack.title}
               </p>
               <p
                 style={{ color: 'var(--ytm-text-muted)' }}
-                className="block text-[11px] sm:text-xs truncate whitespace-nowrap"
+                title={displayTrack.artist}
+                className="block text-[11px] sm:text-xs truncate"
               >
                 {displayTrack.artist}
               </p>
