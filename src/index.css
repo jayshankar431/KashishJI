@@ -25,7 +25,7 @@
   --accent-hover: #e11d48;
   --accent-text: #ffffff;
   --card-subtle: #29143d;
-  --nav-bg: rgba(21, 10, 34, 0.96);
+  --nav-bg: #150a22;
   --shadow-color: rgba(0, 0, 0, 0.4);
   --glass-blur: none;
   --glass-border: rgba(244, 114, 182, 0.25);
@@ -79,7 +79,7 @@
   --accent-hover: #e11d48;
   --accent-text: #ffffff;
   --card-subtle: #29143d;
-  --nav-bg: rgba(21, 10, 34, 0.96);
+  --nav-bg: #150a22;
   --shadow-color: rgba(0, 0, 0, 0.4);
   --glass-blur: none;
   --glass-border: rgba(244, 114, 182, 0.25);
@@ -117,7 +117,7 @@
   --accent-hover: #b82558;
   --accent-text: #ffffff;
   --card-subtle: #fff0f4;
-  --nav-bg: rgba(255, 255, 255, 0.96);
+  --nav-bg: #ffffff;
   --shadow-color: rgba(58, 18, 38, 0.08);
   --glass-blur: none;
   --glass-border: #f3c6d6;
@@ -156,7 +156,7 @@
   --accent-hover: #ff6b93;
   --accent-text: #ffffff;
   --card-subtle: rgba(255, 255, 255, 0.09);
-  --nav-bg: rgba(14, 7, 30, 0.58);
+  --nav-bg: #0e071e;
   --shadow-color: rgba(0, 0, 0, 0.58);
   --glass-blur: blur(28px) saturate(190%);
   --glass-border: rgba(255, 255, 255, 0.24);
@@ -195,7 +195,7 @@
   --accent-hover: #22d3ee;
   --accent-text: #ffffff;
   --card-subtle: rgba(6, 182, 212, 0.12);
-  --nav-bg: rgba(3, 17, 38, 0.64);
+  --nav-bg: #031126;
   --shadow-color: rgba(0, 16, 36, 0.62);
   --glass-blur: blur(32px) saturate(210%) contrast(108%);
   --glass-border: rgba(103, 232, 249, 0.38);
@@ -234,7 +234,7 @@
   --accent-hover: #E9A8D0;
   --accent-text: #ffffff;
   --card-subtle: #F5D5E8;
-  --nav-bg: rgba(255, 255, 255, 0.97);
+  --nav-bg: #ffffff;
   --shadow-color: rgba(121, 86, 179, 0.14);
   --glass-blur: none;
   --glass-border: rgba(185, 167, 232, 0.55);
