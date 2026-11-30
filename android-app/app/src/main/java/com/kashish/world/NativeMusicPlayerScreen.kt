@@ -110,18 +110,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -131,7 +130,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -143,9 +141,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -2936,18 +2932,12 @@ fun NativeUnifiedMusicPlayerSheet(
             val isMiniInteractive by remember { derivedStateOf { expandFraction.value < 0.36f } }
             val cornerMaxPx = remember(density) { with(density) { 18.dp.toPx() } }
 
-            // Full-screen backdrop scrim (evaluated in Draw phase; layout only flips at boundary)
+            // Full-screen backdrop scrim (RenderThread draw + GPU offscreen park when collapsed)
             Box(
                 modifier = Modifier
-                    .layout { measurable, constraints ->
-                        val placeable = measurable.measure(constraints)
-                        layout(placeable.width, placeable.height) {
-                            if (isFullInteractive) {
-                                placeable.placeRelative(0, 0)
-                            } else {
-                                placeable.placeRelative(placeable.width * 2, placeable.height * 2)
-                            }
-                        }
+                    .graphicsLayer {
+                        val p = expandFraction.value.coerceIn(0f, 1f)
+                        translationY = if (p > 0.01f) 0f else fullHeightPx * 2f
                     }
                     .fillMaxSize()
                     .drawBehind {
@@ -2968,8 +2958,8 @@ fun NativeUnifiedMusicPlayerSheet(
             )
 
             // Single unified GPU-morphing container surface (themed dynamically with LocalKashishTheme):
-            // Fixed fillMaxSize constraints with zero per-frame re-measure, zero roundToInt() snapping,
-            // and pre-cached Brushes in drawWithCache for true 60/90/120Hz liquid motion.
+            // Draws the expanding rounded card directly with pre-cached Brushes in drawWithCache
+            // (zero stale Shape outline caching, zero per-frame layout re-measurement, true 60/90/120Hz fluidity).
             val fullSheetTopColor = if (t.isDark) {
                 lerp(t.ytmSheetBg, ambientTop, 0.78f)
             } else {
@@ -2981,126 +2971,107 @@ fun NativeUnifiedMusicPlayerSheet(
                 lerp(t.ytmBg, ambientMid, 0.10f)
             }
             val fullSheetBottomColor = t.ytmBg
-            val morphShape = remember(
-                miniTopPx,
-                miniBottomOffsetPx,
-                miniHeightPx,
-                miniSidePadPx,
-                cornerMaxPx
-            ) {
-                object : Shape {
-                    override fun createOutline(
-                        size: Size,
-                        layoutDirection: LayoutDirection,
-                        density: Density
-                    ): Outline {
-                        val p = expandFraction.value.coerceIn(0f, 1f)
-                        val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
-                        val top = (miniTopPx * (1f - p) + dismissY).coerceIn(0f, size.height)
-                        val bottomPad = (miniBottomOffsetPx * (1f - p) - dismissY).coerceIn(0f, size.height)
-                        val bottom = (size.height - bottomPad).coerceAtLeast(top + miniHeightPx)
-                        val side = miniSidePadPx * (1f - p)
-                        val r = cornerMaxPx * (1f - p)
-                        return Outline.Rounded(
-                            RoundRect(
-                                left = side,
-                                top = top,
-                                right = (size.width - side).coerceAtLeast(side + 1f),
-                                bottom = bottom,
-                                cornerRadius = CornerRadius(r, r)
+
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Morphing rounded card background layer (non-interactive, pure drawWithCache)
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val fullBgBrush = Brush.verticalGradient(
+                                colors = listOf(fullSheetTopColor, fullSheetMidColor, fullSheetBottomColor)
                             )
-                        )
-                    }
-                }
-            }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        val p = expandFraction.value.coerceIn(0f, 1f)
-                        val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
-                        alpha = (1f - (dismissY / maxMiniSlidePx) * 0.72f).coerceIn(0.25f, 1f)
-                        shape = morphShape
-                        clip = true
-                    }
-                    .drawWithCache {
-                        val fullBgBrush = Brush.verticalGradient(
-                            colors = listOf(fullSheetTopColor, fullSheetMidColor, fullSheetBottomColor)
-                        )
-                        val radialAlpha = if (t.isDark) 0.45f else 0.14f
-                        val radialGlowBrush = Brush.radialGradient(
-                            colors = listOf(t.ytmAccent.copy(alpha = radialAlpha), Color.Transparent),
-                            center = Offset(size.width * 0.5f, size.height * 0.24f),
-                            radius = (size.width * 0.9f).coerceAtLeast(1f)
-                        )
-                        val strokeStyle = Stroke(width = 1.dp.toPx())
-                        val miniBgColor = t.ytmSheetBg
-                        val borderColor = t.ytmBorder
-
-                        onDrawBehind {
-                            val p = expandFraction.value.coerceIn(0f, 1f)
-                            val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
-                            val top = (miniTopPx * (1f - p) + dismissY).coerceIn(0f, size.height)
-                            val bottomPad = (miniBottomOffsetPx * (1f - p) - dismissY).coerceIn(0f, size.height)
-                            val rectHeight = (size.height - top - bottomPad).coerceAtLeast(miniHeightPx)
-                            val side = miniSidePadPx * (1f - p)
-                            val rectWidth = (size.width - 2f * side).coerceAtLeast(1f)
-                            val cornerPx = cornerMaxPx * (1f - p)
-
-                            drawRect(
-                                color = miniBgColor,
-                                topLeft = Offset(side, top),
-                                size = Size(rectWidth, rectHeight)
+                            val radialAlpha = if (t.isDark) 0.45f else 0.14f
+                            val radialGlowBrush = Brush.radialGradient(
+                                colors = listOf(t.ytmAccent.copy(alpha = radialAlpha), Color.Transparent),
+                                center = Offset(size.width * 0.5f, size.height * 0.24f),
+                                radius = (size.width * 0.9f).coerceAtLeast(1f)
                             )
-                            if (p > 0.005f) {
-                                drawRect(
-                                    brush = fullBgBrush,
+                            val strokeStyle = Stroke(width = 1.dp.toPx())
+                            val miniBgColor = t.ytmSheetBg
+                            val borderColor = t.ytmBorder
+
+                            onDrawBehind {
+                                val p = expandFraction.value.coerceIn(0f, 1f)
+                                val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
+                                val dismissAlpha = (1f - (dismissY / maxMiniSlidePx) * 0.72f).coerceIn(0.25f, 1f)
+                                val top = (miniTopPx * (1f - p) + dismissY).coerceIn(0f, size.height)
+                                val bottomPad = (miniBottomOffsetPx * (1f - p) - dismissY).coerceIn(0f, size.height)
+                                val rectHeight = (size.height - top - bottomPad).coerceAtLeast(miniHeightPx)
+                                val side = miniSidePadPx * (1f - p)
+                                val rectWidth = (size.width - 2f * side).coerceAtLeast(1f)
+                                val cornerPx = cornerMaxPx * (1f - p)
+                                val cornerRad = CornerRadius(cornerPx, cornerPx)
+
+                                drawRoundRect(
+                                    color = miniBgColor,
                                     topLeft = Offset(side, top),
                                     size = Size(rectWidth, rectHeight),
-                                    alpha = p
+                                    cornerRadius = cornerRad,
+                                    alpha = dismissAlpha
                                 )
-                                drawRect(
-                                    brush = radialGlowBrush,
+                                if (p > 0.005f) {
+                                    drawRoundRect(
+                                        brush = fullBgBrush,
+                                        topLeft = Offset(side, top),
+                                        size = Size(rectWidth, rectHeight),
+                                        cornerRadius = cornerRad,
+                                        alpha = p * dismissAlpha
+                                    )
+                                    drawRoundRect(
+                                        brush = radialGlowBrush,
+                                        topLeft = Offset(side, top),
+                                        size = Size(rectWidth, rectHeight),
+                                        cornerRadius = cornerRad,
+                                        alpha = p * dismissAlpha
+                                    )
+                                }
+                                val strokeAlpha = (1f - p * 0.85f).coerceIn(0.15f, 1f) * dismissAlpha
+                                drawRoundRect(
+                                    color = borderColor.copy(alpha = strokeAlpha),
                                     topLeft = Offset(side, top),
                                     size = Size(rectWidth, rectHeight),
-                                    alpha = p
+                                    cornerRadius = cornerRad,
+                                    style = strokeStyle
                                 )
                             }
-                            val strokeAlpha = (1f - p * 0.85f).coerceIn(0.15f, 1f)
-                            drawRoundRect(
-                                color = borderColor.copy(alpha = strokeAlpha),
-                                topLeft = Offset(side, top),
-                                size = Size(rectWidth, rectHeight),
-                                cornerRadius = CornerRadius(cornerPx, cornerPx),
-                                style = strokeStyle
-                            )
                         }
-                    }
-            ) {
-                // Full-Player Content Layer: stays permanently composed & pre-measured at fillMaxSize
-                // and glides strictly via RenderThread graphicsLayer during morphs (zero per-frame layout).
+                )
+
+                // Full-Player Content Layer: stays permanently composed & pre-measured at fillMaxSize,
+                // dynamically clipped in Draw phase during morphs and parked offscreen via GPU when collapsed.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .layout { measurable, constraints ->
-                            val placeable = measurable.measure(constraints)
-                            layout(placeable.width, placeable.height) {
-                                if (isFullInteractive) {
-                                    placeable.placeRelative(0, 0)
-                                } else {
-                                    placeable.placeRelative(placeable.width * 2, placeable.height * 2)
+                        .drawWithContent {
+                            val p = expandFraction.value.coerceIn(0f, 1f)
+                            if (p >= 0.995f) {
+                                drawContent()
+                            } else if (p > 0.01f) {
+                                val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
+                                val top = (miniTopPx * (1f - p) + dismissY).coerceIn(0f, size.height)
+                                val bottomPad = (miniBottomOffsetPx * (1f - p) - dismissY).coerceIn(0f, size.height)
+                                val bottom = (size.height - bottomPad).coerceAtLeast(top + miniHeightPx)
+                                val side = miniSidePadPx * (1f - p)
+                                clipRect(
+                                    left = side,
+                                    top = top,
+                                    right = (size.width - side).coerceAtLeast(side + 1f),
+                                    bottom = bottom
+                                ) {
+                                    drawContent()
                                 }
                             }
                         }
                         .graphicsLayer {
                             val p = expandFraction.value.coerceIn(0f, 1f)
-                            alpha = ((p - 0.10f) / 0.90f).coerceIn(0f, 1f)
-                            translationY = (1f - p) * (miniTopPx * 0.36f)
-                            val s = 0.945f + 0.055f * p
+                            val visible = p > 0.01f
+                            alpha = if (visible) ((p - 0.08f) / 0.92f).coerceIn(0f, 1f) else 0f
+                            translationY = if (visible) (1f - p) * (miniTopPx * 0.28f) else fullHeightPx * 2f
+                            val s = 0.95f + 0.05f * p
                             scaleX = s
                             scaleY = s
-                            transformOrigin = TransformOrigin(0.5f, 0.25f)
+                            transformOrigin = TransformOrigin(0.5f, 0.32f)
                         }
                         .then(
                             if (activeBottomTab == "player") {
@@ -4077,29 +4048,24 @@ fun NativeUnifiedMusicPlayerSheet(
                         }
                     }
 
-                // Mini-Player Header Row inside the same unified morphing surface (RenderThread GPU translationY + alpha)
+                // Mini-Player Header Row inside the same unified morphing surface
+                // graphicsLayer is placed BEFORE size/gesture modifiers so hit-testing tracks translationY accurately!
                 Column(
                     modifier = Modifier
-                        .layout { measurable, constraints ->
-                            val placeable = measurable.measure(constraints)
-                            layout(placeable.width, placeable.height) {
-                                if (isMiniInteractive) {
-                                    placeable.placeRelative(0, 0)
-                                } else {
-                                    // Park offscreen when expanded so Full Player header receives all taps
-                                    placeable.placeRelative(placeable.width * 2, 0)
-                                }
+                        .graphicsLayer {
+                            val p = expandFraction.value.coerceIn(0f, 1f)
+                            val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
+                            translationY = if (p < 0.99f) miniTopPx * (1f - p) + dismissY else fullHeightPx * 2f
+                            alpha = if (p < 0.36f) {
+                                ((1f - (p / 0.34f)) * (1f - (dismissY / maxMiniSlidePx) * 0.72f)).coerceIn(0f, 1f)
+                            } else {
+                                0f
                             }
                         }
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp)
                         .height(64.dp)
-                        .graphicsLayer {
-                            val p = expandFraction.value.coerceIn(0f, 1f)
-                            val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
-                            translationY = miniTopPx * (1f - p) + dismissY
-                            alpha = (1f - (p / 0.34f)).coerceIn(0f, 1f)
-                        }
+                        .clip(RoundedCornerShape(18.dp))
                         .then(attachVerticalSheetGesture(Modifier))
                         .clickable(
                             enabled = isMiniInteractive,
@@ -4776,9 +4742,9 @@ fun NativeMusicLibrarySheet(
             ) {
                 KashishSurfaceCard(
                     modifier = Modifier
+                        .graphicsLayer { translationY = sheetDragOffsetY.value }
                         .fillMaxWidth()
                         .fillMaxHeight(0.84f)
-                        .graphicsLayer { translationY = sheetDragOffsetY.value }
                         .nestedScroll(librarySwipeConnection)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
