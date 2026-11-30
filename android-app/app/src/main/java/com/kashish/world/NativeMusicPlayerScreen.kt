@@ -35,6 +35,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
@@ -1062,8 +1063,10 @@ fun NativeMusicPlayerScreen(
             onClose = { isFullSearchOpen = false },
             onSelectSong = { song, queue, committedQuery ->
                 searchQuery = committedQuery
-                isFullSearchOpen = false
                 NativeMusicSession.playSong(context, song, queue)
+            },
+            onExpandMiniPlayer = {
+                isFullSearchOpen = false
                 onOpenNowPlaying()
             },
             onToggleFavorite = { song ->
@@ -1080,6 +1083,7 @@ private fun NativeMusicSearchOverlay(
     favoriteIds: Set<String>,
     onClose: () -> Unit,
     onSelectSong: (NativeSongItem, List<NativeSongItem>, String) -> Unit,
+    onExpandMiniPlayer: () -> Unit,
     onToggleFavorite: (NativeSongItem) -> Unit
 ) {
     val context = LocalContext.current
@@ -1112,15 +1116,17 @@ private fun NativeMusicSearchOverlay(
     fun addRecent(q: String) {
         val clean = q.trim()
         if (clean.isEmpty()) return
-        val next = (listOf(clean) + recentSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(10)
+        val next = (listOf(clean) + recentSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(12)
         persistRecent(next)
     }
 
     var query by remember { mutableStateOf(initialQuery) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var liveTopMatches by remember { mutableStateOf<List<NativeSongItem>>(emptyList()) }
     var results by remember { mutableStateOf<List<NativeSongItem>>(emptyList()) }
     var isLoadingResults by remember { mutableStateOf(false) }
     var hasSubmitted by remember { mutableStateOf(false) }
+    var selectedFilter by remember { mutableStateOf("All") }
 
     fun executeSearch(target: String) {
         val clean = target.trim()
@@ -1128,6 +1134,7 @@ private fun NativeMusicSearchOverlay(
         query = clean
         hasSubmitted = true
         isLoadingResults = true
+        selectedFilter = "All"
         addRecent(clean)
         scope.launch {
             val found = withContext(Dispatchers.IO) {
@@ -1150,339 +1157,564 @@ private fun NativeMusicSearchOverlay(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             suggestions = emptyList()
+            liveTopMatches = emptyList()
             hasSubmitted = false
             results = emptyList()
             return@LaunchedEffect
         }
         if (!hasSubmitted) {
-            kotlinx.coroutines.delay(180L)
-            val fetched = withContext(Dispatchers.IO) {
-                NativeMediaDataService.fetchMusicSuggestionsSync(context, trimmed)
+            kotlinx.coroutines.delay(200L)
+            val (fetchedSugs, fetchedTop) = withContext(Dispatchers.IO) {
+                val sugs = NativeMediaDataService.fetchMusicSuggestionsSync(context, trimmed)
+                val tops = if (trimmed.length >= 2) {
+                    parseNativeSongsJson(NativeMediaDataService.searchYouTubeMusicSongsSync(context, trimmed)).take(5)
+                } else {
+                    emptyList()
+                }
+                sugs to tops
             }
-            suggestions = fetched
+            suggestions = fetchedSugs
+            liveTopMatches = fetchedTop
         }
+    }
+
+    val topResult = results.firstOrNull()
+    val videoMatches = remember(results) {
+        results.filter {
+            val lower = it.title.lowercase()
+            lower.contains("video") || lower.contains("lyric") || lower.contains("live") ||
+                lower.contains("slowed") || lower.contains("reverb") || lower.contains("version")
+        }
+    }
+    val songMatches = remember(results) { results }
+    val artistMatches = remember(results) {
+        results.mapNotNull { song ->
+            val primary = song.artist.split(",", "&", "•", "|").firstOrNull()?.trim().orEmpty()
+            if (primary.isNotBlank() && !primary.equals("Music Artist", ignoreCase = true)) {
+                primary to song.thumbnail
+            } else {
+                null
+            }
+        }.distinctBy { it.first.lowercase() }.take(6)
     }
 
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(t.ytmBg)
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // Top Full-Screen Search Header (Web MusicSearchOverlay style)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(t.navBg)
-                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                IconButton(onClick = onClose) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
-                        tint = t.ytmText
-                    )
-                }
-                OutlinedTextField(
-                    value = query,
-                    onValueChange = {
-                        query = it
-                        hasSubmitted = false
-                    },
-                    placeholder = {
-                        Text(
-                            text = "Search songs, artists, albums...",
-                            color = t.ytmTextMuted,
-                            fontSize = 13.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = null,
-                            tint = t.ytmAccent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = {
-                                query = ""
-                                hasSubmitted = false
-                                results = emptyList()
-                                suggestions = emptyList()
-                            }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear",
-                                    tint = t.ytmTextMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { executeSearch(query) }),
-                    shape = RoundedCornerShape(999.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = t.inputBg,
-                        unfocusedContainerColor = t.inputBg,
-                        focusedBorderColor = t.ytmAccent,
-                        unfocusedBorderColor = t.ytmBorder,
-                        focusedTextColor = t.ytmText,
-                        unfocusedTextColor = t.ytmText,
-                        cursorColor = t.ytmAccent
-                    ),
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Top Search Bar ("Artists, Songs, Lyrics & More" + Back + Clear)
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(focusRequester)
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(t.ytmBorder)
-            )
-
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                when {
-                    // Stage 3: Submitted Search Results
-                    hasSubmitted -> {
-                        if (isLoadingResults) {
-                            item(key = "overlay_loading") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(180.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    CircularProgressIndicator(color = t.ytmAccent)
-                                }
-                            }
-                        } else if (results.isEmpty()) {
-                            item(key = "overlay_empty") {
-                                Text(
-                                    text = "No songs found for \"$query\". Try another search.",
-                                    color = t.ytmTextMuted,
-                                    fontSize = 13.5.sp,
-                                    modifier = Modifier.padding(vertical = 24.dp)
-                                )
-                            }
-                        } else {
-                            item(key = "overlay_results_header") {
-                                Text(
-                                    text = "Songs (${results.size})",
-                                    color = t.ytmText,
-                                    fontSize = 16.sp,
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            items(results, key = { "ov_res_${it.videoId}" }) { song ->
-                                SongListRowCard(
-                                    song = song,
-                                    isActive = activeVideoId == song.videoId,
-                                    isFavorite = favoriteIds.contains(song.videoId),
-                                    onPlay = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onSelectSong(song, results, query)
-                                    },
-                                    onToggleFavorite = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onToggleFavorite(song)
-                                    }
-                                )
-                            }
-                        }
+                        .fillMaxWidth()
+                        .background(t.navBg)
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    IconButton(onClick = onClose) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            tint = t.ytmText
+                        )
                     }
-
-                    // Stage 2: Live Typing Suggestions
-                    query.trim().isNotEmpty() -> {
-                        item(key = "suggestion_direct") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(t.ytmAccentSoft)
-                                    .clickable { executeSearch(query) }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = t.ytmAccent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Search \"${query.trim()}\"",
-                                    color = t.ytmText,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                        items(suggestions, key = { "sug_$it" }) { sug ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { executeSearch(sug) }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = t.ytmTextMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = sug,
-                                    color = t.ytmText,
-                                    fontSize = 14.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { query = sug },
-                                    modifier = Modifier.size(30.dp)
-                                ) {
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = {
+                            query = it
+                            hasSubmitted = false
+                        },
+                        placeholder = {
+                            Text(
+                                text = "Artists, Songs, Lyrics & More",
+                                color = t.ytmTextMuted,
+                                fontSize = 13.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                IconButton(onClick = {
+                                    query = ""
+                                    hasSubmitted = false
+                                    results = emptyList()
+                                    liveTopMatches = emptyList()
+                                    suggestions = emptyList()
+                                }) {
                                     Icon(
-                                        imageVector = Icons.Rounded.NorthWest,
-                                        contentDescription = "Fill",
-                                        tint = t.ytmTextMuted,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Stage 1: Zero-State (Recent Searches + Quick Mood Picks)
-                    else -> {
-                        if (recentSearches.isNotEmpty()) {
-                            item(key = "recent_header") {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Recent Searches",
-                                        color = t.ytmText,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "Clear all",
-                                        color = t.ytmAccent,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.clickable { persistRecent(emptyList()) }
-                                    )
-                                }
-                            }
-                            items(recentSearches, key = { "rec_$it" }) { itemQuery ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .clickable { executeSearch(itemQuery) }
-                                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.History,
-                                        contentDescription = null,
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Clear",
                                         tint = t.ytmTextMuted,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Text(
-                                        text = itemQuery,
-                                        color = t.ytmText,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
+                                }
+                            }
+                        },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { executeSearch(query) }),
+                        shape = RoundedCornerShape(999.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = t.inputBg,
+                            unfocusedContainerColor = t.inputBg,
+                            focusedBorderColor = t.ytmBorder,
+                            unfocusedBorderColor = t.ytmBorder,
+                            focusedTextColor = t.ytmText,
+                            unfocusedTextColor = t.ytmText,
+                            cursorColor = t.ytmAccent
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(focusRequester)
+                    )
+                }
+
+                // Filter Chips Row in Stage 3 (All, Songs, Videos, Artists, Playlists)
+                if (hasSubmitted && !isLoadingResults && results.isNotEmpty()) {
+                    val filters = listOf("All", "Songs", "Videos", "Artists", "Playlists")
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(t.navBg)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(filters) { f ->
+                            val active = selectedFilter == f
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (active) t.ytmText else t.ytmChipBg)
+                                    .border(1.dp, if (active) t.ytmText else t.ytmBorder, RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        selectedFilter = f
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (active) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = t.ytmBg,
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                    IconButton(
-                                        onClick = {
-                                            persistRecent(recentSearches.filterNot { it == itemQuery })
-                                        },
-                                        modifier = Modifier.size(30.dp)
+                                }
+                                Text(
+                                    text = f,
+                                    color = if (active) t.ytmBg else t.ytmChipText,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(t.ytmBorder)
+                )
+
+                val bottomInset = if (activeVideoId.isNotEmpty()) 96.dp else 16.dp
+                LazyColumn(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomInset),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    when {
+                        // Stage 3: Categorized Search Results (All / Songs / Videos / Artists / Playlists)
+                        hasSubmitted -> {
+                            if (isLoadingResults) {
+                                item(key = "overlay_loading") {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth().height(180.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Remove",
-                                            tint = t.ytmTextMuted,
-                                            modifier = Modifier.size(16.dp)
+                                        CircularProgressIndicator(color = t.ytmAccent)
+                                    }
+                                }
+                            } else if (results.isEmpty()) {
+                                item(key = "overlay_empty") {
+                                    Text(
+                                        text = "No results found for \"$query\".",
+                                        color = t.ytmTextMuted,
+                                        fontSize = 13.5.sp,
+                                        modifier = Modifier.padding(vertical = 24.dp)
+                                    )
+                                }
+                            } else {
+                                if ((selectedFilter == "All") && topResult != null) {
+                                    item(key = "cat_top_result_hdr") {
+                                        Text(
+                                            text = "TOP RESULT",
+                                            color = t.ytmTextMuted,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.sp
                                         )
+                                    }
+                                    item(key = "cat_top_result_card") {
+                                        SongListRowCard(
+                                            song = topResult,
+                                            isActive = activeVideoId == topResult.videoId,
+                                            isFavorite = favoriteIds.contains(topResult.videoId),
+                                            onPlay = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectSong(topResult, results, query)
+                                            },
+                                            onToggleFavorite = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onToggleFavorite(topResult)
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if (selectedFilter == "All" || selectedFilter == "Songs") {
+                                    val listToShow = if (selectedFilter == "All") songMatches.take(6) else songMatches
+                                    item(key = "cat_songs_hdr") {
+                                        Text(
+                                            text = "SONGS",
+                                            color = t.ytmTextMuted,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.sp,
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
+                                    }
+                                    items(listToShow, key = { "ov_song_${it.videoId}" }) { song ->
+                                        SongListRowCard(
+                                            song = song,
+                                            isActive = activeVideoId == song.videoId,
+                                            isFavorite = favoriteIds.contains(song.videoId),
+                                            onPlay = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectSong(song, results, query)
+                                            },
+                                            onToggleFavorite = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onToggleFavorite(song)
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if (selectedFilter == "All" || selectedFilter == "Videos") {
+                                    val vids = if (videoMatches.isNotEmpty()) videoMatches else results.drop(1).take(4)
+                                    item(key = "cat_videos_hdr") {
+                                        Text(
+                                            text = "VIDEOS",
+                                            color = t.ytmTextMuted,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.sp,
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
+                                    }
+                                    items(vids.take(if (selectedFilter == "All") 3 else 10), key = { "ov_vid_${it.videoId}" }) { vid ->
+                                        SongListRowCard(
+                                            song = vid,
+                                            isActive = activeVideoId == vid.videoId,
+                                            isFavorite = favoriteIds.contains(vid.videoId),
+                                            onPlay = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectSong(vid, results, query)
+                                            },
+                                            onToggleFavorite = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onToggleFavorite(vid)
+                                            }
+                                        )
+                                    }
+                                }
+
+                                if ((selectedFilter == "All" || selectedFilter == "Artists") && artistMatches.isNotEmpty()) {
+                                    item(key = "cat_artists_hdr") {
+                                        Text(
+                                            text = "ARTISTS",
+                                            color = t.ytmTextMuted,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.sp,
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
+                                    }
+                                    items(artistMatches, key = { "ov_art_${it.first}" }) { (artistName, thumb) ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(t.ytmSurface)
+                                                .border(1.dp, t.ytmBorder, RoundedCornerShape(14.dp))
+                                                .clickable { executeSearch(artistName) }
+                                                .padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            AsyncImage(
+                                                model = thumb,
+                                                contentDescription = artistName,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(46.dp).clip(CircleShape).background(t.ytmSurfaceElevated)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(artistName, color = t.ytmText, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("Artist", color = t.ytmTextMuted, fontSize = 12.sp)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (selectedFilter == "All" || selectedFilter == "Playlists") {
+                                    val mixQueries = listOf(
+                                        "$query Mix" to "Auto Mix • ${results.size} songs",
+                                        "$query Romantic Vibes" to "Kashishhh Mix • Top picks",
+                                        "$query Lo-Fi & Slowed" to "Chill Mix • Late night"
+                                    )
+                                    item(key = "cat_playlists_hdr") {
+                                        Text(
+                                            text = "PLAYLISTS",
+                                            color = t.ytmTextMuted,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 1.sp,
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
+                                    }
+                                    items(mixQueries, key = { "ov_pl_${it.first}" }) { (plTitle, plSub) ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(t.ytmSurface)
+                                                .border(1.dp, t.ytmBorder, RoundedCornerShape(14.dp))
+                                                .clickable { executeSearch(plTitle) }
+                                                .padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            AsyncImage(
+                                                model = topResult?.thumbnail.orEmpty(),
+                                                contentDescription = plTitle,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).background(t.ytmSurfaceElevated)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(plTitle, color = t.ytmText, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(plSub, color = t.ytmTextMuted, fontSize = 12.sp)
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
 
-                        item(key = "trending_searches_header") {
-                            Text(
-                                text = "Quick Searches",
-                                color = t.ytmText,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(top = 6.dp)
-                            )
-                        }
-                        item(key = "trending_searches_chips") {
-                            val quickQueries = listOf(
-                                "Arijit Singh",
-                                "Romantic Hindi",
-                                "Lo-fi Bollywood",
-                                "Pritam",
-                                "Diljit Dosanjh",
-                                "Atif Aslam"
-                            )
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(quickQueries) { qItem ->
-                                    Box(
+                        // Stage 2: Live Typing ("Top result" live matches + suggestions)
+                        query.trim().isNotEmpty() -> {
+                            if (liveTopMatches.isNotEmpty()) {
+                                item(key = "live_top_result_hdr") {
+                                    Text(
+                                        text = "Top result",
+                                        color = t.ytmText,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                items(liveTopMatches, key = { "live_${it.videoId}" }) { song ->
+                                    SongListRowCard(
+                                        song = song,
+                                        isActive = activeVideoId == song.videoId,
+                                        isFavorite = favoriteIds.contains(song.videoId),
+                                        onPlay = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            addRecent(query)
+                                            onSelectSong(song, liveTopMatches, query)
+                                        },
+                                        onToggleFavorite = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleFavorite(song)
+                                        }
+                                    )
+                                }
+                            }
+                            if (suggestions.isNotEmpty()) {
+                                items(suggestions, key = { "sug_$it" }) { sug ->
+                                    Row(
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(999.dp))
-                                            .background(t.ytmChipBg)
-                                            .border(1.dp, t.ytmBorder, RoundedCornerShape(999.dp))
-                                            .clickable { executeSearch(qItem) }
-                                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { executeSearch(sug) }
+                                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Search,
+                                            contentDescription = null,
+                                            tint = t.ytmTextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = sug,
+                                            color = t.ytmText,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(onClick = { query = sug }, modifier = Modifier.size(30.dp)) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.NorthWest,
+                                                contentDescription = "Fill",
+                                                tint = t.ytmTextMuted,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Stage 1: Search History (with Remove X + Fill Arrow)
+                        else -> {
+                            if (recentSearches.isNotEmpty()) {
+                                item(key = "recent_header") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = qItem,
-                                            color = t.ytmChipText,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold
+                                            text = "Search history",
+                                            color = t.ytmAccent,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold
                                         )
+                                        Text(
+                                            text = "Clear all",
+                                            color = t.ytmTextMuted,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.clickable { persistRecent(emptyList()) }
+                                        )
+                                    }
+                                }
+                                items(recentSearches, key = { "rec_$it" }) { itemQuery ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(t.ytmSurface)
+                                            .clickable { executeSearch(itemQuery) }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = t.ytmTextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = itemQuery,
+                                            color = t.ytmText,
+                                            fontSize = 14.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { persistRecent(recentSearches.filterNot { it == itemQuery }) },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Close,
+                                                contentDescription = "Remove",
+                                                tint = t.ytmTextMuted,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { query = itemQuery },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.NorthWest,
+                                                contentDescription = "Fill",
+                                                tint = t.ytmTextMuted,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            item(key = "trending_searches_header") {
+                                Text(
+                                    text = "Quick Searches",
+                                    color = t.ytmText,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 6.dp)
+                                )
+                            }
+                            item(key = "trending_searches_chips") {
+                                val quickQueries = listOf(
+                                    "Arijit Singh",
+                                    "Romantic Hindi",
+                                    "Lo-fi Bollywood",
+                                    "Pritam",
+                                    "Diljit Dosanjh",
+                                    "Atif Aslam"
+                                )
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    items(quickQueries) { qItem ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(t.ytmChipBg)
+                                                .border(1.dp, t.ytmBorder, RoundedCornerShape(999.dp))
+                                                .clickable { executeSearch(qItem) }
+                                                .padding(horizontal = 14.dp, vertical = 8.dp)
+                                        ) {
+                                            Text(
+                                                text = qItem,
+                                                color = t.ytmChipText,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            // Docked Mini-Player inside Search (so playing a search result plays in Mini Player!)
+            if (activeVideoId.isNotEmpty()) {
+                NativeMiniPlayerBar(
+                    onExpand = onExpandMiniPlayer,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 10.dp, vertical = 8.dp)
+                )
             }
         }
     }
@@ -1753,14 +1985,30 @@ fun NativeMiniPlayerBar(
         } else {
             0f
         }
-        LinearProgressIndicator(
-            progress = { progress },
-            color = t.ytmAccent,
-            trackColor = t.ytmBorder.copy(alpha = 0.35f),
+        val bufferedProgress = if (playback.durationSec > 0.5) {
+            (playback.bufferedPosSec / playback.durationSec).toFloat().coerceIn(progress, 1f)
+        } else {
+            0f
+        }
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(2.5.dp)
-        )
+                .height(3.dp)
+                .background(t.ytmBorder.copy(alpha = 0.35f))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(bufferedProgress)
+                    .height(3.dp)
+                    .background(Color(0x66FFFFFF))
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress)
+                    .height(3.dp)
+                    .background(t.ytmAccent)
+            )
+        }
     }
 }
 
@@ -2091,10 +2339,11 @@ fun NativeFullNowPlayingSheet(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Isolated Scrubber Composable (120fps granular recomposition)
+                // Isolated Scrubber Composable (120fps granular recomposition + buffered progress track)
                 NativeIsolatedPlaybackScrubber(
                     currentPosSec = playback.currentPosSec,
-                    durationSec = playback.durationSec
+                    durationSec = playback.durationSec,
+                    bufferedPosSec = playback.bufferedPosSec
                 )
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -2424,35 +2673,59 @@ fun NativeFullNowPlayingSheet(
 @Composable
 private fun NativeIsolatedPlaybackScrubber(
     currentPosSec: Double,
-    durationSec: Double
+    durationSec: Double,
+    bufferedPosSec: Double = 0.0
 ) {
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
     val safeDuration = durationSec.coerceAtLeast(1.0)
     val liveFraction = (currentPosSec / safeDuration).toFloat().coerceIn(0f, 1f)
+    val bufferedFraction = (bufferedPosSec / safeDuration).toFloat().coerceIn(liveFraction, 1f)
     val displayedFraction = if (dragging) dragFraction else liveFraction
     val displayedPosSec = if (dragging) dragFraction * safeDuration else currentPosSec
 
     Column(modifier = Modifier.fillMaxWidth()) {
-        Slider(
-            value = displayedFraction,
-            onValueChange = { next ->
-                dragging = true
-                dragFraction = next
-            },
-            onValueChangeFinished = {
-                val targetSec = dragFraction * safeDuration
-                dragging = false
-                NativeMusicPlayerEngine.seekTo(targetSec)
-            },
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                inactiveTrackColor = Color(0x40FFFFFF)
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center
+        ) {
+            // Layered track showing how much of the song is loaded/buffered
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color(0x2EFFFFFF))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(bufferedFraction)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x75FFFFFF))
+                )
+            }
+            Slider(
+                value = displayedFraction,
+                onValueChange = { next ->
+                    dragging = true
+                    dragFraction = next
+                },
+                onValueChangeFinished = {
+                    val targetSec = dragFraction * safeDuration
+                    dragging = false
+                    NativeMusicPlayerEngine.seekTo(targetSec)
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = Color.White,
+                    inactiveTrackColor = Color.Transparent
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween

@@ -69,7 +69,8 @@ data class NativePlaybackState(
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val currentPosSec: Double = 0.0,
-    val durationSec: Double = 0.0
+    val durationSec: Double = 0.0,
+    val bufferedPosSec: Double = 0.0
 )
 
 @androidx.annotation.OptIn(markerClass = [UnstableApi::class])
@@ -246,13 +247,13 @@ object NativeMusicPlayerEngine {
         val upstreamFactory = DefaultDataSource.Factory(appCtx, headerAwareHttpFactory)
         val dataSourceFactory = Media3CacheManager.buildCacheDataSourceFactory(appCtx, upstreamFactory)
 
-        // Anti-stutter buffer: enough prebuffer to prevent network micro-underrun clicks ("kit-kit")
+        // Zero-stutter fast-start buffer: 250ms start with 20s-60s ahead buffering
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // minBufferMs
-                45_000, // maxBufferMs
-                800,    // bufferForPlaybackMs
-                1_500   // bufferForPlaybackAfterRebufferMs
+                20_000, // minBufferMs
+                60_000, // maxBufferMs
+                250,    // bufferForPlaybackMs
+                1_000   // bufferForPlaybackAfterRebufferMs
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -426,6 +427,7 @@ object NativeMusicPlayerEngine {
         val posSec = ((p?.currentPosition ?: 0L).toDouble() / 1000.0).coerceAtLeast(0.0)
         val durMs = p?.duration ?: C.TIME_UNSET
         val durSec = if (durMs > 0L && durMs != C.TIME_UNSET) durMs.toDouble() / 1000.0 else 0.0
+        val bufSec = ((p?.bufferedPosition ?: 0L).toDouble() / 1000.0).coerceAtLeast(0.0)
         _playbackStateFlow.value = NativePlaybackState(
             videoId = currentVideoId,
             title = currentTitle,
@@ -434,7 +436,8 @@ object NativeMusicPlayerEngine {
             isPlaying = p?.isPlaying == true,
             isBuffering = state == "buffering" || p?.playbackState == Player.STATE_BUFFERING,
             currentPosSec = posSec,
-            durationSec = durSec
+            durationSec = durSec,
+            bufferedPosSec = bufSec
         )
     }
 
