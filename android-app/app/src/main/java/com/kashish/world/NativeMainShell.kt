@@ -1,8 +1,19 @@
 package com.kashish.world
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -270,10 +282,15 @@ fun NativeMainShell(
 
                 // Main Content Viewport + Floating Sticky Mini-Player + Fixed Bottom Nav Bar
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    Crossfade(
+                    AnimatedContent(
                         targetState = activeTab,
-                        animationSpec = tween(durationMillis = 90),
-                        label = "native_tab_crossfade"
+                        transitionSpec = {
+                            (fadeIn(tween(190)) + scaleIn(
+                                initialScale = 0.975f,
+                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 440f)
+                            )) togetherWith fadeOut(tween(110))
+                        },
+                        label = "native_tab_liquid"
                     ) { tab ->
                         when {
                             tab == "music" -> NativeMusicPlayerScreen(
@@ -381,7 +398,17 @@ fun NativeMainShell(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                     ) {
-                        if (hasActiveTrack) {
+                        AnimatedVisibility(
+                            visible = hasActiveTrack,
+                            enter = slideInVertically(
+                                initialOffsetY = { it },
+                                animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f)
+                            ) + fadeIn(tween(180)),
+                            exit = slideOutVertically(
+                                targetOffsetY = { it },
+                                animationSpec = tween(160)
+                            ) + fadeOut(tween(130))
+                        ) {
                             NativeMiniPlayerBar(
                                 onExpand = { showNowPlayingSheet = true }
                             )
@@ -410,7 +437,11 @@ fun NativeMainShell(
     if (showNowPlayingSheet) {
         NativeFullNowPlayingSheet(
             onDismiss = { showNowPlayingSheet = false },
-            onOpenEqualizer = { showEqualizerModal = true }
+            onOpenEqualizer = { showEqualizerModal = true },
+            onOpenLibrary = {
+                showNowPlayingSheet = false
+                showLibrarySheet = true
+            }
         )
     }
 
@@ -658,20 +689,35 @@ private fun BottomNavPillButton(
     onClick: () -> Unit
 ) {
     val t = LocalKashishTheme.current
+    val pillBg by animateColorAsState(
+        targetValue = if (selected) t.ytmAccentSoft else Color.Transparent,
+        animationSpec = tween(durationMillis = 180),
+        label = "nav_pill_bg"
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
+        label = "nav_icon_scale"
+    )
     Box(
         modifier = Modifier
             .width(72.dp)
             .height(42.dp)
             .kashishTouchClickable(pressedScale = 0.92f, onClick = onClick)
             .clip(RoundedCornerShape(999.dp))
-            .background(if (selected) t.ytmAccentSoft else Color.Transparent),
+            .background(pillBg),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (selected) t.accent else t.textSoft.copy(alpha = 0.72f),
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier
+                .size(24.dp)
+                .graphicsLayer {
+                    scaleX = iconScale
+                    scaleY = iconScale
+                }
         )
     }
 }

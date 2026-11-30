@@ -2,12 +2,23 @@ package com.kashish.world
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -106,11 +117,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.Coil
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -208,6 +223,8 @@ object NativeMusicSession {
 
     private var sleepTimerJob: Job? = null
     private var relatedQueueJob: Job? = null
+    private val playHistory = ArrayDeque<NativeSongItem>()
+    private var currentActiveSong: NativeSongItem? = null
     private val _isUpNextLoading = MutableStateFlow(false)
     val isUpNextLoading: StateFlow<Boolean> = _isUpNextLoading.asStateFlow()
     @Volatile
@@ -340,10 +357,21 @@ object NativeMusicSession {
     fun playSong(
         context: Context,
         song: NativeSongItem,
-        sourceList: List<NativeSongItem> = emptyList()
+        sourceList: List<NativeSongItem> = emptyList(),
+        recordHistory: Boolean = true
     ) {
         val appCtx = context.applicationContext
         initEq(appCtx)
+        val prevActive = currentActiveSong
+        if (recordHistory && prevActive != null && prevActive.videoId != song.videoId) {
+            if (playHistory.lastOrNull()?.videoId != prevActive.videoId) {
+                playHistory.addLast(prevActive)
+                if (playHistory.size > 50) {
+                    playHistory.removeFirst()
+                }
+            }
+        }
+        currentActiveSong = song
         val initialTail = if (sourceList.isNotEmpty()) {
             sourceList.filter { it.videoId != song.videoId }
         } else {
@@ -456,11 +484,16 @@ object NativeMusicSession {
             NativeMusicPlayerEngine.seekTo(0.0)
             return
         }
+        if (playHistory.isNotEmpty()) {
+            val prev = playHistory.removeLast()
+            playSong(context, prev, _queue.value, recordHistory = false)
+            return
+        }
         val list = _queue.value.ifEmpty { _quickPicks.value }
         if (list.isEmpty()) return
         val idx = list.indexOfFirst { it.videoId == st.videoId }
         val prev = if (idx > 0) list[idx - 1] else list.last()
-        playSong(context, prev, list)
+        playSong(context, prev, list, recordHistory = false)
     }
 
     fun toggleFavorite(context: Context, song: NativeSongItem) {
@@ -1142,11 +1175,20 @@ private fun NativeMusicSearchOverlay(
             }
             results = found
             isLoadingResults = false
+            val loader = Coil.imageLoader(context)
+            found.take(10).forEach { s ->
+                if (s.thumbnail.isNotBlank()) {
+                    loader.enqueue(ImageRequest.Builder(context).data(s.thumbnail).build())
+                }
+            }
+            found.take(2).forEach { s ->
+                NativeMusicPlayerEngine.preloadTrack(s.videoId, s.title, s.artist)
+            }
         }
     }
 
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(80L)
+        kotlinx.coroutines.delay(50L)
         try { focusRequester.requestFocus() } catch (_: Exception) {}
         if (initialQuery.isNotBlank()) {
             executeSearch(initialQuery)
@@ -1163,18 +1205,31 @@ private fun NativeMusicSearchOverlay(
             return@LaunchedEffect
         }
         if (!hasSubmitted) {
-            kotlinx.coroutines.delay(200L)
+            kotlinx.coroutines.delay(120L)
             val (fetchedSugs, fetchedTop) = withContext(Dispatchers.IO) {
-                val sugs = NativeMediaDataService.fetchMusicSuggestionsSync(context, trimmed)
-                val tops = if (trimmed.length >= 2) {
-                    parseNativeSongsJson(NativeMediaDataService.searchYouTubeMusicSongsSync(context, trimmed)).take(5)
-                } else {
-                    emptyList()
+                coroutineScope {
+                    val sugsDeferred = async { NativeMediaDataService.fetchMusicSuggestionsSync(context, trimmed) }
+                    val topsDeferred = async {
+                        if (trimmed.length >= 2) {
+                            parseNativeSongsJson(NativeMediaDataService.searchYouTubeMusicSongsSync(context, trimmed)).take(5)
+                        } else {
+                            emptyList()
+                        }
+                    }
+                    sugsDeferred.await() to topsDeferred.await()
                 }
-                sugs to tops
             }
             suggestions = fetchedSugs
             liveTopMatches = fetchedTop
+            val loader = Coil.imageLoader(context)
+            fetchedTop.forEach { s ->
+                if (s.thumbnail.isNotBlank()) {
+                    loader.enqueue(ImageRequest.Builder(context).data(s.thumbnail).build())
+                }
+            }
+            fetchedTop.firstOrNull()?.let { top ->
+                NativeMusicPlayerEngine.preloadTrack(top.videoId, top.title, top.artist)
+            }
         }
     }
 
@@ -1523,36 +1578,54 @@ private fun NativeMusicSearchOverlay(
                             }
                         }
 
-                        // Stage 2: Live Typing ("Top result" live matches + suggestions)
+                        // Stage 2: Live Typing (History matches + Internet suggestions + Live "Top result")
                         query.trim().isNotEmpty() -> {
-                            if (liveTopMatches.isNotEmpty()) {
-                                item(key = "live_top_result_hdr") {
-                                    Text(
-                                        text = "Top result",
-                                        color = t.ytmText,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                items(liveTopMatches, key = { "live_${it.videoId}" }) { song ->
-                                    SongListRowCard(
-                                        song = song,
-                                        isActive = activeVideoId == song.videoId,
-                                        isFavorite = favoriteIds.contains(song.videoId),
-                                        onPlay = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            addRecent(query)
-                                            onSelectSong(song, liveTopMatches, query)
-                                        },
-                                        onToggleFavorite = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onToggleFavorite(song)
+                            val trimmedLower = query.trim().lowercase()
+                            val historyMatches = recentSearches.filter {
+                                it.lowercase().contains(trimmedLower)
+                            }.take(4)
+                            if (historyMatches.isNotEmpty()) {
+                                items(historyMatches, key = { "hist_sug_$it" }) { hItem ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { executeSearch(hItem) }
+                                            .padding(horizontal = 8.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = t.ytmAccent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = hItem,
+                                            color = t.ytmText,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(onClick = { query = hItem }, modifier = Modifier.size(30.dp)) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.NorthWest,
+                                                contentDescription = "Fill",
+                                                tint = t.ytmTextMuted,
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
-                                    )
+                                    }
                                 }
                             }
                             if (suggestions.isNotEmpty()) {
-                                items(suggestions, key = { "sug_$it" }) { sug ->
+                                val filteredInternet = suggestions.filterNot { s ->
+                                    historyMatches.any { it.equals(s, ignoreCase = true) }
+                                }
+                                items(filteredInternet, key = { "sug_$it" }) { sug ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -1585,6 +1658,33 @@ private fun NativeMusicSearchOverlay(
                                             )
                                         }
                                     }
+                                }
+                            }
+                            if (liveTopMatches.isNotEmpty()) {
+                                item(key = "live_top_result_hdr") {
+                                    Text(
+                                        text = "Top result",
+                                        color = t.ytmText,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    )
+                                }
+                                items(liveTopMatches, key = { "live_${it.videoId}" }) { song ->
+                                    SongListRowCard(
+                                        song = song,
+                                        isActive = activeVideoId == song.videoId,
+                                        isFavorite = favoriteIds.contains(song.videoId),
+                                        onPlay = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            addRecent(query)
+                                            onSelectSong(song, liveTopMatches, query)
+                                        },
+                                        onToggleFavorite = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onToggleFavorite(song)
+                                        }
+                                    )
                                 }
                             }
                         }
@@ -2021,7 +2121,8 @@ fun NativeMiniPlayerBar(
 @Composable
 fun NativeFullNowPlayingSheet(
     onDismiss: () -> Unit,
-    onOpenEqualizer: () -> Unit
+    onOpenEqualizer: () -> Unit,
+    onOpenLibrary: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -2036,13 +2137,16 @@ fun NativeFullNowPlayingSheet(
     val favorites by dao.observeFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
     val isFav = favorites.any { it.videoId == playback.videoId }
 
-    var activeBottomTab by remember { mutableStateOf("player") } // "player" | "upnext" | "lyrics"
+    var activeBottomTab by remember { mutableStateOf("player") } // "player" | "upnext"
+    var showArtworkLyrics by remember(playback.videoId) { mutableStateOf(false) }
+    var showSearchInPlayer by remember { mutableStateOf(false) }
+    var selectedArtistForProfile by remember { mutableStateOf<String?>(null) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var lyricsText by remember(playback.videoId) { mutableStateOf<String?>(null) }
     var isLoadingLyrics by remember(playback.videoId) { mutableStateOf(false) }
 
-    LaunchedEffect(activeBottomTab, playback.videoId) {
-        if (activeBottomTab == "lyrics" && lyricsText == null && playback.title.isNotBlank()) {
+    LaunchedEffect(showArtworkLyrics, playback.videoId) {
+        if (showArtworkLyrics && lyricsText == null && playback.title.isNotBlank()) {
             isLoadingLyrics = true
             val raw = withContext(Dispatchers.IO) {
                 NativeMediaDataService.fetchLyricsSync(context, playback.title, playback.artist)
@@ -2069,38 +2173,77 @@ fun NativeFullNowPlayingSheet(
 
     val density = LocalDensity.current
     val sheetScope = rememberCoroutineScope()
-    val sheetDragOffsetPx = remember { Animatable(0f) }
-    val sheetDismissThresholdPx = remember(density) { with(density) { 88.dp.toPx() } }
-    val sheetMaxDragPx = remember(density) { with(density) { 360.dp.toPx() } }
+    val sheetDismissThresholdPx = remember(density) { with(density) { 96.dp.toPx() } }
+    val upNextThresholdPx = remember(density) { with(density) { 60.dp.toPx() } }
+    val sheetMaxDragPx = remember(density) { with(density) { 520.dp.toPx() } }
+    val sheetDragOffsetPx = remember { Animatable(sheetMaxDragPx) }
 
-    fun attachSwipeDownGesture(mod: Modifier): Modifier = mod.pointerInput(activeBottomTab) {
+    LaunchedEffect(Unit) {
+        sheetDragOffsetPx.animateTo(
+            targetValue = 0f,
+            animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)
+        )
+    }
+
+    fun dismissAnimated() {
+        sheetScope.launch {
+            sheetDragOffsetPx.animateTo(
+                targetValue = sheetMaxDragPx * 1.4f,
+                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+            )
+            onDismiss()
+        }
+    }
+
+    fun attachVerticalSheetGesture(mod: Modifier): Modifier = mod.pointerInput(activeBottomTab) {
         val velocityTracker = VelocityTracker()
         detectVerticalDragGestures(
             onDragStart = { velocityTracker.resetTracking() },
             onVerticalDrag = { change, dragAmount ->
                 change.consume()
                 velocityTracker.addPosition(change.uptimeMillis, change.position)
-                val next = (sheetDragOffsetPx.value + dragAmount).coerceIn(0f, sheetMaxDragPx)
+                val minDrag = if (activeBottomTab == "player") -upNextThresholdPx * 1.5f else 0f
+                val next = (sheetDragOffsetPx.value + dragAmount).coerceIn(minDrag, sheetMaxDragPx)
                 sheetScope.launch { sheetDragOffsetPx.snapTo(next) }
             },
             onDragEnd = {
                 val vy = velocityTracker.calculateVelocity().y
                 val cur = sheetDragOffsetPx.value
-                if (cur >= sheetDismissThresholdPx || (cur >= sheetDismissThresholdPx * 0.4f && vy >= 520f)) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onDismiss()
+                if (activeBottomTab == "upnext") {
+                    if (cur >= upNextThresholdPx || vy >= 380f) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        activeBottomTab = "player"
+                    }
+                    sheetScope.launch {
+                        sheetDragOffsetPx.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
+                    }
                 } else {
-                    sheetScope.launch { sheetDragOffsetPx.animateTo(0f, tween(durationMillis = 120)) }
+                    if (cur <= -upNextThresholdPx || (cur <= -20f && vy <= -420f)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        activeBottomTab = "upnext"
+                        sheetScope.launch {
+                            sheetDragOffsetPx.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
+                        }
+                    } else if (cur >= sheetDismissThresholdPx || (cur >= sheetDismissThresholdPx * 0.35f && vy >= 480f)) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        dismissAnimated()
+                    } else {
+                        sheetScope.launch {
+                            sheetDragOffsetPx.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
+                        }
+                    }
                 }
             },
             onDragCancel = {
-                sheetScope.launch { sheetDragOffsetPx.animateTo(0f, tween(durationMillis = 120)) }
+                sheetScope.launch {
+                    sheetDragOffsetPx.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
+                }
             }
         )
     }
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { dismissAnimated() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
     ) {
         val baseModifier = Modifier
@@ -2127,11 +2270,11 @@ fun NativeFullNowPlayingSheet(
             .padding(horizontal = 20.dp, vertical = 10.dp)
 
         Column(
-            modifier = if (activeBottomTab == "player") attachSwipeDownGesture(baseModifier) else baseModifier
+            modifier = if (activeBottomTab == "player") attachVerticalSheetGesture(baseModifier) else baseModifier
         ) {
-            // Top Sheet Grab Handle + Header (always supports swipe down even inside Up Next / Lyrics)
+            // Top Sheet Grab Handle + Header (always supports swipe down even inside Up Next without conflicting with LazyColumn!)
             Column(
-                modifier = attachSwipeDownGesture(Modifier.fillMaxWidth()),
+                modifier = attachVerticalSheetGesture(Modifier.fillMaxWidth()),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Box(
@@ -2146,7 +2289,7 @@ fun NativeFullNowPlayingSheet(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = { dismissAnimated() }) {
                         Icon(
                             imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = "Minimize",
@@ -2182,18 +2325,83 @@ fun NativeFullNowPlayingSheet(
             }
             }
 
-            if (activeBottomTab == "player") {
+            AnimatedContent(
+                targetState = activeBottomTab,
+                transitionSpec = {
+                    if (targetState == "upnext") {
+                        (slideInVertically(
+                            initialOffsetY = { it / 4 },
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
+                        ) + fadeIn(tween(180))) togetherWith
+                            (slideOutVertically(
+                                targetOffsetY = { -it / 6 },
+                                animationSpec = tween(140)
+                            ) + fadeOut(tween(120)))
+                    } else {
+                        (slideInVertically(
+                            initialOffsetY = { -it / 6 },
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
+                        ) + fadeIn(tween(180))) togetherWith
+                            (slideOutVertically(
+                                targetOffsetY = { it / 4 },
+                                animationSpec = tween(140)
+                            ) + fadeOut(tween(120)))
+                    }
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                label = "now_playing_mode_liquid"
+            ) { currentMode ->
+            if (currentMode == "player") {
+                Column(modifier = Modifier.fillMaxSize()) {
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Large 1:1 Square Album Artwork
+                // Large 1:1 Square Album Artwork (Tap for Lyrics, Swipe Left/Right for Next/Previous)
+                val horizontalSwipeThresholdPx = remember(density) { with(density) { 52.dp.toPx() } }
+                val artworkDragX = remember { Animatable(0f) }
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 18.dp)
                         .aspectRatio(1f)
+                        .graphicsLayer {
+                            translationX = artworkDragX.value
+                            alpha = (1f - (kotlin.math.abs(artworkDragX.value) / 600f)).coerceIn(0.65f, 1f)
+                        }
                         .clip(RoundedCornerShape(24.dp))
                         .background(Color(0xFF16111F))
                         .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))
+                        .pointerInput(playback.videoId) {
+                            detectHorizontalDragGestures(
+                                onDragStart = { },
+                                onHorizontalDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val nextX = (artworkDragX.value + dragAmount).coerceIn(-220f, 220f)
+                                    sheetScope.launch { artworkDragX.snapTo(nextX) }
+                                },
+                                onDragEnd = {
+                                    val curX = artworkDragX.value
+                                    if (curX <= -horizontalSwipeThresholdPx) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        NativeMusicSession.skipNext(context)
+                                    } else if (curX >= horizontalSwipeThresholdPx) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        NativeMusicSession.skipPrevious(context)
+                                    }
+                                    sheetScope.launch {
+                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 450f))
+                                    }
+                                },
+                                onDragCancel = {
+                                    sheetScope.launch {
+                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 450f))
+                                    }
+                                }
+                            )
+                        }
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showArtworkLyrics = !showArtworkLyrics
+                        }
                 ) {
                     AsyncImage(
                         model = playback.thumbnail,
@@ -2201,12 +2409,66 @@ fun NativeFullNowPlayingSheet(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showArtworkLyrics,
+                        enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f),
+                        exit = fadeOut(tween(140))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color(0xD9090611))
+                                .padding(18.dp)
+                        ) {
+                            when {
+                                isLoadingLyrics -> {
+                                    CircularProgressIndicator(
+                                        color = Color.White,
+                                        modifier = Modifier.align(Alignment.Center)
+                                    )
+                                }
+                                else -> {
+                                    Column(modifier = Modifier.fillMaxSize()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "LYRICS",
+                                                color = Color(0xFFF9A8D4),
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = 1.6.sp
+                                            )
+                                            Text(
+                                                text = "Tap to close",
+                                                color = Color(0x99FFFFFF),
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(10.dp))
+                                        LazyColumn(modifier = Modifier.weight(1f)) {
+                                            item(key = "art_lyrics_text") {
+                                                Text(
+                                                    text = lyricsText ?: "",
+                                                    color = Color(0xF0FFFFFF),
+                                                    fontSize = 15.sp,
+                                                    lineHeight = 24.sp
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Push track info, scrubber & playback controls slightly lower into the comfortable thumb zone
                 Spacer(modifier = Modifier.weight(1f))
 
-                // Track Title, Artist & Favorite Heart
+                // Track Title, Clickable Separate Artists & Favorite Heart
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -2221,14 +2483,44 @@ fun NativeFullNowPlayingSheet(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = playback.artist.ifBlank { "Music Artist" },
-                            color = Color(0xB8FFFFFF),
-                            fontSize = 14.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        val rawArtists = playback.artist.ifBlank { "Music Artist" }
+                        val splitArtists = remember(rawArtists) {
+                            rawArtists
+                                .split(Regex("\\s*(?:,|&|•|\\||\\bfeat\\.?\\b|\\bft\\.?\\b|\\band\\b|\\bx\\b)\\s*", RegexOption.IGNORE_CASE))
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                                .distinct()
+                                .ifEmpty { listOf(rawArtists) }
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            itemsIndexed(splitArtists) { idx, artistName ->
+                                Text(
+                                    text = artistName,
+                                    color = Color(0xD9FFFFFF),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            selectedArtistForProfile = artistName
+                                        }
+                                        .padding(horizontal = 2.dp, vertical = 1.dp)
+                                )
+                                if (idx < splitArtists.lastIndex) {
+                                    Text(
+                                        text = ", ",
+                                        color = Color(0x99FFFFFF),
+                                        fontSize = 14.sp
+                                    )
+                                }
+                            }
+                        }
                     }
                     IconButton(
                         onClick = {
@@ -2464,16 +2756,30 @@ fun NativeFullNowPlayingSheet(
                 }
 
                 Spacer(modifier = Modifier.height(14.dp))
-            } else if (activeBottomTab == "upnext") {
+                }
+            } else {
+                Column(modifier = Modifier.fillMaxSize()) {
                 Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Up Next (${queue.size})",
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Up Next (${queue.size})",
+                        color = Color.White,
+                        fontSize = 17.sp,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Swipe down for Player",
+                        color = Color(0x88FFFFFF),
+                        fontSize = 11.5.sp
+                    )
+                }
                 LazyColumn(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -2520,45 +2826,11 @@ fun NativeFullNowPlayingSheet(
                         }
                     }
                 }
-            } else {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Lyrics",
-                    color = Color.White,
-                    fontSize = 17.sp,
-                    fontFamily = FontFamily.Serif,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color(0x18FFFFFF))
-                        .padding(16.dp)
-                ) {
-                    if (isLoadingLyrics) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            modifier = Modifier.align(Alignment.Center)
-                        )
-                    } else {
-                        LazyColumn(modifier = Modifier.fillMaxSize()) {
-                            item(key = "lyrics_body") {
-                                Text(
-                                    text = lyricsText ?: "",
-                                    color = Color(0xEBFFFFFF),
-                                    fontSize = 15.5.sp,
-                                    lineHeight = 25.sp
-                                )
-                            }
-                        }
-                    }
                 }
             }
+            }
 
-            // Bottom Mode Switcher (Player / Up Next / Lyrics)
+            // Bottom Action Bar: Left = Up Next | Center = Search | Right = Library
             Spacer(modifier = Modifier.height(10.dp))
             Row(
                 modifier = Modifier
@@ -2566,29 +2838,124 @@ fun NativeFullNowPlayingSheet(
                     .clip(RoundedCornerShape(999.dp))
                     .background(Color(0x1AFFFFFF))
                     .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                listOf("player" to "Player", "upnext" to "Up Next", "lyrics" to "Lyrics").forEach { (id, label) ->
-                    val selected = activeBottomTab == id
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(if (selected) Color(0x36FFFFFF) else Color.Transparent)
-                            .clickable { activeBottomTab = id }
-                            .padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) Color.White else Color(0xA6FFFFFF),
-                            fontSize = 12.5.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        )
-                    }
+                val upNextSelected = activeBottomTab == "upnext"
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (upNextSelected) Color(0x36FFFFFF) else Color.Transparent)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            activeBottomTab = if (upNextSelected) "player" else "upnext"
+                        }
+                        .padding(vertical = 9.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.QueueMusic,
+                        contentDescription = null,
+                        tint = if (upNextSelected) Color.White else Color(0xA6FFFFFF),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = if (upNextSelected) "Player" else "Up Next",
+                        color = if (upNextSelected) Color.White else Color(0xA6FFFFFF),
+                        fontSize = 12.5.sp,
+                        fontWeight = if (upNextSelected) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x2EF43F5E))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showSearchInPlayer = true
+                        }
+                        .padding(vertical = 9.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = "Search",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Search",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenLibrary()
+                        }
+                        .padding(vertical = 9.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LibraryMusic,
+                        contentDescription = "Library",
+                        tint = Color(0xA6FFFFFF),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text(
+                        text = "Library",
+                        color = Color(0xA6FFFFFF),
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                 }
             }
         }
+    }
+
+    if (showSearchInPlayer) {
+        NativeMusicSearchOverlay(
+            initialQuery = "",
+            activeVideoId = playback.videoId,
+            favoriteIds = favorites.map { it.videoId }.toSet(),
+            onClose = { showSearchInPlayer = false },
+            onSelectSong = { song, q, _ ->
+                showSearchInPlayer = false
+                NativeMusicSession.playSong(context, song, q)
+            },
+            onExpandMiniPlayer = { showSearchInPlayer = false },
+            onToggleFavorite = { song -> NativeMusicSession.toggleFavorite(context, song) }
+        )
+    }
+
+    selectedArtistForProfile?.let { artistName ->
+        NativeArtistProfileSheet(
+            artistName = artistName,
+            fallbackThumbnail = playback.thumbnail,
+            activeVideoId = playback.videoId,
+            favoriteIds = favorites.map { it.videoId }.toSet(),
+            onDismiss = { selectedArtistForProfile = null },
+            onPlaySong = { song, list ->
+                selectedArtistForProfile = null
+                NativeMusicSession.playSong(context, song, list)
+            },
+            onToggleFavorite = { song -> NativeMusicSession.toggleFavorite(context, song) }
+        )
     }
 
     if (showSleepTimerSheet) {
@@ -3079,6 +3446,135 @@ fun NativeMusicLibrarySheet(
                                 )
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeArtistProfileSheet(
+    artistName: String,
+    fallbackThumbnail: String,
+    activeVideoId: String,
+    favoriteIds: Set<String>,
+    onDismiss: () -> Unit,
+    onPlaySong: (NativeSongItem, List<NativeSongItem>) -> Unit,
+    onToggleFavorite: (NativeSongItem) -> Unit
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val t = LocalKashishTheme.current
+
+    var tracks by remember(artistName) { mutableStateOf<List<NativeSongItem>>(emptyList()) }
+    var isLoading by remember(artistName) { mutableStateOf(true) }
+
+    LaunchedEffect(artistName) {
+        isLoading = true
+        val fetched = withContext(Dispatchers.IO) {
+            parseNativeSongsJson(
+                NativeMediaDataService.searchYouTubeMusicSongsSync(context, "$artistName songs")
+            )
+        }
+        tracks = fetched
+        isLoading = false
+    }
+
+    val heroArt = tracks.firstOrNull()?.thumbnail?.takeIf { it.isNotBlank() } ?: fallbackThumbnail
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(t.ytmBg)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(t.navBg)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                IconButton(onClick = onDismiss) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = t.ytmText
+                    )
+                }
+                AsyncImage(
+                    model = heroArt,
+                    contentDescription = artistName,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(t.ytmSurfaceElevated)
+                        .border(1.5.dp, t.ytmAccent, CircleShape)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = artistName,
+                        color = t.ytmText,
+                        fontSize = 18.sp,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (isLoading) "Loading artist tracks..." else "${tracks.size} top songs",
+                        color = t.ytmTextMuted,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(t.ytmBorder)
+            )
+
+            if (isLoading) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = t.ytmAccent)
+                }
+            } else if (tracks.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = "No songs found for $artistName.",
+                        color = t.ytmTextMuted,
+                        fontSize = 13.5.sp
+                    )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(tracks, key = { "art_${artistName}_${it.videoId}" }) { song ->
+                        SongListRowCard(
+                            song = song,
+                            isActive = activeVideoId == song.videoId,
+                            isFavorite = favoriteIds.contains(song.videoId),
+                            onPlay = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPlaySong(song, tracks)
+                            },
+                            onToggleFavorite = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleFavorite(song)
+                            }
+                        )
                     }
                 }
             }

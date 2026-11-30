@@ -45,6 +45,9 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.unit.IntOffset
 import kotlin.math.abs
 
 /**
@@ -551,4 +554,23 @@ fun coverAmbientPalette(seedKey: String): Pair<Color, Color> {
     val idx = abs(seedKey.hashCode()) % swatches.size
     val (top, mid) = swatches[idx]
     return lerp(top, Color(0xFF0D0A14), 0.18f) to mid
+}
+
+/**
+ * Centralized 60/120fps Buttery Liquid Motion specs:
+ * Interruptible spring physics with soft elastic damping and instant direction reversal.
+ */
+object KashishMotion {
+    val LiquidSpring = spring<Float>(
+        dampingRatio = 0.84f,
+        stiffness = 420f
+    )
+    val ButterSnap = spring<Float>(
+        dampingRatio = 0.90f,
+        stiffness = 520f
+    )
+    val IntOffsetSpring = spring<IntOffset>(
+        dampingRatio = 0.86f,
+        stiffness = 400f
+    )
 }

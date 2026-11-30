@@ -97,7 +97,7 @@ object NativeMusicPlayerEngine {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val playExecutor = Executors.newCachedThreadPool()
-    private val preloadExecutor = Executors.newFixedThreadPool(2)
+    private val preloadExecutor = Executors.newFixedThreadPool(4)
     private val streamCache = ConcurrentHashMap<String, CachedStream>()
     private val cacheKeyUserAgents = ConcurrentHashMap<String, String>()
     private val cacheKeyReferers = ConcurrentHashMap<String, String>()
@@ -925,11 +925,13 @@ object NativeMusicPlayerEngine {
                 }
 
                 if (ext == "m4a") {
+                    val artworkBytes = fetchThumbnailBytesSync(cleanId)
                     embedM4aMetadataSafe(
                         file = tempFile,
                         title = cleanTitle,
                         artist = cleanArtist,
-                        album = "Kashishhh"
+                        album = "Kashishhh",
+                        artworkJpeg = artworkBytes
                     )
                 }
                 mainHandler.post { onProgress(0.98f) }
@@ -981,7 +983,38 @@ object NativeMusicPlayerEngine {
         }
     }
 
-    private fun embedM4aMetadataSafe(file: File, title: String, artist: String, album: String) {
+    private fun fetchThumbnailBytesSync(videoId: String): ByteArray? {
+        val candidates = listOf(
+            "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+            "https://i.ytimg.com/vi/$videoId/mqdefault.jpg"
+        )
+        for (thumbUrl in candidates) {
+            var c: HttpURLConnection? = null
+            try {
+                c = (URL(thumbUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 4_000
+                    readTimeout = 4_000
+                    setRequestProperty("User-Agent", BROWSER_UA)
+                }
+                if (c.responseCode in 200..299) {
+                    val data = c.inputStream.use { it.readBytes() }
+                    if (data.size > 512) return data
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { c?.disconnect() } catch (_: Exception) {}
+            }
+        }
+        return null
+    }
+
+    private fun embedM4aMetadataSafe(
+        file: File,
+        title: String,
+        artist: String,
+        album: String,
+        artworkJpeg: ByteArray? = null
+    ) {
         try {
             val bytes = file.readBytes()
             if (bytes.size < 32) return
@@ -1057,7 +1090,16 @@ object NativeMusicPlayerEngine {
             val artBox = ilstTextItem("\u00A9ART", artist)
             val albBox = ilstTextItem("\u00A9alb", album)
             val cmtBox = ilstTextItem("\u00A9cmt", "Kashishhh")
-            val ilstBox = box("ilst", namBox + artBox + albBox + cmtBox)
+            val covrBox = if (artworkJpeg != null && artworkJpeg.isNotEmpty()) {
+                val covrPayload = ByteArray(8 + artworkJpeg.size)
+                writeU32(covrPayload, 0, 13) // 13 = JPEG image data type
+                writeU32(covrPayload, 4, 0)
+                System.arraycopy(artworkJpeg, 0, covrPayload, 8, artworkJpeg.size)
+                box("covr", box("data", covrPayload))
+            } else {
+                ByteArray(0)
+            }
+            val ilstBox = box("ilst", namBox + artBox + albBox + cmtBox + covrBox)
 
             val metaPayload = ByteArray(4) + hdlrBox + ilstBox
             val metaBox = box("meta", metaPayload)
