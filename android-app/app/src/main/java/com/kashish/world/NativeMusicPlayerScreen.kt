@@ -2026,7 +2026,7 @@ fun NativeMiniPlayerBar(
                         change.consume()
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                         val next = (dragOffsetPx.value + dragAmount).coerceIn(0f, maxSlidePx)
-                        scope.launch { dragOffsetPx.snapTo(next) }
+                        dragOffsetPx.snapTo(next)
                     },
                     onDragEnd = {
                         val vy = velocityTracker.calculateVelocity().y
