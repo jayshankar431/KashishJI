@@ -578,7 +578,7 @@ private fun NativeBottomNavBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp)
-                .padding(horizontal = 24.dp, top = 4.dp, bottom = 10.dp),
+                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
