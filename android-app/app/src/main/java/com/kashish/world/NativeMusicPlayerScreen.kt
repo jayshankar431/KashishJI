@@ -1993,9 +1993,12 @@ fun NativeMiniPlayerBar(
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 4.dp)
             .graphicsLayer {
-                val y = dragOffsetPx.value.coerceAtLeast(0f)
-                translationY = y
-                alpha = (1f - (y / maxSlidePx) * 0.72f).coerceIn(0.25f, 1f)
+                val dragProgress = (dragOffsetPx.value.coerceAtLeast(0f) / maxSlidePx).coerceIn(0f, 1f)
+                translationY = dragOffsetPx.value.coerceAtLeast(0f)
+                scaleX = 1f - (dragProgress * 0.025f)
+                alpha = 1f - (dragProgress * 0.48f)
+                shape = RoundedCornerShape((18f + dragProgress * 8f).dp)
+                clip = true
             }
             .clip(RoundedCornerShape(18.dp))
             .drawWithCache {
@@ -2023,7 +2026,7 @@ fun NativeMiniPlayerBar(
                         change.consume()
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                         val next = (dragOffsetPx.value + dragAmount).coerceIn(0f, maxSlidePx)
-                        scope.launch { dragOffsetPx.snapTo(next) }
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetPx.snapTo(next) }
                     },
                     onDragEnd = {
                         val vy = velocityTracker.calculateVelocity().y
@@ -2035,7 +2038,7 @@ fun NativeMiniPlayerBar(
                             scope.launch {
                                 dragOffsetPx.animateTo(
                                     0f,
-                                    tween(durationMillis = 120)
+                                    spring(dampingRatio = 0.72f, stiffness = 520f)
                                 )
                             }
                         }
@@ -2044,7 +2047,7 @@ fun NativeMiniPlayerBar(
                         scope.launch {
                                 dragOffsetPx.animateTo(
                                     0f,
-                                    tween(durationMillis = 120)
+                                    spring(dampingRatio = 0.72f, stiffness = 520f)
                                 )
                             }
                     }
@@ -2227,7 +2230,7 @@ fun NativeFullNowPlayingSheet(
     LaunchedEffect(Unit) {
         sheetDragOffsetPx.animateTo(
             targetValue = 0f,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f)
         )
     }
 
@@ -2235,7 +2238,7 @@ fun NativeFullNowPlayingSheet(
         sheetScope.launch {
             sheetDragOffsetPx.animateTo(
                 targetValue = sheetMaxDragPx,
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = 360f)
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f)
             )
             onDismiss()
         }
@@ -2308,10 +2311,11 @@ fun NativeFullNowPlayingSheet(
                 }
                 val miniScaleY = (64.dp.toPx() / size.height).coerceIn(0.08f, 0.18f)
                 translationY = collapseProgress * sheetMaxDragPx
-                scaleX = 1f - (collapseProgress * 0.05f)
+                scaleX = 1f - (collapseProgress * 0.075f)
                 scaleY = 1f - (collapseProgress * (1f - miniScaleY))
+                alpha = 1f - (collapseProgress * 0.12f)
                 transformOrigin = TransformOrigin.Center
-                shape = RoundedCornerShape((18f * collapseProgress).dp)
+                shape = RoundedCornerShape((22f * collapseProgress).dp)
                 clip = true
             }
             .drawWithCache {
@@ -2430,8 +2434,11 @@ fun NativeFullNowPlayingSheet(
                         .padding(horizontal = 18.dp)
                         .aspectRatio(1f)
                         .graphicsLayer {
+                            val dragProgress = (kotlin.math.abs(artworkDragX.value) / 220f).coerceIn(0f, 1f)
                             translationX = artworkDragX.value
-                            alpha = (1f - (kotlin.math.abs(artworkDragX.value) / 600f)).coerceIn(0.65f, 1f)
+                            scaleX = 1f - (dragProgress * 0.035f)
+                            rotationZ = (artworkDragX.value / 220f) * 1.15f
+                            alpha = 1f - (dragProgress * 0.12f)
                         }
                         .clip(RoundedCornerShape(24.dp))
                         .background(Color(0xFF16111F))
@@ -2442,7 +2449,7 @@ fun NativeFullNowPlayingSheet(
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
                                     val nextX = (artworkDragX.value + dragAmount).coerceIn(-220f, 220f)
-                                    sheetScope.launch { artworkDragX.snapTo(nextX) }
+                                    sheetScope.launch(start = CoroutineStart.UNDISPATCHED) { artworkDragX.snapTo(nextX) }
                                 },
                                 onDragEnd = {
                                     val curX = artworkDragX.value
@@ -2454,12 +2461,12 @@ fun NativeFullNowPlayingSheet(
                                         NativeMusicSession.skipPrevious(context)
                                     }
                                     sheetScope.launch {
-                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 450f))
+                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f))
                                     }
                                 },
                                 onDragCancel = {
                                     sheetScope.launch {
-                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 450f))
+                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f))
                                     }
                                 }
                             )

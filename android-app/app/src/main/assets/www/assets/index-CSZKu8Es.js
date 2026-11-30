@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/AdminPanel-D50a9eqd.js","assets/rolldown-runtime-CuZPuSbt.js","assets/vendor-icons-DvDqPPWX.js","assets/vendor-firebase-zQSCo761.js","assets/vendor-motion-CzZNkbN0.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/AdminPanel-KWTnmdaT.js","assets/rolldown-runtime-CuZPuSbt.js","assets/vendor-icons-DvDqPPWX.js","assets/vendor-firebase-zQSCo761.js","assets/vendor-motion-CzZNkbN0.js"])))=>i.map(i=>d[i]);
 import { n as __toESM } from "./rolldown-runtime-CuZPuSbt.js";
 import { n as require_react_dom, t as require_client } from "./vendor-react-C5sHkshM.js";
 import { $ as Library, A as Quote, At as ChevronDown, B as Minimize2, Bt as require_react, Ct as Compass, D as Repeat, Dt as CircleCheck, E as RotateCcw, Et as CircleQuestionMark, F as Pause, G as Maximize2, I as PartyPopper, J as LogIn, K as Mail, L as Palette, Lt as ArrowUpLeft, M as Plus, Mt as Camera, N as Play, Nt as Calendar, O as Repeat1, Ot as ChevronUp, P as Phone, Pt as Cake, Q as ListMusic, R as Music, Rt as ArrowLeft, S as ShieldAlert, T as Search, Tt as CircleStop, U as MessageCircle, V as Mic, X as LockOpen, Y as Lock, Z as LoaderCircle, _ as SlidersVertical, _t as EyeOff, a as Volume2, b as Shuffle, bt as Download, ct as House, d as Trash2, dt as Gamepad2, et as LayoutGrid, f as Sun, ft as FolderPlus, gt as Eye, h as Smile, i as X, it as Info, j as Podcast, jt as Check, k as RefreshCw, kt as ChevronRight, l as Upload, lt as Heart, m as Sparkles, mt as Film, n as ZoomIn, nt as Layers, o as User, ot as Images, p as Star, pt as Flame, q as LogOut, r as Zap, rt as KeyRound, s as UserPlus, t as ZoomOut, u as Trophy, ut as Gift, v as SkipForward, vt as ExternalLink, w as Send, wt as Clock, x as ShieldCheck, xt as Disc3, y as SkipBack, yt as Droplets, z as Moon } from "./vendor-icons-DvDqPPWX.js";
@@ -18257,7 +18257,7 @@ var GallerySection = ({ name, isDarkMode }) => {
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("h1", {
 							className: "font-serif text-3xl sm:text-4xl font-bold flex items-center justify-center gap-3",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Images, { className: "w-8 h-8 text-[var(--accent)]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Memories of Kashish 💖" })]
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Images, { className: "w-8 h-8 text-[var(--accent)]" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Precious Frames 📸" })]
 						}),
 						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 							className: "text-xs sm:text-sm text-[var(--text-soft)] font-medium leading-relaxed",
@@ -18926,7 +18926,7 @@ var SecretLetterSection = ({ name, passwordHash, passwordHint, personalMessage, 
 										fontFamily: "'Great Vibes', 'Dancing Script', 'Sacramento', 'Caveat', cursive",
 										filter: "drop-shadow(0 0 10px rgba(251, 191, 36, 0.45))"
 									},
-									children: passwordHint || "your day"
+									children: "your day"
 								}),
 								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("svg", {
 									className: "w-10 sm:w-14 h-5 text-[var(--accent)] shrink-0 opacity-85 scale-x-[-1]",
@@ -19968,7 +19968,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 };
 //#endregion
 //#region src/App.tsx
-var AdminPanel = (0, import_react.lazy)(() => __vitePreload(() => import("./AdminPanel-D50a9eqd.js").then((m) => ({ default: m.AdminPanel })), __vite__mapDeps([0,1,2,3,4])));
+var AdminPanel = (0, import_react.lazy)(() => __vitePreload(() => import("./AdminPanel-KWTnmdaT.js").then((m) => ({ default: m.AdminPanel })), __vite__mapDeps([0,1,2,3,4])));
 var SectionSuspenseFallback = () => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 	className: "min-h-[45vh] flex flex-col items-center justify-center gap-3 py-12 select-none",
 	children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Heart, { className: "w-8 h-8 text-rose-500 fill-rose-500 animate-heartbeat" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
