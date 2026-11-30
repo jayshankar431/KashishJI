@@ -187,11 +187,9 @@ fun NativeAdminControlGatesOverlay(
     val isRemoteNewer = remember(installedVersion, site.apkLatestVersion) {
         NativeCloudActions.isRemoteVersionNewer(installedVersion, site.apkLatestVersion)
     }
-    // Trigger update popup whenever Admin turns ON `apkUpdateRequired` (even if version string wasn't bumped yet,
-    // or when remote version is newer than installed version), unless already dismissed in this session.
     val needsMandatoryUpdate = site.apkUpdateRequired &&
         dismissedUpdateKey != updateKey &&
-        (isRemoteNewer || installedVersion != site.apkLatestVersion || site.apkUpdateRequired)
+        isRemoteNewer
 
     when {
         site.maintenanceMode && !dismissedMaintenance -> NativeMaintenanceGate(

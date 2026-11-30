@@ -131,6 +131,12 @@ object NativeMusicPlayerEngine {
     private var attachedAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
     @Volatile
+    private var appliedEqSignature: String = ""
+
+    @Volatile
+    private var lastLoggedPlayVideoId: String = ""
+
+    @Volatile
     private var currentVideoId: String = ""
 
     @Volatile
@@ -240,13 +246,13 @@ object NativeMusicPlayerEngine {
         val upstreamFactory = DefaultDataSource.Factory(appCtx, headerAwareHttpFactory)
         val dataSourceFactory = Media3CacheManager.buildCacheDataSourceFactory(appCtx, upstreamFactory)
 
-        // Ultra-fast-start anti-stutter buffer: starts audio in ~150ms while buffering up to 45s ahead
+        // Anti-stutter buffer: enough prebuffer to prevent network micro-underrun clicks ("kit-kit")
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                12_000, // minBufferMs
+                15_000, // minBufferMs
                 45_000, // maxBufferMs
-                150,    // bufferForPlaybackMs
-                500     // bufferForPlaybackAfterRebufferMs
+                800,    // bufferForPlaybackMs
+                1_500   // bufferForPlaybackAfterRebufferMs
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -531,6 +537,14 @@ object NativeMusicPlayerEngine {
         currentThumbnail = thumbnail.trim()
         val titleHint = currentTitle
         val artistHint = currentArtist
+        if (lastLoggedPlayVideoId != cleanId) {
+            lastLoggedPlayVideoId = cleanId
+            NativeCloudActions.logActivityAsync(
+                appCtx,
+                "Playing song: $titleHint — $artistHint 🎵",
+                "music"
+            )
+        }
 
         // 1. Zero-hop fast path: valid cached stream URL
         val cached = streamCache[cleanId]
@@ -730,10 +744,14 @@ object NativeMusicPlayerEngine {
     private fun attachEqualizerToSession(sessionId: Int) {
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
 
+        val sig = "$sessionId:$eqBassDb:$eqMidDb:$eqTrebleDb"
+        if (sig == appliedEqSignature) return
+
         val isFlat = eqBassDb == 0 && eqMidDb == 0 && eqTrebleDb == 0
         if (isFlat) {
             releaseSessionEffects()
             CallAndOverlayHelper.releaseGlobalEqualizer()
+            appliedEqSignature = sig
             return
         }
 
@@ -794,7 +812,7 @@ object NativeMusicPlayerEngine {
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {
-                val boostMb = (maxOf(eqBassDb, eqMidDb, eqTrebleDb).coerceAtLeast(0) * 45).coerceIn(0, 600)
+                val boostMb = (maxOf(eqBassDb, eqMidDb, eqTrebleDb).coerceAtLeast(0) * 30).coerceIn(0, 350)
                 if (boostMb > 0) {
                     if (sessionLoudness == null) {
                         sessionLoudness = LoudnessEnhancer(sessionId)
@@ -811,10 +829,12 @@ object NativeMusicPlayerEngine {
                 }
             }
         } catch (_: Exception) {}
+        appliedEqSignature = sig
     }
 
     @Synchronized
     private fun releaseSessionEffects() {
+        appliedEqSignature = ""
         try {
             sessionEqualizer?.enabled = false
             sessionEqualizer?.release()
@@ -844,6 +864,7 @@ object NativeMusicPlayerEngine {
         videoId: String,
         title: String,
         artist: String,
+        onProgress: (Float) -> Unit = {},
         onComplete: (Boolean, String) -> Unit
     ) {
         val cleanId = videoId.trim()
@@ -854,14 +875,18 @@ object NativeMusicPlayerEngine {
         val appCtx = context.applicationContext
         playExecutor.execute {
             var conn: HttpURLConnection? = null
+            var tempFile: File? = null
             try {
+                mainHandler.post { onProgress(-1f) }
                 val stream = resolveAudioStreamSync(appCtx, cleanId, title, artist, forceRefresh = false)
                 if (stream == null || stream.url.isBlank()) {
                     mainHandler.post { onComplete(false, "Could not resolve audio stream") }
                     return@execute
                 }
-                val safeTitle = title.ifBlank { "Track" }.replace(Regex("[^a-zA-Z0-9 ._-]"), "_").trim().take(50)
-                val safeArtist = artist.ifBlank { "Artist" }.replace(Regex("[^a-zA-Z0-9 ._-]"), "_").trim().take(30)
+                val cleanTitle = title.ifBlank { "Melodies for Kashish" }.trim()
+                val cleanArtist = artist.ifBlank { "Music Artist" }.trim()
+                val safeTitle = cleanTitle.replace(Regex("[^a-zA-Z0-9 ._-]"), "_").trim().take(50)
+                val safeArtist = cleanArtist.replace(Regex("[^a-zA-Z0-9 ._-]"), "_").trim().take(30)
                 val ext = if (stream.mimeType.contains("mp4", true) || stream.mimeType.contains("m4a", true)) "m4a" else "webm"
                 val fileName = "$safeTitle - $safeArtist.$ext"
 
@@ -875,36 +900,236 @@ object NativeMusicPlayerEngine {
                     return@execute
                 }
 
+                val totalBytes = conn.contentLengthLong.takeIf { it > 0L } ?: -1L
+                tempFile = File(appCtx.cacheDir, "dl_${cleanId}_${System.currentTimeMillis()}.$ext")
+                conn.inputStream.use { input ->
+                    tempFile.outputStream().use { out ->
+                        val buf = ByteArray(16 * 1024)
+                        var copied = 0L
+                        var lastUiBytes = 0L
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read < 0) break
+                            out.write(buf, 0, read)
+                            copied += read
+                            if (totalBytes > 0L && (copied - lastUiBytes >= 48 * 1024 || copied == totalBytes)) {
+                                lastUiBytes = copied
+                                val p = (copied.toFloat() / totalBytes.toFloat()).coerceIn(0.02f, 0.96f)
+                                mainHandler.post { onProgress(p) }
+                            }
+                        }
+                    }
+                }
+
+                if (ext == "m4a") {
+                    embedM4aMetadataSafe(
+                        file = tempFile,
+                        title = cleanTitle,
+                        artist = cleanArtist,
+                        album = "Kashishhh"
+                    )
+                }
+                mainHandler.post { onProgress(0.98f) }
+
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val values = android.content.ContentValues().apply {
-                        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
-                        put(android.provider.MediaStore.Downloads.MIME_TYPE, if (ext == "m4a") "audio/mp4" else "audio/webm")
-                        put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/Kashishhh")
-                        put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+                        put(android.provider.MediaStore.Audio.Media.DISPLAY_NAME, fileName)
+                        put(android.provider.MediaStore.Audio.Media.TITLE, cleanTitle)
+                        put(android.provider.MediaStore.Audio.Media.ARTIST, cleanArtist)
+                        put(android.provider.MediaStore.Audio.Media.ALBUM, "Kashishhh")
+                        put(android.provider.MediaStore.Audio.Media.MIME_TYPE, if (ext == "m4a") "audio/mp4" else "audio/webm")
+                        put(android.provider.MediaStore.Audio.Media.IS_MUSIC, 1)
+                        put(android.provider.MediaStore.Audio.Media.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_MUSIC}/Kashishhh")
+                        put(android.provider.MediaStore.Audio.Media.IS_PENDING, 1)
                     }
                     val resolver = appCtx.contentResolver
-                    val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    val uri = resolver.insert(android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)
                         ?: throw IllegalStateException("MediaStore insert failed")
                     resolver.openOutputStream(uri)?.use { out ->
-                        conn.inputStream.use { input -> input.copyTo(out, 16 * 1024) }
+                        tempFile.inputStream().use { input -> input.copyTo(out, 16 * 1024) }
                     }
                     values.clear()
-                    values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+                    values.put(android.provider.MediaStore.Audio.Media.IS_PENDING, 0)
                     resolver.update(uri, values, null, null)
                 } else {
                     @Suppress("DEPRECATION")
-                    val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "Kashishhh").apply { mkdirs() }
+                    val dir = File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_MUSIC), "Kashishhh").apply { mkdirs() }
                     val outFile = File(dir, fileName)
-                    outFile.outputStream().use { out ->
-                        conn.inputStream.use { input -> input.copyTo(out, 16 * 1024) }
+                    tempFile.inputStream().use { input ->
+                        outFile.outputStream().use { out -> input.copyTo(out, 16 * 1024) }
                     }
+                    android.media.MediaScannerConnection.scanFile(
+                        appCtx,
+                        arrayOf(outFile.absolutePath),
+                        arrayOf(if (ext == "m4a") "audio/mp4" else "audio/webm"),
+                        null
+                    )
                 }
-                mainHandler.post { onComplete(true, "Saved to Downloads/Kashishhh/$fileName") }
+                mainHandler.post {
+                    onProgress(1f)
+                    onComplete(true, "Saved to Music/Kashishhh/$fileName")
+                }
             } catch (e: Exception) {
                 mainHandler.post { onComplete(false, e.message ?: "Download failed") }
             } finally {
+                try { tempFile?.delete() } catch (_: Exception) {}
                 try { conn?.disconnect() } catch (_: Exception) {}
             }
+        }
+    }
+
+    private fun embedM4aMetadataSafe(file: File, title: String, artist: String, album: String) {
+        try {
+            val bytes = file.readBytes()
+            if (bytes.size < 32) return
+
+            fun readU32(offset: Int): Long {
+                return ((bytes[offset].toLong() and 0xFF) shl 24) or
+                    ((bytes[offset + 1].toLong() and 0xFF) shl 16) or
+                    ((bytes[offset + 2].toLong() and 0xFF) shl 8) or
+                    (bytes[offset + 3].toLong() and 0xFF)
+            }
+
+            fun writeU32(arr: ByteArray, offset: Int, value: Int) {
+                arr[offset] = ((value ushr 24) and 0xFF).toByte()
+                arr[offset + 1] = ((value ushr 16) and 0xFF).toByte()
+                arr[offset + 2] = ((value ushr 8) and 0xFF).toByte()
+                arr[offset + 3] = (value and 0xFF).toByte()
+            }
+
+            fun box(type: String, payload: ByteArray): ByteArray {
+                val out = ByteArray(8 + payload.size)
+                writeU32(out, 0, out.size)
+                val t = type.toByteArray(Charsets.ISO_8859_1)
+                System.arraycopy(t, 0, out, 4, 4)
+                System.arraycopy(payload, 0, out, 8, payload.size)
+                return out
+            }
+
+            fun ilstTextItem(tag: String, value: String): ByteArray {
+                val textBytes = value.toByteArray(Charsets.UTF_8)
+                val dataPayload = ByteArray(8 + textBytes.size)
+                writeU32(dataPayload, 0, 1) // UTF-8 type indicator
+                writeU32(dataPayload, 4, 0) // locale
+                System.arraycopy(textBytes, 0, dataPayload, 8, textBytes.size)
+                val dataBox = box("data", dataPayload)
+                return box(tag, dataBox)
+            }
+
+            // Locate top-level moov and mdat boxes
+            var pos = 0
+            var moovStart = -1
+            var moovEnd = -1
+            var mdatStart = -1
+            while (pos + 8 <= bytes.size) {
+                val size = readU32(pos).toInt()
+                if (size < 8 || pos + size > bytes.size) break
+                val type = String(bytes, pos + 4, 4, Charsets.ISO_8859_1)
+                if (type == "moov") {
+                    moovStart = pos
+                    moovEnd = pos + size
+                } else if (type == "mdat") {
+                    mdatStart = pos
+                }
+                pos += size
+            }
+            if (moovStart < 0 || moovEnd <= moovStart + 8) return
+
+            // Skip if moov already contains udta to avoid complex shrink/replace
+            var sub = moovStart + 8
+            while (sub + 8 <= moovEnd) {
+                val sz = readU32(sub).toInt()
+                if (sz < 8 || sub + sz > moovEnd) break
+                val tp = String(bytes, sub + 4, 4, Charsets.ISO_8859_1)
+                if (tp == "udta") return
+                sub += sz
+            }
+
+            val hdlrPayload = ByteArray(25)
+            "mdir".toByteArray(Charsets.ISO_8859_1).copyInto(hdlrPayload, 8)
+            "appl".toByteArray(Charsets.ISO_8859_1).copyInto(hdlrPayload, 12)
+            val hdlrBox = box("hdlr", hdlrPayload)
+
+            val namBox = ilstTextItem("\u00A9nam", title)
+            val artBox = ilstTextItem("\u00A9ART", artist)
+            val albBox = ilstTextItem("\u00A9alb", album)
+            val cmtBox = ilstTextItem("\u00A9cmt", "Kashishhh")
+            val ilstBox = box("ilst", namBox + artBox + albBox + cmtBox)
+
+            val metaPayload = ByteArray(4) + hdlrBox + ilstBox
+            val metaBox = box("meta", metaPayload)
+            val udtaBox = box("udta", metaBox)
+            val delta = udtaBox.size
+
+            val out = ByteArray(bytes.size + delta)
+            System.arraycopy(bytes, 0, out, 0, moovEnd)
+            System.arraycopy(udtaBox, 0, out, moovEnd, delta)
+            if (moovEnd < bytes.size) {
+                System.arraycopy(bytes, moovEnd, out, moovEnd + delta, bytes.size - moovEnd)
+            }
+
+            // Update moov box size
+            val oldMoovSize = readU32(moovStart).toInt()
+            writeU32(out, moovStart, oldMoovSize + delta)
+
+            // If moov precedes mdat, shift all stco/co64 chunk offsets inside moov by +delta
+            if (mdatStart > moovStart) {
+                fun patchChunkOffsets(start: Int, end: Int) {
+                    var p = start
+                    while (p + 8 <= end) {
+                        val sz = (((out[p].toInt() and 0xFF) shl 24) or
+                            ((out[p + 1].toInt() and 0xFF) shl 16) or
+                            ((out[p + 2].toInt() and 0xFF) shl 8) or
+                            (out[p + 3].toInt() and 0xFF))
+                        if (sz < 8 || p + sz > end) break
+                        val tp = String(out, p + 4, 4, Charsets.ISO_8859_1)
+                        when (tp) {
+                            "trak", "mdia", "minf", "stbl" -> patchChunkOffsets(p + 8, p + sz)
+                            "stco" -> if (sz >= 16) {
+                                val count = (((out[p + 12].toInt() and 0xFF) shl 24) or
+                                    ((out[p + 13].toInt() and 0xFF) shl 16) or
+                                    ((out[p + 14].toInt() and 0xFF) shl 8) or
+                                    (out[p + 15].toInt() and 0xFF))
+                                for (i in 0 until count) {
+                                    val offPos = p + 16 + i * 4
+                                    if (offPos + 4 <= p + sz) {
+                                        val cur = (((out[offPos].toInt() and 0xFF) shl 24) or
+                                            ((out[offPos + 1].toInt() and 0xFF) shl 16) or
+                                            ((out[offPos + 2].toInt() and 0xFF) shl 8) or
+                                            (out[offPos + 3].toInt() and 0xFF))
+                                        writeU32(out, offPos, cur + delta)
+                                    }
+                                }
+                            }
+                            "co64" -> if (sz >= 16) {
+                                val count = (((out[p + 12].toInt() and 0xFF) shl 24) or
+                                    ((out[p + 13].toInt() and 0xFF) shl 16) or
+                                    ((out[p + 14].toInt() and 0xFF) shl 8) or
+                                    (out[p + 15].toInt() and 0xFF))
+                                for (i in 0 until count) {
+                                    val offPos = p + 16 + i * 8
+                                    if (offPos + 8 <= p + sz) {
+                                        var cur = 0L
+                                        for (b in 0..7) {
+                                            cur = (cur shl 8) or (out[offPos + b].toLong() and 0xFF)
+                                        }
+                                        val updated = cur + delta
+                                        for (b in 0..7) {
+                                            out[offPos + b] = ((updated ushr ((7 - b) * 8)) and 0xFF).toByte()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        p += sz
+                    }
+                }
+                patchChunkOffsets(moovStart + 8, moovEnd)
+            }
+
+            file.writeBytes(out)
+        } catch (_: Exception) {
+            // Safe fallback: keep raw downloaded audio if metadata injection fails
         }
     }
 

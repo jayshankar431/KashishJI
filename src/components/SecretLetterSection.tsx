@@ -483,7 +483,7 @@ export const SecretLetterSection: React.FC<SecretLetterSectionProps> = ({
                       filter: 'drop-shadow(0 0 10px rgba(251, 191, 36, 0.45))',
                     }}
                   >
-                    {passwordHint || 'your day'}
+                    your day
                   </span>
 
                   {/* Right Heart Flourish Line (mirrored) */}

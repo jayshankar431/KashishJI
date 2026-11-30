@@ -34,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
@@ -1572,27 +1573,87 @@ fun NativeFullNowPlayingSheet(
                             modifier = Modifier.size(26.dp)
                         )
                     }
+                    var downloadingVideoId by remember { mutableStateOf("") }
+                    var downloadProgress by remember { mutableStateOf(-1f) }
+                    var downloadedVideoId by remember { mutableStateOf("") }
+                    LaunchedEffect(downloadedVideoId) {
+                        if (downloadedVideoId.isNotEmpty()) {
+                            kotlinx.coroutines.delay(2500L)
+                            downloadedVideoId = ""
+                        }
+                    }
+                    val isThisDownloading = downloadingVideoId == playback.videoId && playback.videoId.isNotEmpty()
+                    val isThisDownloaded = downloadedVideoId == playback.videoId && playback.videoId.isNotEmpty()
                     IconButton(
+                        enabled = !isThisDownloading,
                         onClick = {
-                            if (playback.videoId.isNotEmpty()) {
-                                Toast.makeText(context, "Saving track to Downloads/Kashishhh...", Toast.LENGTH_SHORT).show()
+                            val targetId = playback.videoId
+                            if (targetId.isNotEmpty() && downloadingVideoId != targetId) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                downloadingVideoId = targetId
+                                downloadProgress = -1f
+                                Toast.makeText(context, "Downloading with metadata...", Toast.LENGTH_SHORT).show()
                                 NativeMusicPlayerEngine.downloadTrackToPublicDownloads(
                                     context = context,
-                                    videoId = playback.videoId,
+                                    videoId = targetId,
                                     title = playback.title,
-                                    artist = playback.artist
-                                ) { _, msg ->
+                                    artist = playback.artist,
+                                    onProgress = { p -> downloadProgress = p }
+                                ) { ok, msg ->
+                                    if (downloadingVideoId == targetId) {
+                                        downloadingVideoId = ""
+                                    }
+                                    if (ok) {
+                                        downloadedVideoId = targetId
+                                    }
                                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                                 }
                             }
                         }
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Download,
-                            contentDescription = "Download",
-                            tint = Color(0xCCFFFFFF),
-                            modifier = Modifier.size(23.dp)
-                        )
+                        when {
+                            isThisDownloading -> {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.size(26.dp)) {
+                                    if (downloadProgress in 0.01f..1f) {
+                                        CircularProgressIndicator(
+                                            progress = { downloadProgress },
+                                            color = Color(0xFFF43F5E),
+                                            trackColor = Color(0x33FFFFFF),
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    } else {
+                                        CircularProgressIndicator(
+                                            color = Color(0xFFF43F5E),
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = "Downloading",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
+                            isThisDownloaded -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Downloaded",
+                                    tint = Color(0xFF34D399),
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = "Download",
+                                    tint = Color(0xCCFFFFFF),
+                                    modifier = Modifier.size(23.dp)
+                                )
+                            }
+                        }
                     }
                 }
 

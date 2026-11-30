@@ -339,7 +339,7 @@ fun NativeSecretLetterScreen(
                                     .padding(12.dp)
                             ) {
                                 Text(
-                                    text = site.passwordHint,
+                                    text = "your day",
                                     color = t.text,
                                     fontSize = 12.5.sp,
                                     textAlign = TextAlign.Center,

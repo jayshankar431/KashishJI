@@ -75,7 +75,7 @@ data class NativeSiteConfig(
     val homeMessage: String = "A private sanctuary crafted for every smile, memory, and quiet moment.",
     val personalMessage: String = "My dearest Kashish, every moment with you is a treasure I hold close to my heart.",
     val lockPhotoUrl: String = "",
-    val passwordHint: String = "Hint: Today's date in MMYYDD format",
+    val passwordHint: String = "your day",
     val entryLockHint: String = "",
     val entryPlaceholder: String = "",
     val entryLockHash: String = "",
@@ -247,6 +247,7 @@ object NativeSiteRepository {
                 val merged = JSONObject()
                 copyFields(baseContent, merged)
                 copyFields(baseSettings, merged)
+                mergeLatestApkMetadataIfNewer(merged)
                 merged.put("lastSyncedAtMs", System.currentTimeMillis())
 
                 editor.putString(KEY_CONFIG_JSON, merged.toString()).apply()
@@ -270,6 +271,37 @@ object NativeSiteRepository {
                     CallAndOverlayHelper.saveCachedPhoneNumber(appCtx, parsedConfig.callPhoneNumber)
                 }
             } catch (_: Exception) {}
+        }
+    }
+
+    private fun mergeLatestApkMetadataIfNewer(merged: JSONObject) {
+        var conn: HttpURLConnection? = null
+        try {
+            val url = URL("https://kashishji.web.app/latest-apk.json?t=${System.currentTimeMillis()}")
+            conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 5000
+                readTimeout = 5000
+                setRequestProperty("Cache-Control", "no-cache")
+            }
+            if (conn.responseCode in 200..299) {
+                val body = conn.inputStream.bufferedReader().use { it.readText() }
+                val json = JSONObject(body)
+                val remoteVersion = json.optString("version", "").trim()
+                val remoteUrl = json.optString("apkUrl", "").trim()
+                val currentLatest = merged.optString("apkLatestVersion", "").trim()
+                if (remoteVersion.isNotBlank() &&
+                    (currentLatest.isBlank() || NativeCloudActions.isRemoteVersionNewer(currentLatest, remoteVersion))
+                ) {
+                    merged.put("apkLatestVersion", remoteVersion)
+                    if (remoteUrl.startsWith("https://", ignoreCase = true)) {
+                        merged.put("apkDownloadUrl", remoteUrl)
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            try { conn?.disconnect() } catch (_: Exception) {}
         }
     }
 
@@ -591,8 +623,8 @@ object NativeSiteRepository {
             lockPhotoUrl = obj.optString("lockPhotoUrl", "").trim(),
             passwordHint = obj.optString(
                 "passwordHint",
-                "Hint: Today's date in MMYYDD format"
-            ).ifBlank { "Hint: Today's date in MMYYDD format" },
+                "your day"
+            ).ifBlank { "your day" },
             entryLockHint = obj.optString("entryLockHint", "").trim(),
             entryPlaceholder = obj.optString("entryPlaceholder", "").trim(),
             entryLockHash = obj.optString("entryLockHash", "").trim(),

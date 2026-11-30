@@ -33,6 +33,7 @@ import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -143,10 +144,53 @@ fun NativeMainShell(
         }
     }
 
-    // Report screen visits to Admin Panel analytics (`settings/stats.lastActiveScreen`)
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        var lastSyncMs = 0L
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastSyncMs >= 15_000L) {
+                    lastSyncMs = now
+                    NativeSiteRepository.refreshFromFirestoreAsync(context)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Report screen visits to Admin Panel analytics (`settings/stats.lastActiveScreen` + `activity` feed)
+    var lastLoggedTab by remember { mutableStateOf("") }
     LaunchedEffect(activeTab, isAdmin) {
         if (!isAdmin) {
             NativeCloudActions.incrementStatAsync(context, "visit_$activeTab")
+        }
+        if (lastLoggedTab != activeTab) {
+            lastLoggedTab = activeTab
+            val sectionLabel = when {
+                activeTab == "home" -> "Home"
+                activeTab == "music" -> "Music Player"
+                activeTab == "rooms" -> "Rooms"
+                activeTab == "games" -> "Games"
+                activeTab == "gallery" -> "Gallery"
+                activeTab == "secret-letter" -> "Secret Letter"
+                activeTab == "cute-pic" -> "Cute Pic"
+                activeTab == "name-game" -> "Name Meaning"
+                activeTab == "theme" -> "Theme"
+                activeTab.startsWith("custom_tab_") -> {
+                    val tabId = activeTab.removePrefix("custom_tab_")
+                    site.customTabs.firstOrNull { it.id == tabId }?.label ?: "Custom Tab"
+                }
+                else -> activeTab
+            }
+            NativeCloudActions.logActivityAsync(
+                context,
+                "Opened $sectionLabel section ✨",
+                "section"
+            )
         }
     }
 
