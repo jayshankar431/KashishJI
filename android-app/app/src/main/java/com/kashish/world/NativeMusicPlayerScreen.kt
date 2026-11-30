@@ -56,6 +56,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
@@ -223,6 +225,12 @@ object NativeMusicSession {
 
     private val _queue = MutableStateFlow<List<NativeSongItem>>(emptyList())
     val queue: StateFlow<List<NativeSongItem>> = _queue.asStateFlow()
+
+    private val _upNextRecommendations = MutableStateFlow<List<NativeSongItem>>(emptyList())
+    val upNextRecommendations: StateFlow<List<NativeSongItem>> = _upNextRecommendations.asStateFlow()
+
+    private val _upNextFilter = MutableStateFlow("All")
+    val upNextFilter: StateFlow<String> = _upNextFilter.asStateFlow()
 
     private val _quickPicks = MutableStateFlow<List<NativeSongItem>>(emptyList())
     val quickPicks: StateFlow<List<NativeSongItem>> = _quickPicks.asStateFlow()
@@ -429,9 +437,13 @@ object NativeMusicSession {
                     context = appCtx,
                     videoId = song.videoId,
                     title = song.title,
-                    artist = song.artist
+                    artist = song.artist,
+                    moodFilter = _upNextFilter.value
                 )
                 val relatedSongs = parseNativeSongsJson(rawRelated)
+                if (relatedSongs.isNotEmpty()) {
+                    _upNextRecommendations.value = relatedSongs
+                }
                 if (relatedSongs.isNotEmpty() &&
                     NativeMusicPlayerEngine.playbackStateFlow.value.videoId == song.videoId
                 ) {
@@ -546,9 +558,78 @@ object NativeMusicSession {
         }
     }
 
+    fun addToQueue(song: NativeSongItem) {
+        val current = _queue.value
+        if (current.none { it.videoId == song.videoId }) {
+            _queue.value = current + song
+        }
+    }
+
+    fun playNext(song: NativeSongItem) {
+        val current = _queue.value
+        val activeId = NativeMusicPlayerEngine.playbackStateFlow.value.videoId
+        val activeIdx = current.indexOfFirst { it.videoId == activeId }
+        val withoutSong = current.filter { it.videoId != song.videoId }
+        if (activeIdx >= 0) {
+            val list = withoutSong.toMutableList()
+            val targetIdx = (activeIdx + 1).coerceAtMost(list.size)
+            list.add(targetIdx, song)
+            _queue.value = list
+        } else {
+            _queue.value = listOf(song) + withoutSong
+        }
+    }
+
+    fun removeFromQueue(song: NativeSongItem) {
+        val current = _queue.value
+        _queue.value = current.filter { it.videoId != song.videoId }
+    }
+
+    fun clearQueueExceptCurrent() {
+        val current = _queue.value
+        val activeId = NativeMusicPlayerEngine.playbackStateFlow.value.videoId
+        val activeSong = current.firstOrNull { it.videoId == activeId } ?: currentActiveSong
+        if (activeSong != null) {
+            _queue.value = listOf(activeSong)
+        }
+    }
+
+    fun startQuickPicksRadio(context: Context) {
+        val picks = _quickPicks.value
+        if (picks.isNotEmpty()) {
+            playSong(context, picks.first(), picks)
+        }
+    }
+
+    fun setFilterAndReloadUpNext(context: Context, filter: String) {
+        val song = currentActiveSong ?: return
+        val appCtx = context.applicationContext
+        _upNextFilter.value = filter
+        relatedQueueJob?.cancel()
+        relatedQueueJob = sessionScope.launch {
+            _isUpNextLoading.value = true
+            try {
+                val rawRelated = NativeMediaDataService.fetchRelatedUpNextSongsSync(
+                    context = appCtx,
+                    videoId = song.videoId,
+                    title = song.title,
+                    artist = song.artist,
+                    moodFilter = filter
+                )
+                val relatedSongs = parseNativeSongsJson(rawRelated)
+                if (relatedSongs.isNotEmpty()) {
+                    _upNextRecommendations.value = relatedSongs
+                }
+            } catch (_: Exception) {
+            } finally {
+                _isUpNextLoading.value = false
+            }
+        }
+    }
+
     /**
      * Loads 36 deduplicated Quick Picks related to the last 5 played tracks (or active mood),
-     * guarded by `attemptedQuickPickKeys` so it NEVER loops infinitely even if offline.
+     * pulling YouTube Music's official Automix Radio recommendations for authentic similarity.
      */
     fun ensureQuickPicksLoaded(
         context: Context,
@@ -575,46 +656,102 @@ object NativeMusicSession {
         sessionScope.launch {
             _isQuickPicksLoading.value = true
             try {
-                val queries = mutableListOf<String>()
-                if (mood == "All" && last5.isNotEmpty()) {
-                    _quickPicksSeedLabel.value = "Based on your last ${last5.size} played songs"
-                    last5.forEach { track ->
-                        val primaryArtist = track.artist.split(",", "&").firstOrNull()?.trim().orEmpty()
-                        val seedQuery = if (primaryArtist.isNotBlank() && !primaryArtist.equals("Music Artist", true)) {
-                            "${track.title} $primaryArtist similar songs"
-                        } else {
-                            "${track.title} similar romantic songs"
-                        }
-                        queries.add(seedQuery)
-                    }
-                    queries.add("Bollywood trending romantic hits Hindi songs")
-                } else {
-                    val moodQuery = MELODIES_MOODS.firstOrNull { it.first == mood }?.second
-                        ?: "Bollywood romantic hits Hindi songs"
-                    _quickPicksSeedLabel.value = if (mood == "All") "Handpicked romantic melodies" else "$mood vibe picks"
-                    queries.add(moodQuery)
-                    queries.add("$moodQuery top songs")
-                }
-
                 val collected = LinkedHashMap<String, NativeSongItem>()
                 val recentIds = last5.map { it.videoId }.toSet()
 
-                for (q in queries) {
-                    if (collected.size >= QUICK_PICKS_TARGET_COUNT) break
-                    val rawJson = NativeMediaDataService.searchYouTubeMusicSongsSync(appCtx, q)
-                    val parsed = parseNativeSongsJson(rawJson)
+                if (mood == "All" && last5.isNotEmpty()) {
+                    val firstTrack = last5.first()
+                    _quickPicksSeedLabel.value = "Similar to ${firstTrack.title}"
+                    // 1. YouTube Music Automix Radio recommendations for top recent songs
+                    for (track in last5.take(3)) {
+                        if (collected.size >= QUICK_PICKS_TARGET_COUNT) break
+                        try {
+                            val rawAutomix = NativeMediaDataService.fetchRelatedUpNextSongsSync(
+                                context = appCtx,
+                                videoId = track.videoId,
+                                title = track.title,
+                                artist = track.artist
+                            )
+                            val automixSongs = parseNativeSongsJson(rawAutomix)
+                            for (song in automixSongs) {
+                                if (song.videoId.length == 11 &&
+                                    !collected.containsKey(song.videoId) &&
+                                    !recentIds.contains(song.videoId)
+                                ) {
+                                    collected[song.videoId] = song
+                                    if (collected.size >= QUICK_PICKS_TARGET_COUNT) break
+                                }
+                            }
+                        } catch (_: Exception) {}
+                    }
+                } else if (mood != "All") {
+                    val moodQuery = MELODIES_MOODS.firstOrNull { it.first == mood }?.second
+                        ?: "Bollywood romantic hits Hindi songs"
+                    _quickPicksSeedLabel.value = "$mood vibe recommendations"
+                    val rawSearch = NativeMediaDataService.searchYouTubeMusicSongsSync(appCtx, moodQuery)
+                    val parsed = parseNativeSongsJson(rawSearch)
                     for (song in parsed) {
-                        if (song.videoId.length == 11 &&
-                            !collected.containsKey(song.videoId) &&
-                            (!recentIds.contains(song.videoId) || collected.size >= 24)
-                        ) {
+                        if (song.videoId.length == 11 && !collected.containsKey(song.videoId)) {
                             collected[song.videoId] = song
-                            if (collected.size >= QUICK_PICKS_TARGET_COUNT) break
+                        }
+                    }
+                    parsed.firstOrNull()?.let { topMoodSong ->
+                        try {
+                            val automix = NativeMediaDataService.fetchRelatedUpNextSongsSync(
+                                context = appCtx,
+                                videoId = topMoodSong.videoId,
+                                title = topMoodSong.title,
+                                artist = topMoodSong.artist,
+                                moodFilter = mood
+                            )
+                            for (s in parseNativeSongsJson(automix)) {
+                                if (!collected.containsKey(s.videoId)) {
+                                    collected[s.videoId] = s
+                                    if (collected.size >= QUICK_PICKS_TARGET_COUNT) break
+                                }
+                            }
+                        } catch (_: Exception) {}
+                    }
+                } else {
+                    _quickPicksSeedLabel.value = "Personalized for you"
+                }
+
+                // 2. Supplement if fewer than target count
+                if (collected.size < QUICK_PICKS_TARGET_COUNT) {
+                    val queries = mutableListOf<String>()
+                    if (mood == "All" && last5.isNotEmpty()) {
+                        last5.take(2).forEach { t ->
+                            val art = t.artist.split(",", "&").firstOrNull()?.trim().orEmpty()
+                            if (art.isNotBlank() && !art.equals("Music Artist", true)) {
+                                queries.add("${t.title} $art similar songs")
+                            }
+                        }
+                        queries.add("Bollywood trending romantic hits Hindi songs")
+                    } else if (mood != "All") {
+                        val moodQuery = MELODIES_MOODS.firstOrNull { it.first == mood }?.second
+                            ?: "Bollywood romantic hits Hindi songs"
+                        queries.add("$moodQuery top songs")
+                    } else {
+                        queries.add("Bollywood trending romantic hits Hindi songs")
+                        queries.add("Top romantic love songs Hindi Arijit Singh")
+                    }
+
+                    for (q in queries) {
+                        if (collected.size >= QUICK_PICKS_TARGET_COUNT) break
+                        val rawJson = NativeMediaDataService.searchYouTubeMusicSongsSync(appCtx, q)
+                        for (song in parseNativeSongsJson(rawJson)) {
+                            if (song.videoId.length == 11 &&
+                                !collected.containsKey(song.videoId) &&
+                                (!recentIds.contains(song.videoId) || collected.size >= 24)
+                            ) {
+                                collected[song.videoId] = song
+                                if (collected.size >= QUICK_PICKS_TARGET_COUNT) break
+                            }
                         }
                     }
                 }
 
-                // Backfill with fallback pool if fewer than 36 results returned
+                // 3. Fallback backfill
                 if (collected.size < QUICK_PICKS_TARGET_COUNT) {
                     val fallbackJson = NativeMediaDataService.searchYouTubeMusicSongsSync(
                         appCtx,
@@ -1049,7 +1186,7 @@ fun NativeMusicPlayerScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1065,12 +1202,35 @@ fun NativeMusicPlayerScreen(
                             fontSize = 11.5.sp
                         )
                     }
-                    Text(
-                        text = if (quickPicks.isNotEmpty()) "${quickPicks.size} tracks" else "",
-                        color = t.ytmAccent,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    if (quickPicks.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(t.ytmSurfaceElevated)
+                                .border(1.dp, t.ytmBorder, RoundedCornerShape(999.dp))
+                                .kashishLiquidPress(pressedScale = 0.94f) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    NativeMusicSession.startQuickPicksRadio(context)
+                                    onOpenNowPlaying()
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.PlayArrow,
+                                contentDescription = "Start Radio",
+                                tint = t.ytmAccent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Start Radio",
+                                color = t.ytmText,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
 
@@ -2189,6 +2349,9 @@ fun NativeUnifiedMusicPlayerSheet(
     val t = LocalKashishTheme.current
     val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
     val queue by NativeMusicSession.queue.collectAsStateWithLifecycle()
+    val upNextRecs by NativeMusicSession.upNextRecommendations.collectAsStateWithLifecycle()
+    val upNextFilter by NativeMusicSession.upNextFilter.collectAsStateWithLifecycle()
+    val isUpNextLoading by NativeMusicSession.isUpNextLoading.collectAsStateWithLifecycle()
     val eqState by NativeMusicSession.eqState.collectAsStateWithLifecycle()
     val shuffleEnabled by NativeMusicSession.shuffleEnabled.collectAsStateWithLifecycle()
     val repeatMode by NativeMusicSession.repeatMode.collectAsStateWithLifecycle()
@@ -3122,7 +3285,7 @@ fun NativeUnifiedMusicPlayerSheet(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -3133,12 +3296,68 @@ fun NativeUnifiedMusicPlayerSheet(
                         fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = "Swipe down for Player",
-                        color = Color(0x88FFFFFF),
-                        fontSize = 11.5.sp
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (queue.size > 1) {
+                            Text(
+                                text = "Clear",
+                                color = Color(0xFFFF6B81),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        NativeMusicSession.clearQueueExceptCurrent()
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        Text(
+                            text = "Swipe down for Player",
+                            color = Color(0x88FFFFFF),
+                            fontSize = 11.5.sp
+                        )
+                    }
                 }
+
+                // YouTube Music Filter Chips Row (All, Familiar, Discover, Romantic, Chill, Party, Lo-Fi)
+                val upNextFilterChips = listOf("All", "Familiar", "Discover", "Romantic", "Chill", "Party", "Lo-Fi")
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(upNextFilterChips) { chip ->
+                        val active = upNextFilter == chip
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (active) Color(0xFFF43F5E) else Color(0x22FFFFFF))
+                                .border(
+                                    1.dp,
+                                    if (active) Color(0xFFF43F5E) else Color(0x28FFFFFF),
+                                    RoundedCornerShape(999.dp)
+                                )
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    NativeMusicSession.setFilterAndReloadUpNext(context, chip)
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = chip,
+                                color = if (active) Color.White else Color(0xDDFFFFFF),
+                                fontSize = 12.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
                 val upNextListState = rememberLazyListState()
                 val upNextNestedScroll = remember(upNextListState) {
                     object : NestedScrollConnection {
@@ -3172,6 +3391,12 @@ fun NativeUnifiedMusicPlayerSheet(
                         }
                     }
                 }
+
+                val currentQueueIds = remember(queue) { queue.map { it.videoId }.toSet() }
+                val recommendedCandidates = remember(upNextRecs, currentQueueIds) {
+                    upNextRecs.filter { !currentQueueIds.contains(it.videoId) }
+                }
+
                 LazyColumn(
                     state = upNextListState,
                     modifier = Modifier
@@ -3179,6 +3404,7 @@ fun NativeUnifiedMusicPlayerSheet(
                         .nestedScroll(upNextNestedScroll),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // Active queue items
                     items(queue, key = { "q_${it.videoId}" }) { item ->
                         val active = item.videoId == playback.videoId
                         Row(
@@ -3189,7 +3415,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                 .clickable {
                                     NativeMusicSession.playSong(context, item, queue)
                                 }
-                                .padding(10.dp),
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             AsyncImage(
@@ -3202,21 +3428,152 @@ fun NativeUnifiedMusicPlayerSheet(
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        color = if (active) Color(0xFFF9A8D4) else Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    if (active) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Equalizer,
+                                            contentDescription = "Playing",
+                                            tint = Color(0xFFF43F5E),
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = item.title,
-                                    color = if (active) Color(0xFFF9A8D4) else Color.White,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = item.artist,
-                                    color = Color(0x99FFFFFF),
+                                    text = if (active) "Playing Now • ${item.artist}" else item.artist,
+                                    color = if (active) Color(0xFFFBCFE8) else Color(0x99FFFFFF),
                                     fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
+                            }
+                            if (!active) {
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        NativeMusicSession.removeFromQueue(item)
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Remove",
+                                        tint = Color(0x77FFFFFF),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // YouTube Music Recommendations Section (Autoplay & Similar tracks)
+                    if (recommendedCandidates.isNotEmpty() || isUpNextLoading) {
+                        item(key = "upnext_rec_section_header") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp, bottom = 4.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = Color(0xFFF43F5E),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = "Similar songs & Autoplay",
+                                        color = Color.White,
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                if (isUpNextLoading) {
+                                    CircularProgressIndicator(
+                                        color = Color(0xFFF43F5E),
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                } else {
+                                    Text(
+                                        text = "${recommendedCandidates.size} recommendations",
+                                        color = Color(0x88FFFFFF),
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                            }
+                        }
+
+                        items(recommendedCandidates, key = { "rec_${it.videoId}" }) { rec ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Color(0x12FFFFFF))
+                                    .clickable {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        NativeMusicSession.playSong(context, rec, queue)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AsyncImage(
+                                    model = rec.thumbnail,
+                                    contentDescription = rec.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = rec.title,
+                                        color = Color.White,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = rec.artist,
+                                        color = Color(0x99FFFFFF),
+                                        fontSize = 11.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        NativeMusicSession.addToQueue(rec)
+                                        Toast.makeText(context, "Added to Up Next ✨", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "Add to Up Next",
+                                        tint = Color(0xFFF9A8D4),
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                         }
                     }

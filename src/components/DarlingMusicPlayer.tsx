@@ -7447,6 +7447,37 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                           onMoveQueueItem={handleMoveQueueItem}
                           onRemoveFromQueue={handleRemoveFromQueue}
                         />
+
+                        {/* YouTube Music Autoplay Similar Tracks in Up Next */}
+                        {relatedTracks.filter((t) => !activeQueueList.some((q) => q.videoId === t.videoId)).length > 0 && (
+                          <div className="pt-3 border-t" style={{ borderColor: 'var(--ytm-border)' }}>
+                            <div className="py-2 flex items-center justify-between text-xs font-bold" style={{ color: 'var(--ytm-text)' }}>
+                              <div className="flex items-center gap-1.5">
+                                <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--ytm-accent)' }} />
+                                <span>Similar songs & Autoplay</span>
+                              </div>
+                              <span className="text-[11px] font-normal" style={{ color: 'var(--ytm-text-muted)' }}>
+                                {relatedTracks.filter((t) => !activeQueueList.some((q) => q.videoId === t.videoId)).length} suggestions
+                              </span>
+                            </div>
+                            <MemoSongList
+                              tracks={relatedTracks.filter((t) => !activeQueueList.some((q) => q.videoId === t.videoId))}
+                              queueLabel="AUTOPLAY_RECOMMENDED"
+                              currentTrackId={displayTrack.videoId}
+                              isPlaying={isPlaying}
+                              favoriteIds={favoriteIds}
+                              showQueueControls={false}
+                              onPreCue={handlePreCueTrack}
+                              onSelect={handleSelectTrack}
+                              onToggleFavorite={handleToggleFavorite}
+                              onOpenPlaylistModal={handleOpenPlaylistModal}
+                              onAddToQueue={handleAddTrackToQueue}
+                              onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                              onMoveQueueItem={handleMoveQueueItem}
+                              onRemoveFromQueue={handleRemoveFromQueue}
+                            />
+                          </div>
+                        )}
                       </div>
                     </div>
                   )}

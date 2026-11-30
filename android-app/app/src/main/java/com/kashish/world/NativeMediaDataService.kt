@@ -163,12 +163,14 @@ object NativeMediaDataService {
         context: Context,
         videoId: String,
         title: String,
-        artist: String
+        artist: String,
+        moodFilter: String = "All"
     ): String {
         val cleanId = videoId.trim()
         val cleanTitle = sanitizeSongTitle(title)
         val primaryArtist = sanitizeArtist(artist.split(",", "&", "/").firstOrNull()?.trim() ?: "")
-        val cacheKey = "upnext::${cleanId}::${cleanTitle.lowercase()}::${primaryArtist.lowercase()}"
+        val cleanMood = moodFilter.trim().ifBlank { "All" }
+        val cacheKey = "upnext::${cleanId}::${cleanTitle.lowercase()}::${primaryArtist.lowercase()}::${cleanMood.lowercase()}"
 
         readDiskOrMemCache(context, "ytm_upnext", cacheKey, SEARCH_TTL_MS)?.let { cached ->
             return cached
@@ -326,16 +328,26 @@ object NativeMediaDataService {
         val regionalPattern = Regex("\\b(tamil|telugu|malayalam|kannada|bhojpuri|bengali|marathi|gujarati|odia|assamese)\\b", RegexOption.IGNORE_CASE)
         val seedHasRegional = regionalPattern.containsMatchIn(seedCombined)
 
-        val genreMoodTag = when {
-            isPunjabiSeed -> "Punjabi hit"
-            isSufiSeed -> "Sufi soulful"
-            isIndieAcousticSeed -> "Indie acoustic Hindi"
-            isSadSeed -> "Sad emotional Hindi"
-            isLofiSeed -> "Lo-Fi chill Hindi"
-            else -> "Romantic Bollywood melody"
+        val genreMoodTag = when (cleanMood.lowercase()) {
+            "romantic" -> "Romantic Bollywood melody"
+            "chill", "relax" -> "Calm peaceful acoustic Hindi"
+            "party" -> "Upbeat party dance Bollywood"
+            "lo-fi", "lofi" -> "Lo-Fi chill Hindi"
+            "sad" -> "Sad emotional Hindi heartbreak"
+            "punjabi" -> "Punjabi trending hits"
+            "discover" -> "Indie fresh Hindi acoustic"
+            "familiar" -> "Evergreen classic Bollywood hits"
+            else -> when {
+                isPunjabiSeed -> "Punjabi hit"
+                isSufiSeed -> "Sufi soulful"
+                isIndieAcousticSeed -> "Indie acoustic Hindi"
+                isSadSeed -> "Sad emotional Hindi"
+                isLofiSeed -> "Lo-Fi chill Hindi"
+                else -> "Romantic Bollywood melody"
+            }
         }
 
-        if (results.length() < 16) {
+        if (results.length() < 16 || cleanMood != "All") {
             val queries = mutableListOf<String>()
             val hasRealArtist = primaryArtist.isNotEmpty() &&
                 !primaryArtist.equals("Music Artist", true) &&
