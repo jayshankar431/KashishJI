@@ -91,6 +91,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,6 +101,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -108,10 +110,12 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -121,13 +125,13 @@ import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -1989,9 +1993,7 @@ fun NativeMiniPlayerBar(
             .graphicsLayer {
                 val y = dragOffsetPx.value.coerceAtLeast(0f)
                 translationY = y
-                val dragProgress = (y / maxSlidePx).coerceIn(0f, 1f)
-                val easedFadeProgress = FastOutSlowInEasing.transform(dragProgress)
-                alpha = (1f - easedFadeProgress * 0.72f).coerceIn(0.25f, 1f)
+                alpha = (1f - (y / maxSlidePx) * 0.72f).coerceIn(0.25f, 1f)
             }
             .clip(RoundedCornerShape(18.dp))
             .background(t.ytmSheetBg)
@@ -2006,7 +2008,7 @@ fun NativeMiniPlayerBar(
                         change.consume()
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                         val next = (dragOffsetPx.value + dragAmount).coerceIn(0f, maxSlidePx)
-                        scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetPx.snapTo(next) }
+                        scope.launch { dragOffsetPx.snapTo(next) }
                     },
                     onDragEnd = {
                         val vy = velocityTracker.calculateVelocity().y
@@ -2018,7 +2020,7 @@ fun NativeMiniPlayerBar(
                             scope.launch {
                                 dragOffsetPx.animateTo(
                                     0f,
-                                    spring(dampingRatio = 0.9f, stiffness = 500f)
+                                    tween(durationMillis = 120)
                                 )
                             }
                         }
@@ -2027,7 +2029,7 @@ fun NativeMiniPlayerBar(
                         scope.launch {
                                 dragOffsetPx.animateTo(
                                     0f,
-                                    spring(dampingRatio = 0.9f, stiffness = 500f)
+                                    tween(durationMillis = 120)
                                 )
                             }
                     }
@@ -2195,7 +2197,16 @@ fun NativeFullNowPlayingSheet(
     val sheetScope = rememberCoroutineScope()
     val sheetDismissThresholdPx = remember(density) { with(density) { 96.dp.toPx() } }
     val upNextThresholdPx = remember(density) { with(density) { 60.dp.toPx() } }
-    val sheetMaxDragPx = remember(density) { with(density) { 520.dp.toPx() } }
+    val configuration = LocalConfiguration.current
+    // Distance from the expanded sheet's center to the mini-player dock's center.
+    // This lets the full sheet physically shrink into the dock instead of simply disappearing.
+    val sheetMaxDragPx = remember(density, configuration.screenHeightDp) {
+        with(density) {
+            val screenHeightPx = configuration.screenHeightDp.dp.toPx()
+            val miniDockCenterOffsetPx = 120.dp.toPx()
+            (screenHeightPx / 2f - miniDockCenterOffsetPx).coerceAtLeast(180.dp.toPx())
+        }
+    }
     val sheetDragOffsetPx = remember { Animatable(sheetMaxDragPx) }
 
     LaunchedEffect(Unit) {
@@ -2208,7 +2219,7 @@ fun NativeFullNowPlayingSheet(
     fun dismissAnimated() {
         sheetScope.launch {
             sheetDragOffsetPx.animateTo(
-                targetValue = sheetMaxDragPx * 1.4f,
+                targetValue = sheetMaxDragPx,
                 animationSpec = spring(dampingRatio = 0.92f, stiffness = 360f)
             )
             onDismiss()
@@ -2224,7 +2235,7 @@ fun NativeFullNowPlayingSheet(
                 velocityTracker.addPosition(change.uptimeMillis, change.position)
                 val minDrag = if (activeBottomTab == "player") -upNextThresholdPx * 1.5f else 0f
                 val next = (sheetDragOffsetPx.value + dragAmount).coerceIn(minDrag, sheetMaxDragPx)
-                sheetScope.launch(start = CoroutineStart.UNDISPATCHED) { sheetDragOffsetPx.snapTo(next) }
+                sheetScope.launch { sheetDragOffsetPx.snapTo(next) }
             },
             onDragEnd = {
                 val vy = velocityTracker.calculateVelocity().y
@@ -2278,7 +2289,18 @@ fun NativeFullNowPlayingSheet(
         val baseModifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                translationY = sheetDragOffsetPx.value.coerceAtLeast(0f)
+                val collapseProgress = if (activeBottomTab == "player") {
+                    (sheetDragOffsetPx.value / sheetMaxDragPx).coerceIn(0f, 1f)
+                } else {
+                    0f
+                }
+                val miniScaleY = (64.dp.toPx() / size.height).coerceIn(0.08f, 0.18f)
+                translationY = collapseProgress * sheetMaxDragPx
+                scaleX = 1f - (collapseProgress * 0.05f)
+                scaleY = 1f - (collapseProgress * (1f - miniScaleY))
+                transformOrigin = TransformOrigin.Center
+                shape = RoundedCornerShape((18f * collapseProgress).dp)
+                clip = true
             }
             .drawWithCache {
                 val baseGrad = Brush.verticalGradient(
@@ -2298,8 +2320,25 @@ fun NativeFullNowPlayingSheet(
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 10.dp)
 
+        val sheetContentModifier =
+            (if (activeBottomTab == "player") attachVerticalSheetGesture(baseModifier) else baseModifier)
+                .graphicsLayer {
+                    val collapseProgress = if (activeBottomTab == "player") {
+                        (sheetDragOffsetPx.value / sheetMaxDragPx).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    alpha = 1f - collapseProgress
+                }
+
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            // The dock remains visible underneath during the shared-surface morph.
+            dialogWindow?.setDimAmount(0f)
+        }
+
         Column(
-            modifier = if (activeBottomTab == "player") attachVerticalSheetGesture(baseModifier) else baseModifier
+            modifier = sheetContentModifier
         ) {
             // Top Sheet Grab Handle + Header (always supports swipe down even inside Up Next without conflicting with LazyColumn!)
             Column(
@@ -2405,7 +2444,7 @@ fun NativeFullNowPlayingSheet(
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
                                     val nextX = (artworkDragX.value + dragAmount).coerceIn(-220f, 220f)
-                                    sheetScope.launch(start = CoroutineStart.UNDISPATCHED) { artworkDragX.snapTo(nextX) }
+                                    sheetScope.launch { artworkDragX.snapTo(nextX) }
                                 },
                                 onDragEnd = {
                                     val curX = artworkDragX.value
