@@ -21,6 +21,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -2195,7 +2196,8 @@ fun NativeUnifiedMusicPlayerSheet(
     val sleepAtEnd by NativeMusicSession.sleepAtEndOfTrack.collectAsStateWithLifecycle()
     val dao = remember(context) { NativeAppDatabase.getInstance(context).dao() }
     val favorites by dao.observeFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
-    val isFav = favorites.any { it.videoId == playback.videoId }
+    val favoriteIdsSet = remember(favorites) { favorites.map { it.videoId }.toSet() }
+    val isFav = favoriteIdsSet.contains(playback.videoId)
 
     var activeBottomTab by remember { mutableStateOf("player") } // "player" | "upnext"
     var showArtworkLyrics by remember(playback.videoId) { mutableStateOf(false) }
@@ -2234,44 +2236,57 @@ fun NativeUnifiedMusicPlayerSheet(
 
     val density = LocalDensity.current
     val sheetScope = rememberCoroutineScope()
-    val miniDismissThresholdPx = remember(density) { with(density) { 24.dp.toPx() } }
+    val miniDismissThresholdPx = remember(density) { with(density) { 22.dp.toPx() } }
     val maxMiniSlidePx = remember(density) { with(density) { 88.dp.toPx() } }
-    val upNextThresholdPx = remember(density) { with(density) { 32.dp.toPx() } }
-    val quickCollapseDragPx = remember(density) { with(density) { 34.dp.toPx() } }
-    val quickExpandDragPx = remember(density) { with(density) { 26.dp.toPx() } }
+    val upNextThresholdPx = remember(density) { with(density) { 28.dp.toPx() } }
+    val quickCollapseDragPx = remember(density) { with(density) { 26.dp.toPx() } }
+    val quickExpandDragPx = remember(density) { with(density) { 22.dp.toPx() } }
 
     val miniDismissOffsetPx = remember(playback.videoId) { Animatable(0f) }
     val upNextPullOffsetPx = remember { Animatable(0f) }
+    var internalDrivenTarget by remember { mutableStateOf<Boolean?>(null) }
 
     LaunchedEffect(isExpanded) {
         if (!isExpanded) {
             activeBottomTab = "player"
         }
+        // Do not cancel an already-running velocity-carrying gesture spring initiated by collapseToMiniPlayer / expandToFullPlayer
+        if (internalDrivenTarget == isExpanded) {
+            internalDrivenTarget = null
+            return@LaunchedEffect
+        }
+        internalDrivenTarget = null
         expandFraction.animateTo(
             targetValue = if (isExpanded) 1f else 0f,
-            animationSpec = spring(dampingRatio = 1f, stiffness = 780f)
+            animationSpec = KashishMotion.LivingFlowSheetSpring
         )
     }
 
     fun collapseToMiniPlayer(initialVelocity: Float = 0f) {
         activeBottomTab = "player"
-        onExpandChange(false)
+        if (isExpanded) {
+            internalDrivenTarget = false
+            onExpandChange(false)
+        }
         sheetScope.launch {
             expandFraction.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(dampingRatio = 1f, stiffness = 780f),
+                animationSpec = KashishMotion.LivingFlowSheetSpring,
                 initialVelocity = initialVelocity
             )
         }
     }
 
     fun expandToFullPlayer(initialVelocity: Float = 0f) {
-        onExpandChange(true)
+        if (!isExpanded) {
+            internalDrivenTarget = true
+            onExpandChange(true)
+        }
         sheetScope.launch {
             miniDismissOffsetPx.snapTo(0f)
             expandFraction.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(dampingRatio = 1f, stiffness = 780f),
+                animationSpec = KashishMotion.LivingFlowSheetSpring,
                 initialVelocity = initialVelocity
             )
         }
@@ -2291,12 +2306,12 @@ fun NativeUnifiedMusicPlayerSheet(
         visible = playback.videoId.isNotEmpty(),
         enter = slideInVertically(
             initialOffsetY = { it / 3 },
-            animationSpec = spring(dampingRatio = 0.95f, stiffness = 680f)
-        ) + fadeIn(tween(140)),
+            animationSpec = KashishMotion.LivingFlowSheetSpring
+        ) + fadeIn(tween(135)),
         exit = slideOutVertically(
             targetOffsetY = { it / 3 },
-            animationSpec = tween(130)
-        ) + fadeOut(tween(110))
+            animationSpec = tween(120)
+        ) + fadeOut(tween(105))
     ) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val fullWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
@@ -2308,137 +2323,153 @@ fun NativeUnifiedMusicPlayerSheet(
             val miniSidePadPx = with(density) { 10.dp.toPx() }
             val travelPx = miniTopPx.coerceAtLeast(1f)
 
-            fun attachVerticalSheetGesture(mod: Modifier): Modifier = mod.pointerInput(activeBottomTab, playback.videoId, travelPx) {
-                val velocityTracker = VelocityTracker()
-                var dragMode = 0 // 0 = undecided, 1 = morph (expand/collapse), 2 = mini dismiss, 3 = upnext pull
-                var totalDragDy = 0f
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        velocityTracker.resetTracking()
-                        dragMode = 0
-                        totalDragDy = 0f
-                    },
-                    onVerticalDrag = { change, dragAmount ->
-                        change.consume()
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        totalDragDy += dragAmount
-                        val curP = expandFraction.value
-                        if (dragMode == 0) {
-                            dragMode = when {
-                                curP >= 0.95f && activeBottomTab == "upnext" -> 3
-                                curP >= 0.98f && activeBottomTab == "player" && dragAmount < 0f && upNextPullOffsetPx.value <= 0f -> 3
-                                curP <= 0.02f && dragAmount > 0f && miniDismissOffsetPx.value >= 0f -> 2
-                                else -> 1
+            val sharedVelocityTracker = remember { VelocityTracker() }
+            var sharedDragMode by remember { mutableIntStateOf(0) } // 0 = undecided, 1 = morph, 2 = mini dismiss, 3 = upnext pull
+            var sharedTotalDragDy by remember { mutableFloatStateOf(0f) }
+            var sharedDragStartFraction by remember { mutableFloatStateOf(0f) }
+
+            fun beginSheetVerticalDrag() {
+                sharedVelocityTracker.resetTracking()
+                sharedDragMode = 0
+                sharedTotalDragDy = 0f
+                sharedDragStartFraction = expandFraction.value
+            }
+
+            fun stepSheetVerticalDrag(uptimeMillis: Long, position: Offset, dragAmount: Float) {
+                sharedVelocityTracker.addPosition(uptimeMillis, position)
+                sharedTotalDragDy += dragAmount
+                val curP = expandFraction.value
+                if (sharedDragMode == 0) {
+                    sharedDragMode = when {
+                        curP >= 0.95f && activeBottomTab == "upnext" -> 3
+                        curP >= 0.98f && activeBottomTab == "player" && dragAmount < 0f && upNextPullOffsetPx.value <= 0f -> 3
+                        curP <= 0.02f && dragAmount > 0f && miniDismissOffsetPx.value >= 0f -> 2
+                        else -> 1
+                    }
+                }
+                when (sharedDragMode) {
+                    1 -> {
+                        val deltaP = (-dragAmount * 1.55f) / travelPx
+                        val nextP = (expandFraction.value + deltaP).coerceIn(0f, 1f)
+                        sheetScope.launch {
+                            if (miniDismissOffsetPx.value != 0f) {
+                                miniDismissOffsetPx.snapTo(0f)
                             }
+                            expandFraction.snapTo(nextP)
                         }
-                        when (dragMode) {
-                            1 -> {
-                                val deltaP = (-dragAmount * 1.45f) / travelPx
-                                val nextP = (expandFraction.value + deltaP).coerceIn(0f, 1f)
-                                sheetScope.launch {
-                                    miniDismissOffsetPx.snapTo(0f)
-                                    expandFraction.snapTo(nextP)
-                                }
+                    }
+                    2 -> {
+                        val rawNext = miniDismissOffsetPx.value + dragAmount
+                        if (rawNext < 0f) {
+                            sharedDragMode = 1
+                            val nextP = ((-rawNext * 1.55f) / travelPx).coerceIn(0f, 1f)
+                            sheetScope.launch {
+                                miniDismissOffsetPx.snapTo(0f)
+                                expandFraction.snapTo(nextP)
                             }
-                            2 -> {
-                                val rawNext = miniDismissOffsetPx.value + dragAmount
-                                if (rawNext < 0f) {
-                                    dragMode = 1
-                                    val nextP = ((-rawNext * 1.45f) / travelPx).coerceIn(0f, 1f)
-                                    sheetScope.launch {
-                                        miniDismissOffsetPx.snapTo(0f)
-                                        expandFraction.snapTo(nextP)
-                                    }
-                                } else {
-                                    val clamped = rawNext.coerceIn(0f, maxMiniSlidePx)
-                                    sheetScope.launch { miniDismissOffsetPx.snapTo(clamped) }
-                                }
-                            }
-                            3 -> {
-                                val minPull = if (activeBottomTab == "player") -upNextThresholdPx * 1.5f else 0f
-                                val maxPull = if (activeBottomTab == "upnext") upNextThresholdPx * 1.8f else 0f
-                                val rawPull = upNextPullOffsetPx.value + dragAmount
-                                if (activeBottomTab == "player" && rawPull > 0f) {
-                                    dragMode = 1
-                                    val nextP = (1f - ((rawPull * 1.45f) / travelPx)).coerceIn(0f, 1f)
-                                    sheetScope.launch {
-                                        upNextPullOffsetPx.snapTo(0f)
-                                        expandFraction.snapTo(nextP)
-                                    }
-                                } else {
-                                    sheetScope.launch {
-                                        upNextPullOffsetPx.snapTo(rawPull.coerceIn(minPull, maxPull))
-                                    }
-                                }
-                            }
-                        }
-                    },
-                    onDragEnd = {
-                        val vy = velocityTracker.calculateVelocity().y
-                        when (dragMode) {
-                            1 -> {
-                                val curP = expandFraction.value
-                                val vProgress = (-vy * 1.25f) / travelPx
-                                val shouldExpand = if (isExpanded) {
-                                    // Short downward swipe (34dp) or light downward flick immediately collapses
-                                    !(vy >= 130f || (vy > -180f && (totalDragDy >= quickCollapseDragPx || curP <= 0.94f)))
-                                } else {
-                                    // Short upward swipe (26dp) or light upward flick immediately expands
-                                    vy <= -130f || (vy < 180f && (totalDragDy <= -quickExpandDragPx || curP >= 0.06f))
-                                }
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                if (shouldExpand) {
-                                    expandToFullPlayer(initialVelocity = vProgress)
-                                } else {
-                                    collapseToMiniPlayer(initialVelocity = vProgress)
-                                }
-                            }
-                            2 -> {
-                                val curY = miniDismissOffsetPx.value
-                                if (curY >= miniDismissThresholdPx || (curY >= miniDismissThresholdPx * 0.4f && vy >= 220f)) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                    NativeMusicPlayerEngine.stopAndClear(context)
-                                } else {
-                                    sheetScope.launch {
-                                        miniDismissOffsetPx.animateTo(0f, tween(durationMillis = 100))
-                                    }
-                                }
-                            }
-                            3 -> {
-                                val curPull = upNextPullOffsetPx.value
-                                if (activeBottomTab == "upnext") {
-                                    if (curPull >= upNextThresholdPx || vy >= 160f) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        activeBottomTab = "player"
-                                    }
-                                } else {
-                                    if (curPull <= -upNextThresholdPx || (curPull <= -14f && vy <= -180f)) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        activeBottomTab = "upnext"
-                                    }
-                                }
-                                sheetScope.launch {
-                                    upNextPullOffsetPx.animateTo(0f, spring(dampingRatio = 1f, stiffness = 680f))
-                                }
-                            }
-                        }
-                        dragMode = 0
-                        totalDragDy = 0f
-                    },
-                    onDragCancel = {
-                        val curP = expandFraction.value
-                        if (curP >= 0.5f) {
-                            expandToFullPlayer()
                         } else {
-                            collapseToMiniPlayer()
+                            val clamped = rawNext.coerceIn(0f, maxMiniSlidePx)
+                            sheetScope.launch { miniDismissOffsetPx.snapTo(clamped) }
+                        }
+                    }
+                    3 -> {
+                        val minPull = if (activeBottomTab == "player") -upNextThresholdPx * 1.5f else 0f
+                        val maxPull = if (activeBottomTab == "upnext") upNextThresholdPx * 1.8f else 0f
+                        val rawPull = upNextPullOffsetPx.value + dragAmount
+                        if (activeBottomTab == "player" && rawPull > 0f) {
+                            sharedDragMode = 1
+                            val nextP = (1f - ((rawPull * 1.55f) / travelPx)).coerceIn(0f, 1f)
+                            sheetScope.launch {
+                                upNextPullOffsetPx.snapTo(0f)
+                                expandFraction.snapTo(nextP)
+                            }
+                        } else {
+                            sheetScope.launch {
+                                upNextPullOffsetPx.snapTo(rawPull.coerceIn(minPull, maxPull))
+                            }
+                        }
+                    }
+                }
+            }
+
+            fun finishSheetVerticalDrag() {
+                val vy = sharedVelocityTracker.calculateVelocity().y
+                when (sharedDragMode) {
+                    1 -> {
+                        val curP = expandFraction.value
+                        val vProgress = (-vy * 1.35f) / travelPx
+                        val shouldExpand = when {
+                            vy <= -115f -> true
+                            vy >= 115f -> false
+                            sharedTotalDragDy >= quickCollapseDragPx -> false
+                            sharedTotalDragDy <= -quickExpandDragPx -> true
+                            sharedDragStartFraction >= 0.5f -> curP > 0.93f
+                            else -> curP >= 0.07f
+                        }
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if (shouldExpand) {
+                            expandToFullPlayer(initialVelocity = vProgress)
+                        } else {
+                            collapseToMiniPlayer(initialVelocity = vProgress)
+                        }
+                    }
+                    2 -> {
+                        val curY = miniDismissOffsetPx.value
+                        if (curY >= miniDismissThresholdPx || (curY >= miniDismissThresholdPx * 0.38f && vy >= 180f)) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            NativeMusicPlayerEngine.stopAndClear(context)
+                        } else {
+                            sheetScope.launch {
+                                miniDismissOffsetPx.animateTo(0f, KashishMotion.LivingFlowElasticSpring)
+                            }
+                        }
+                    }
+                    3 -> {
+                        val curPull = upNextPullOffsetPx.value
+                        if (activeBottomTab == "upnext") {
+                            if (curPull >= upNextThresholdPx || vy >= 140f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeBottomTab = "player"
+                            }
+                        } else {
+                            if (curPull <= -upNextThresholdPx || (curPull <= -12f && vy <= -150f)) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeBottomTab = "upnext"
+                            }
                         }
                         sheetScope.launch {
-                            miniDismissOffsetPx.animateTo(0f, tween(100))
-                            upNextPullOffsetPx.animateTo(0f, tween(100))
+                            upNextPullOffsetPx.animateTo(0f, KashishMotion.LivingFlowSheetSpring)
                         }
-                        dragMode = 0
-                        totalDragDy = 0f
                     }
+                }
+                sharedDragMode = 0
+                sharedTotalDragDy = 0f
+            }
+
+            fun cancelSheetVerticalDrag() {
+                val curP = expandFraction.value
+                if (curP >= 0.5f) {
+                    expandToFullPlayer()
+                } else {
+                    collapseToMiniPlayer()
+                }
+                sheetScope.launch {
+                    miniDismissOffsetPx.animateTo(0f, KashishMotion.LivingFlowElasticSpring)
+                    upNextPullOffsetPx.animateTo(0f, KashishMotion.LivingFlowSheetSpring)
+                }
+                sharedDragMode = 0
+                sharedTotalDragDy = 0f
+            }
+
+            fun attachVerticalSheetGesture(mod: Modifier): Modifier = mod.pointerInput(activeBottomTab, playback.videoId, travelPx) {
+                detectVerticalDragGestures(
+                    onDragStart = { beginSheetVerticalDrag() },
+                    onVerticalDrag = { change, dragAmount ->
+                        change.consume()
+                        stepSheetVerticalDrag(change.uptimeMillis, change.position, dragAmount)
+                    },
+                    onDragEnd = { finishSheetVerticalDrag() },
+                    onDragCancel = { cancelSheetVerticalDrag() }
                 )
             }
 
@@ -2658,8 +2689,8 @@ fun NativeUnifiedMusicPlayerSheet(
                 Column(modifier = Modifier.fillMaxSize()) {
                 Spacer(modifier = Modifier.height(8.dp))
 
-                // Large 1:1 Square Album Artwork (Tap for Lyrics, Swipe Left/Right for Next/Previous)
-                val horizontalSwipeThresholdPx = remember(density) { with(density) { 52.dp.toPx() } }
+                // Large 1:1 Square Album Artwork (Tap for Lyrics, Swipe Left/Right for Next/Previous, Swipe Down/Up for Sheet Morph!)
+                val horizontalSwipeThresholdPx = remember(density) { with(density) { 44.dp.toPx() } }
                 val artworkDragX = remember { Animatable(0f) }
                 Box(
                     modifier = Modifier
@@ -2668,36 +2699,61 @@ fun NativeUnifiedMusicPlayerSheet(
                         .aspectRatio(1f)
                         .graphicsLayer {
                             translationX = artworkDragX.value
-                            alpha = (1f - (kotlin.math.abs(artworkDragX.value) / 600f)).coerceIn(0.65f, 1f)
+                            val absX = kotlin.math.abs(artworkDragX.value)
+                            alpha = (1f - (absX / 600f)).coerceIn(0.65f, 1f)
+                            val elasticScale = (1f - (absX / 2400f)).coerceIn(0.95f, 1f)
+                            scaleX = elasticScale
+                            scaleY = elasticScale
                         }
                         .clip(RoundedCornerShape(24.dp))
                         .background(Color(0xFF16111F))
                         .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))
-                        .pointerInput(playback.videoId) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { },
-                                onHorizontalDrag = { change, dragAmount ->
+                        .pointerInput(playback.videoId, activeBottomTab, travelPx) {
+                            var gestureAxis = 0 // 0 = undecided, 1 = horizontal track skip, 2 = vertical sheet morph
+                            detectDragGestures(
+                                onDragStart = {
+                                    gestureAxis = 0
+                                    beginSheetVerticalDrag()
+                                },
+                                onDrag = { change, dragAmount ->
                                     change.consume()
-                                    val nextX = (artworkDragX.value + dragAmount).coerceIn(-220f, 220f)
-                                    sheetScope.launch { artworkDragX.snapTo(nextX) }
+                                    if (gestureAxis == 0) {
+                                        gestureAxis = if (kotlin.math.abs(dragAmount.y) > kotlin.math.abs(dragAmount.x) * 0.85f) 2 else 1
+                                    }
+                                    if (gestureAxis == 2) {
+                                        stepSheetVerticalDrag(change.uptimeMillis, change.position, dragAmount.y)
+                                    } else {
+                                        val nextX = (artworkDragX.value + dragAmount.x).coerceIn(-220f, 220f)
+                                        sheetScope.launch { artworkDragX.snapTo(nextX) }
+                                    }
                                 },
                                 onDragEnd = {
-                                    val curX = artworkDragX.value
-                                    if (curX <= -horizontalSwipeThresholdPx) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        NativeMusicSession.skipNext(context)
-                                    } else if (curX >= horizontalSwipeThresholdPx) {
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        NativeMusicSession.skipPrevious(context)
+                                    if (gestureAxis == 2) {
+                                        finishSheetVerticalDrag()
+                                    } else {
+                                        val curX = artworkDragX.value
+                                        if (curX <= -horizontalSwipeThresholdPx) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            NativeMusicSession.skipNext(context)
+                                        } else if (curX >= horizontalSwipeThresholdPx) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            NativeMusicSession.skipPrevious(context)
+                                        }
+                                        sheetScope.launch {
+                                            artworkDragX.animateTo(0f, KashishMotion.LivingFlowElasticSpring)
+                                        }
                                     }
-                                    sheetScope.launch {
-                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 450f))
-                                    }
+                                    gestureAxis = 0
                                 },
                                 onDragCancel = {
-                                    sheetScope.launch {
-                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 450f))
+                                    if (gestureAxis == 2) {
+                                        cancelSheetVerticalDrag()
+                                    } else {
+                                        sheetScope.launch {
+                                            artworkDragX.animateTo(0f, KashishMotion.LivingFlowElasticSpring)
+                                        }
                                     }
+                                    gestureAxis = 0
                                 }
                             )
                         }
@@ -3394,7 +3450,7 @@ fun NativeUnifiedMusicPlayerSheet(
         NativeMusicSearchOverlay(
             initialQuery = "",
             activeVideoId = playback.videoId,
-            favoriteIds = favorites.map { it.videoId }.toSet(),
+            favoriteIds = favoriteIdsSet,
             onClose = { showSearchInPlayer = false },
             onSelectSong = { song, q, _ ->
                 showSearchInPlayer = false
@@ -3417,7 +3473,7 @@ fun NativeUnifiedMusicPlayerSheet(
             artistName = artistName,
             fallbackThumbnail = playback.thumbnail,
             activeVideoId = playback.videoId,
-            favoriteIds = favorites.map { it.videoId }.toSet(),
+            favoriteIds = favoriteIdsSet,
             onDismiss = { selectedArtistForProfile = null },
             onPlaySong = { song, list ->
                 selectedArtistForProfile = null
@@ -3790,11 +3846,11 @@ fun NativeMusicLibrarySheet(
     var activeTab by remember { mutableIntStateOf(0) } // 0=Liked, 1=History, 2=Queue
     val libraryListState = rememberLazyListState()
     val density = LocalDensity.current
-    val dismissThresholdPx = with(density) { 112.dp.toPx() }
+    val dismissThresholdPx = with(density) { 44.dp.toPx() }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     val animatedDragOffsetY by animateFloatAsState(
         targetValue = dragOffsetY,
-        animationSpec = spring(stiffness = 500f, dampingRatio = 0.86f),
+        animationSpec = KashishMotion.LivingFlowSheetSpring,
         label = "librarySwipeDown"
     )
     val librarySwipeConnection = remember(libraryListState, dismissThresholdPx, onDismiss) {
@@ -3803,14 +3859,14 @@ fun NativeMusicLibrarySheet(
                 val listIsAtTop = libraryListState.firstVisibleItemIndex == 0 &&
                     libraryListState.firstVisibleItemScrollOffset == 0
                 if (available.y > 0f && listIsAtTop) {
-                    dragOffsetY = (dragOffsetY + available.y).coerceAtLeast(0f)
+                    dragOffsetY = (dragOffsetY + available.y * 1.3f).coerceAtLeast(0f)
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (dragOffsetY >= dismissThresholdPx || (dragOffsetY > 0f && available.y > 1_200f)) {
+                if (dragOffsetY >= dismissThresholdPx || (dragOffsetY > 0f && available.y > 420f)) {
                     onDismiss()
                     return Velocity(0f, available.y)
                 }
@@ -3849,7 +3905,26 @@ fun NativeMusicLibrarySheet(
                         .padding(horizontal = 16.dp, vertical = 14.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .pointerInput(dismissThresholdPx) {
+                                detectVerticalDragGestures(
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        dragOffsetY = (dragOffsetY + dragAmount * 1.35f).coerceAtLeast(0f)
+                                    },
+                                    onDragEnd = {
+                                        if (dragOffsetY >= dismissThresholdPx) {
+                                            onDismiss()
+                                        } else {
+                                            dragOffsetY = 0f
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        dragOffsetY = 0f
+                                    }
+                                )
+                            },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -3882,6 +3957,7 @@ fun NativeMusicLibrarySheet(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .kashishTouchClickable(pressedScale = 0.95f) { activeTab = idx }
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (selected) t.ytmChipActiveBg else t.ytmChipBg)
                                     .border(
@@ -3889,7 +3965,6 @@ fun NativeMusicLibrarySheet(
                                         if (selected) t.ytmChipActiveBg else t.ytmBorder,
                                         RoundedCornerShape(999.dp)
                                     )
-                                    .clickable { activeTab = idx }
                                     .padding(vertical = 8.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -3907,10 +3982,12 @@ fun NativeMusicLibrarySheet(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    val displayedSongs = when (activeTab) {
-                        0 -> favorites.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
-                        1 -> recent.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
-                        else -> queue
+                    val displayedSongs = remember(activeTab, favorites, recent, queue) {
+                        when (activeTab) {
+                            0 -> favorites.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
+                            1 -> recent.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
+                            else -> queue
+                        }
                     }
 
                     if (displayedSongs.isEmpty()) {

@@ -288,10 +288,10 @@ fun NativeMainShell(
                     AnimatedContent(
                         targetState = activeTab,
                         transitionSpec = {
-                            (fadeIn(tween(300)) + scaleIn(
-                                initialScale = 0.94f,
-                                animationSpec = spring(dampingRatio = 0.65f, stiffness = 350f)
-                            )) togetherWith fadeOut(tween(150))
+                            (fadeIn(tween(170)) + scaleIn(
+                                initialScale = 0.972f,
+                                animationSpec = KashishMotion.LivingFlowTabSpring
+                            )) togetherWith fadeOut(tween(115))
                         },
                         label = "native_tab_liquid"
                     ) { tab ->
@@ -494,10 +494,10 @@ private fun NativeTopNavbar(
             ) {
                 Row(
                     modifier = Modifier
+                        .kashishTouchClickable(pressedScale = 0.95f, onClick = onBrandClick)
                         .clip(RoundedCornerShape(999.dp))
                         .background(t.cardSubtle)
                         .border(1.dp, t.cardBorder, RoundedCornerShape(999.dp))
-                        .clickable(onClick = onBrandClick)
                         .padding(start = 5.dp, end = 12.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -525,10 +525,10 @@ private fun NativeTopNavbar(
                 if (isSubRoom) {
                     Row(
                         modifier = Modifier
+                            .kashishTouchClickable(pressedScale = 0.94f, onClick = onBackToRooms)
                             .clip(RoundedCornerShape(999.dp))
                             .background(t.accent.copy(alpha = 0.16f))
                             .border(1.dp, t.accent.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                            .clickable(onClick = onBackToRooms)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -556,10 +556,10 @@ private fun NativeTopNavbar(
                 Box(
                     modifier = Modifier
                         .size(36.dp)
+                        .kashishTouchClickable(pressedScale = 0.92f, onClick = onOpenSettings)
                         .clip(CircleShape)
                         .background(t.cardSubtle)
-                        .border(1.dp, t.cardBorder, CircleShape)
-                        .clickable(onClick = onOpenSettings),
+                        .border(1.dp, t.cardBorder, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -573,10 +573,10 @@ private fun NativeTopNavbar(
                 Box(
                     modifier = Modifier
                         .size(36.dp)
+                        .kashishTouchClickable(pressedScale = 0.92f, onClick = onCycleTheme)
                         .clip(CircleShape)
                         .background(t.cardSubtle)
-                        .border(1.dp, t.cardBorder, CircleShape)
-                        .clickable(onClick = onCycleTheme),
+                        .border(1.dp, t.cardBorder, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -591,10 +591,10 @@ private fun NativeTopNavbar(
                     Box(
                         modifier = Modifier
                             .size(36.dp)
+                            .kashishTouchClickable(pressedScale = 0.92f, onClick = onOpenAdmin)
                             .clip(CircleShape)
                             .background(t.accent.copy(alpha = 0.16f))
-                            .border(1.dp, t.accent.copy(alpha = 0.45f), CircleShape)
-                            .clickable(onClick = onOpenAdmin),
+                            .border(1.dp, t.accent.copy(alpha = 0.45f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -686,12 +686,12 @@ private fun BottomNavPillButton(
     val t = LocalKashishTheme.current
     val pillBg by animateColorAsState(
         targetValue = if (selected) t.ytmAccentSoft else Color.Transparent,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 140),
         label = "nav_pill_bg"
     )
     val iconScale by animateFloatAsState(
         targetValue = if (selected) 1.10f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 350f),
+        animationSpec = KashishMotion.LivingFlowTouchSpring,
         label = "nav_icon_scale"
     )
     Box(

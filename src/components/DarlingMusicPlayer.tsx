@@ -6805,7 +6805,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               st.lastY = t.clientY;
               st.lastT = now;
               setIsNowPlayingDragging(true);
-              setNowPlayingDragY(Math.max(0, Math.min(morphTravelPx, dy * 1.35)));
+              setNowPlayingDragY(Math.max(0, Math.min(morphTravelPx, dy * 1.5)));
             }
           }}
           onTouchEnd={() => {
@@ -6815,7 +6815,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             st.active = false;
             setIsNowPlayingDragging(false);
             setNowPlayingDragY(0);
-            if (finalVy > -0.2 && (finalDy >= 32 || (finalDy >= 14 && finalVy >= 0.14))) {
+            if (finalVy > -0.18 && (finalDy >= 24 || (finalDy >= 10 && finalVy >= 0.12))) {
               triggerHaptic(14);
               setIsNowPlayingOpen(false);
             }

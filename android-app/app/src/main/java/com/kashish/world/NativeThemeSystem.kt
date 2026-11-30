@@ -377,14 +377,14 @@ val LocalKashishTheme = compositionLocalOf { KashishThemes.Default }
  */
 fun Modifier.kashishTouchClickable(
     enabled: Boolean = true,
-    pressedScale: Float = 0.965f,
+    pressedScale: Float = 0.955f,
     onClick: () -> Unit
 ): Modifier = composed {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) pressedScale else 1f,
-        animationSpec = tween(durationMillis = 70),
+        animationSpec = KashishMotion.LivingFlowTouchSpring,
         label = "touch_press_scale"
     )
     this
@@ -557,25 +557,43 @@ fun coverAmbientPalette(seedKey: String): Pair<Color, Color> {
 }
 
 /**
- * Centralized 60/120fps Buttery Liquid Motion specs:
- * Interruptible spring physics with soft elastic damping and instant direction reversal.
+ * Centralized 60/90/120fps ColorOS 17 Living Flow Motion System:
+ * Velocity-aware, interruptible spring physics with natural damping and instant direction reversal.
  */
 object KashishMotion {
-    const val SCREEN_TRANSITION_MS = 300
-    const val PRESS_SCALE = 0.94f
+    const val SCREEN_TRANSITION_MS = 175
+    const val PRESS_SCALE = 0.945f
     const val RELEASE_SCALE = 1.0f
 
-    val LiquidSpring = spring<Float>(
-        dampingRatio = 0.65f,
-        stiffness = 350f
+    // Instant tactile button/card feedback with subtle physical rebound
+    val LivingFlowTouchSpring = spring<Float>(
+        dampingRatio = 0.76f,
+        stiffness = 900f
     )
-    val ButterSnap = spring<Float>(
-        dampingRatio = 0.65f,
-        stiffness = 350f
+
+    // Fluid sheet expansion/contraction with natural settle and zero robotic stiffness
+    val LivingFlowSheetSpring = spring<Float>(
+        dampingRatio = 0.90f,
+        stiffness = 720f
     )
+
+    // Fast, interruptible tab and screen transitions
+    val LivingFlowTabSpring = spring<Float>(
+        dampingRatio = 0.86f,
+        stiffness = 640f
+    )
+
+    // Subtle elastic deformation & snap-back for swipeable cards/artwork
+    val LivingFlowElasticSpring = spring<Float>(
+        dampingRatio = 0.78f,
+        stiffness = 540f
+    )
+
+    val LiquidSpring = LivingFlowTouchSpring
+    val ButterSnap = LivingFlowSheetSpring
     val IntOffsetSpring = spring<IntOffset>(
-        dampingRatio = 0.65f,
-        stiffness = 350f
+        dampingRatio = 0.86f,
+        stiffness = 640f
     )
 }
 
@@ -587,7 +605,7 @@ fun Modifier.kashishLiquidPress(
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) pressedScale else KashishMotion.RELEASE_SCALE,
-        animationSpec = KashishMotion.LiquidSpring,
+        animationSpec = KashishMotion.LivingFlowTouchSpring,
         label = "kashish_liquid_press"
     )
     this

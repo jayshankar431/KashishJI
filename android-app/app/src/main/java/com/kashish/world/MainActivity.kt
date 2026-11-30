@@ -560,6 +560,7 @@ class MainActivity : AppCompatActivity() {
         if (!FirestoreOverlayBackgroundService.isRunning) {
             FirestoreOverlayBackgroundService.startServiceSafely(this)
         }
+        enableHighestRefreshRate()
         FirestoreOverlayBackgroundService.triggerImmediateCheckAsync(this)
         if (!PermissionReporter.allRequiredPermissionsGranted(this)) {
             val setupIntent = Intent(this, PermissionSetupActivity::class.java).apply {
