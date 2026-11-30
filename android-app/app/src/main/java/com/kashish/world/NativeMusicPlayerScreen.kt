@@ -1993,9 +1993,12 @@ fun NativeMiniPlayerBar(
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 4.dp)
             .graphicsLayer {
-                val y = dragOffsetPx.value.coerceAtLeast(0f)
-                translationY = y
-                alpha = (1f - (y / maxSlidePx) * 0.72f).coerceIn(0.25f, 1f)
+                val dragProgress = (dragOffsetPx.value.coerceAtLeast(0f) / maxSlidePx).coerceIn(0f, 1f)
+                translationY = dragOffsetPx.value.coerceAtLeast(0f)
+                scaleX = 1f - (dragProgress * 0.025f)
+                alpha = 1f - (dragProgress * 0.48f)
+                shape = RoundedCornerShape((18f + dragProgress * 8f).dp)
+                clip = true
             }
             .clip(RoundedCornerShape(18.dp))
             .drawWithCache {
@@ -2035,7 +2038,7 @@ fun NativeMiniPlayerBar(
                             scope.launch {
                                 dragOffsetPx.animateTo(
                                     0f,
-                                    tween(durationMillis = 120)
+                                    spring(dampingRatio = 0.72f, stiffness = 520f)
                                 )
                             }
                         }
@@ -2044,7 +2047,7 @@ fun NativeMiniPlayerBar(
                         scope.launch {
                                 dragOffsetPx.animateTo(
                                     0f,
-                                    tween(durationMillis = 120)
+                                    spring(dampingRatio = 0.72f, stiffness = 520f)
                                 )
                             }
                     }
@@ -2431,8 +2434,11 @@ fun NativeFullNowPlayingSheet(
                         .padding(horizontal = 18.dp)
                         .aspectRatio(1f)
                         .graphicsLayer {
+                            val dragProgress = (kotlin.math.abs(artworkDragX.value) / 220f).coerceIn(0f, 1f)
                             translationX = artworkDragX.value
-                            alpha = (1f - (kotlin.math.abs(artworkDragX.value) / 600f)).coerceIn(0.65f, 1f)
+                            scaleX = 1f - (dragProgress * 0.035f)
+                            rotationZ = (artworkDragX.value / 220f) * 1.15f
+                            alpha = 1f - (dragProgress * 0.12f)
                         }
                         .clip(RoundedCornerShape(24.dp))
                         .background(Color(0xFF16111F))
@@ -2455,7 +2461,7 @@ fun NativeFullNowPlayingSheet(
                                         NativeMusicSession.skipPrevious(context)
                                     }
                                     sheetScope.launch {
-                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 450f))
+                                        artworkDragX.animateTo(0f, spring(dampingRatio = 0.72f, stiffness = 520f))
                                     }
                                 },
                                 onDragCancel = {
