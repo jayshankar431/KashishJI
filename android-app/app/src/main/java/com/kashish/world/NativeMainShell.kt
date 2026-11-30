@@ -2,7 +2,6 @@ package com.kashish.world
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -11,8 +10,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -398,17 +395,7 @@ fun NativeMainShell(
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                     ) {
-                        AnimatedVisibility(
-                            visible = hasActiveTrack,
-                            enter = slideInVertically(
-                                initialOffsetY = { it },
-                                animationSpec = spring(dampingRatio = 0.85f, stiffness = 380f)
-                            ) + fadeIn(tween(180)),
-                            exit = slideOutVertically(
-                                targetOffsetY = { it },
-                                animationSpec = tween(160)
-                            ) + fadeOut(tween(130))
-                        ) {
+                        if (hasActiveTrack && !showNowPlayingSheet) {
                             NativeMiniPlayerBar(
                                 onExpand = { showNowPlayingSheet = true }
                             )
@@ -426,23 +413,23 @@ fun NativeMainShell(
                 }
             }
 
+            if (showNowPlayingSheet) {
+                NativeFullNowPlayingSheet(
+                    onDismiss = { showNowPlayingSheet = false },
+                    onOpenEqualizer = { showEqualizerModal = true },
+                    onOpenLibrary = {
+                        showNowPlayingSheet = false
+                        showLibrarySheet = true
+                    }
+                )
+            }
+
             // Admin-controlled Native Gates (Maintenance / Mandatory APK Update / Force Lock)
             NativeAdminControlGatesOverlay(
                 site = site,
                 isAdmin = isAdmin
             )
         }
-    }
-
-    if (showNowPlayingSheet) {
-        NativeFullNowPlayingSheet(
-            onDismiss = { showNowPlayingSheet = false },
-            onOpenEqualizer = { showEqualizerModal = true },
-            onOpenLibrary = {
-                showNowPlayingSheet = false
-                showLibrarySheet = true
-            }
-        )
     }
 
     if (showEqualizerModal) {
