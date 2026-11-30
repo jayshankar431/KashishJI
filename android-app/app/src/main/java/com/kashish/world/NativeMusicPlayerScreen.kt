@@ -127,6 +127,7 @@ import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -2005,7 +2006,7 @@ fun NativeMiniPlayerBar(
                         change.consume()
                         velocityTracker.addPosition(change.uptimeMillis, change.position)
                         val next = (dragOffsetPx.value + dragAmount).coerceIn(0f, maxSlidePx)
-                        scope.launch { dragOffsetPx.snapTo(next) }
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) { dragOffsetPx.snapTo(next) }
                     },
                     onDragEnd = {
                         val vy = velocityTracker.calculateVelocity().y
@@ -2223,7 +2224,7 @@ fun NativeFullNowPlayingSheet(
                 velocityTracker.addPosition(change.uptimeMillis, change.position)
                 val minDrag = if (activeBottomTab == "player") -upNextThresholdPx * 1.5f else 0f
                 val next = (sheetDragOffsetPx.value + dragAmount).coerceIn(minDrag, sheetMaxDragPx)
-                sheetScope.launch { sheetDragOffsetPx.snapTo(next) }
+                sheetScope.launch(start = CoroutineStart.UNDISPATCHED) { sheetDragOffsetPx.snapTo(next) }
             },
             onDragEnd = {
                 val vy = velocityTracker.calculateVelocity().y
@@ -2404,7 +2405,7 @@ fun NativeFullNowPlayingSheet(
                                 onHorizontalDrag = { change, dragAmount ->
                                     change.consume()
                                     val nextX = (artworkDragX.value + dragAmount).coerceIn(-220f, 220f)
-                                    sheetScope.launch { artworkDragX.snapTo(nextX) }
+                                    sheetScope.launch(start = CoroutineStart.UNDISPATCHED) { artworkDragX.snapTo(nextX) }
                                 },
                                 onDragEnd = {
                                     val curX = artworkDragX.value
