@@ -291,18 +291,54 @@ object NativeSiteRepository {
                 val remoteUrl = json.optString("apkUrl", "").trim()
                 val currentLatest = merged.optString("apkLatestVersion", "").trim()
                 if (remoteVersion.isNotBlank() &&
-                    (currentLatest.isBlank() || NativeCloudActions.isRemoteVersionNewer(currentLatest, remoteVersion))
+                    remoteUrl.startsWith("https://", ignoreCase = true) &&
+                    (currentLatest.isBlank() || NativeCloudActions.isRemoteVersionNewer(currentLatest, remoteVersion)) &&
+                    isApkUrlLive(remoteUrl)
                 ) {
                     merged.put("apkLatestVersion", remoteVersion)
-                    if (remoteUrl.startsWith("https://", ignoreCase = true)) {
-                        merged.put("apkDownloadUrl", remoteUrl)
-                    }
+                    merged.put("apkDownloadUrl", remoteUrl)
                 }
             }
         } catch (_: Exception) {
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
+    }
+
+    /**
+     * Ensures we never show an update popup while GitHub Actions is still building the APK
+     * (Firebase Hosting deploys `latest-apk.json` in ~30s while Gradle APK build takes ~2.5m).
+     */
+    private fun isApkUrlLive(apkUrl: String): Boolean {
+        var currentUrl = apkUrl
+        var redirects = 0
+        while (redirects < 6) {
+            var c: HttpURLConnection? = null
+            try {
+                c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "HEAD"
+                    instanceFollowRedirects = false
+                    connectTimeout = 4000
+                    readTimeout = 4000
+                    setRequestProperty("User-Agent", "KashishApp-AndroidUpdater/2.0")
+                }
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val loc = c.getHeaderField("Location")?.trim()
+                    c.disconnect()
+                    if (loc.isNullOrEmpty()) return false
+                    currentUrl = URL(URL(currentUrl), loc).toString()
+                    redirects++
+                    continue
+                }
+                return code in 200..299
+            } catch (_: Exception) {
+                return false
+            } finally {
+                try { c?.disconnect() } catch (_: Exception) {}
+            }
+        }
+        return false
     }
 
     private fun fetchFirestoreDocFields(

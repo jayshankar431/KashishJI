@@ -45,7 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import coil.compose.AsyncImage
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -358,14 +360,31 @@ private fun NativeMandatoryUpdateGate(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    val appLogoDrawable = remember(context) {
+                        try {
+                            context.applicationInfo.loadIcon(context.packageManager)
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
                     Box(
                         modifier = Modifier
-                            .size(64.dp)
-                            .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(Color(0xFF06B6D4), t.accent))),
+                            .size(72.dp)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(t.cardSubtle)
+                            .border(1.dp, t.cardBorder, RoundedCornerShape(20.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = Color.White, modifier = Modifier.size(30.dp))
+                        if (appLogoDrawable != null) {
+                            AsyncImage(
+                                model = appLogoDrawable,
+                                contentDescription = "Kashishhh Logo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = t.accent, modifier = Modifier.size(32.dp))
+                        }
                     }
                     Text(
                         text = site.apkUpdateTitle,
