@@ -2227,7 +2227,7 @@ fun NativeFullNowPlayingSheet(
     LaunchedEffect(Unit) {
         sheetDragOffsetPx.animateTo(
             targetValue = 0f,
-            animationSpec = spring(dampingRatio = 0.86f, stiffness = 400f)
+            animationSpec = spring(dampingRatio = 0.82f, stiffness = 340f)
         )
     }
 
@@ -2235,7 +2235,7 @@ fun NativeFullNowPlayingSheet(
         sheetScope.launch {
             sheetDragOffsetPx.animateTo(
                 targetValue = sheetMaxDragPx,
-                animationSpec = spring(dampingRatio = 0.92f, stiffness = 360f)
+                animationSpec = spring(dampingRatio = 0.88f, stiffness = 320f)
             )
             onDismiss()
         }
@@ -2308,10 +2308,11 @@ fun NativeFullNowPlayingSheet(
                 }
                 val miniScaleY = (64.dp.toPx() / size.height).coerceIn(0.08f, 0.18f)
                 translationY = collapseProgress * sheetMaxDragPx
-                scaleX = 1f - (collapseProgress * 0.05f)
+                scaleX = 1f - (collapseProgress * 0.075f)
                 scaleY = 1f - (collapseProgress * (1f - miniScaleY))
+                alpha = 1f - (collapseProgress * 0.12f)
                 transformOrigin = TransformOrigin.Center
-                shape = RoundedCornerShape((18f * collapseProgress).dp)
+                shape = RoundedCornerShape((22f * collapseProgress).dp)
                 clip = true
             }
             .drawWithCache {
