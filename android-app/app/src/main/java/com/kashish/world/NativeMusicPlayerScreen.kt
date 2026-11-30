@@ -96,6 +96,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -113,8 +114,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -138,20 +143,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.window.DialogProperties
-import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.Coil
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -2703,7 +2709,7 @@ fun NativeUnifiedMusicPlayerSheet(
         internalDrivenTarget = null
         expandFraction.animateTo(
             targetValue = if (isExpanded) 1f else 0f,
-            animationSpec = KashishMotion.LivingFlowSheetSpring
+            animationSpec = KashishMotion.LivingFlowMorphSpring
         )
     }
 
@@ -2716,7 +2722,7 @@ fun NativeUnifiedMusicPlayerSheet(
         sheetScope.launch {
             expandFraction.animateTo(
                 targetValue = 0f,
-                animationSpec = KashishMotion.LivingFlowSheetSpring,
+                animationSpec = KashishMotion.LivingFlowMorphSpring,
                 initialVelocity = initialVelocity
             )
         }
@@ -2731,7 +2737,7 @@ fun NativeUnifiedMusicPlayerSheet(
             miniDismissOffsetPx.snapTo(0f)
             expandFraction.animateTo(
                 targetValue = 1f,
-                animationSpec = KashishMotion.LivingFlowSheetSpring,
+                animationSpec = KashishMotion.LivingFlowMorphSpring,
                 initialVelocity = initialVelocity
             )
         }
@@ -2797,7 +2803,7 @@ fun NativeUnifiedMusicPlayerSheet(
                     1 -> {
                         val deltaP = (-dragAmount * 1.45f) / travelPx
                         val nextP = (expandFraction.value + deltaP).coerceIn(0f, 1f)
-                        sheetScope.launch {
+                        sheetScope.launch(start = CoroutineStart.UNDISPATCHED) {
                             if (miniDismissOffsetPx.value != 0f) {
                                 miniDismissOffsetPx.snapTo(0f)
                             }
@@ -2809,13 +2815,15 @@ fun NativeUnifiedMusicPlayerSheet(
                         if (rawNext < 0f) {
                             sharedDragMode = 1
                             val nextP = ((-rawNext * 1.45f) / travelPx).coerceIn(0f, 1f)
-                            sheetScope.launch {
+                            sheetScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 miniDismissOffsetPx.snapTo(0f)
                                 expandFraction.snapTo(nextP)
                             }
                         } else {
                             val clamped = rawNext.coerceIn(0f, maxMiniSlidePx)
-                            sheetScope.launch { miniDismissOffsetPx.snapTo(clamped) }
+                            sheetScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                miniDismissOffsetPx.snapTo(clamped)
+                            }
                         }
                     }
                     3 -> {
@@ -2825,12 +2833,12 @@ fun NativeUnifiedMusicPlayerSheet(
                         if (activeBottomTab == "player" && rawPull > 0f) {
                             sharedDragMode = 1
                             val nextP = (1f - ((rawPull * 1.45f) / travelPx)).coerceIn(0f, 1f)
-                            sheetScope.launch {
+                            sheetScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 upNextPullOffsetPx.snapTo(0f)
                                 expandFraction.snapTo(nextP)
                             }
                         } else {
-                            sheetScope.launch {
+                            sheetScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 upNextPullOffsetPx.snapTo(rawPull.coerceIn(minPull, maxPull))
                             }
                         }
@@ -2924,14 +2932,17 @@ fun NativeUnifiedMusicPlayerSheet(
                 )
             }
 
-            // Full-screen backdrop scrim (evaluated strictly in Layout/Draw phase so 0 recompositions occur)
+            val isFullInteractive by remember { derivedStateOf { expandFraction.value > 0.01f } }
+            val isMiniInteractive by remember { derivedStateOf { expandFraction.value < 0.36f } }
+            val cornerMaxPx = remember(density) { with(density) { 18.dp.toPx() } }
+
+            // Full-screen backdrop scrim (evaluated in Draw phase; layout only flips at boundary)
             Box(
                 modifier = Modifier
                     .layout { measurable, constraints ->
-                        val p = expandFraction.value.coerceIn(0f, 1f)
                         val placeable = measurable.measure(constraints)
                         layout(placeable.width, placeable.height) {
-                            if (p > 0.01f) {
+                            if (isFullInteractive) {
                                 placeable.placeRelative(0, 0)
                             } else {
                                 placeable.placeRelative(placeable.width * 2, placeable.height * 2)
@@ -2946,6 +2957,7 @@ fun NativeUnifiedMusicPlayerSheet(
                         }
                     }
                     .clickable(
+                        enabled = isFullInteractive,
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
                     ) {
@@ -2955,8 +2967,9 @@ fun NativeUnifiedMusicPlayerSheet(
                     }
             )
 
-            // Single unified morphing container surface (themed dynamically with LocalKashishTheme):
-            // Computes size & position in Layout phase and clip/gradient/border in Draw phase (ZERO recomposition per frame)
+            // Single unified GPU-morphing container surface (themed dynamically with LocalKashishTheme):
+            // Fixed fillMaxSize constraints with zero per-frame re-measure, zero roundToInt() snapping,
+            // and pre-cached Brushes in drawWithCache for true 60/90/120Hz liquid motion.
             val fullSheetTopColor = if (t.isDark) {
                 lerp(t.ytmSheetBg, ambientTop, 0.78f)
             } else {
@@ -2968,100 +2981,139 @@ fun NativeUnifiedMusicPlayerSheet(
                 lerp(t.ytmBg, ambientMid, 0.10f)
             }
             val fullSheetBottomColor = t.ytmBg
-
-            val surfaceModifier = Modifier
-                .layout { measurable, _ ->
-                    val p = expandFraction.value.coerceIn(0f, 1f)
-                    val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
-                    val curTopPx = (miniTopPx * (1f - p) + dismissY).coerceIn(0f, fullHeightPx)
-                    val curBottomPadPx = (miniBottomOffsetPx * (1f - p) - dismissY).coerceAtLeast(0f)
-                    val curHeightPx = (fullHeightPx - curTopPx - curBottomPadPx).coerceAtLeast(miniHeightPx)
-                    val curSidePadPx = miniSidePadPx * (1f - p)
-                    val curWidthPx = (fullWidthPx - 2f * curSidePadPx).coerceAtLeast(1f)
-                    val wInt = curWidthPx.roundToInt().coerceAtLeast(1)
-                    val hInt = curHeightPx.roundToInt().coerceAtLeast(1)
-                    val placeable = measurable.measure(Constraints.fixed(wInt, hInt))
-                    layout(fullWidthPx.roundToInt(), fullHeightPx.roundToInt()) {
-                        placeable.placeRelative(curSidePadPx.roundToInt(), curTopPx.roundToInt())
-                    }
-                }
-                .graphicsLayer {
-                    val p = expandFraction.value.coerceIn(0f, 1f)
-                    val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
-                    alpha = (1f - (dismissY / maxMiniSlidePx) * 0.72f).coerceIn(0.25f, 1f)
-                    val cornerDp = (18f * (1f - p)).coerceAtLeast(0f).dp
-                    shape = RoundedCornerShape(cornerDp)
-                    clip = true
-                }
-                .drawBehind {
-                    val p = expandFraction.value.coerceIn(0f, 1f)
-                    val topColor = lerp(t.ytmSheetBg, fullSheetTopColor, p)
-                    val midColor = lerp(t.ytmSheetBg, fullSheetMidColor, p)
-                    val bottomColor = lerp(t.ytmSheetBg, fullSheetBottomColor, p)
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(topColor, midColor, bottomColor)
-                        )
-                    )
-                    if (p > 0.01f) {
-                        val radialAlpha = if (t.isDark) 0.45f else 0.14f
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colors = listOf(t.ytmAccent.copy(alpha = radialAlpha * p), Color.Transparent),
-                                center = Offset(size.width * 0.5f, size.height * 0.24f),
-                                radius = (size.width * 0.9f).coerceAtLeast(1f)
+            val morphShape = remember(
+                miniTopPx,
+                miniBottomOffsetPx,
+                miniHeightPx,
+                miniSidePadPx,
+                cornerMaxPx
+            ) {
+                object : Shape {
+                    override fun createOutline(
+                        size: Size,
+                        layoutDirection: LayoutDirection,
+                        density: Density
+                    ): Outline {
+                        val p = expandFraction.value.coerceIn(0f, 1f)
+                        val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
+                        val top = (miniTopPx * (1f - p) + dismissY).coerceIn(0f, size.height)
+                        val bottomPad = (miniBottomOffsetPx * (1f - p) - dismissY).coerceIn(0f, size.height)
+                        val bottom = (size.height - bottomPad).coerceAtLeast(top + miniHeightPx)
+                        val side = miniSidePadPx * (1f - p)
+                        val r = cornerMaxPx * (1f - p)
+                        return Outline.Rounded(
+                            RoundRect(
+                                left = side,
+                                top = top,
+                                right = (size.width - side).coerceAtLeast(side + 1f),
+                                bottom = bottom,
+                                cornerRadius = CornerRadius(r, r)
                             )
                         )
                     }
-                    val cornerPx = (18f * (1f - p)).coerceAtLeast(0f).dp.toPx()
-                    val strokeAlpha = (1f - p * 0.85f).coerceIn(0.15f, 1f)
-                    drawRoundRect(
-                        color = t.ytmBorder.copy(alpha = strokeAlpha),
-                        cornerRadius = CornerRadius(cornerPx, cornerPx),
-                        style = Stroke(width = 1.dp.toPx())
-                    )
                 }
-                .then(
-                    if (activeBottomTab == "player") {
-                        attachVerticalSheetGesture(Modifier)
-                    } else {
-                        Modifier
-                    }
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {
-                    if (expandFraction.value < 0.15f) {
-                        expandToFullPlayer()
-                    }
-                }
+            }
 
-            Box(modifier = surfaceModifier) {
-                // Full-Player Content Layer: stays permanently composed & pre-measured while song is loaded
-                // so frame 1 of expand/collapse never triggers a composition hitch.
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val p = expandFraction.value.coerceIn(0f, 1f)
+                        val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
+                        alpha = (1f - (dismissY / maxMiniSlidePx) * 0.72f).coerceIn(0.25f, 1f)
+                        shape = morphShape
+                        clip = true
+                    }
+                    .drawWithCache {
+                        val fullBgBrush = Brush.verticalGradient(
+                            colors = listOf(fullSheetTopColor, fullSheetMidColor, fullSheetBottomColor)
+                        )
+                        val radialAlpha = if (t.isDark) 0.45f else 0.14f
+                        val radialGlowBrush = Brush.radialGradient(
+                            colors = listOf(t.ytmAccent.copy(alpha = radialAlpha), Color.Transparent),
+                            center = Offset(size.width * 0.5f, size.height * 0.24f),
+                            radius = (size.width * 0.9f).coerceAtLeast(1f)
+                        )
+                        val strokeStyle = Stroke(width = 1.dp.toPx())
+                        val miniBgColor = t.ytmSheetBg
+                        val borderColor = t.ytmBorder
+
+                        onDrawBehind {
+                            val p = expandFraction.value.coerceIn(0f, 1f)
+                            val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
+                            val top = (miniTopPx * (1f - p) + dismissY).coerceIn(0f, size.height)
+                            val bottomPad = (miniBottomOffsetPx * (1f - p) - dismissY).coerceIn(0f, size.height)
+                            val rectHeight = (size.height - top - bottomPad).coerceAtLeast(miniHeightPx)
+                            val side = miniSidePadPx * (1f - p)
+                            val rectWidth = (size.width - 2f * side).coerceAtLeast(1f)
+                            val cornerPx = cornerMaxPx * (1f - p)
+
+                            drawRect(
+                                color = miniBgColor,
+                                topLeft = Offset(side, top),
+                                size = Size(rectWidth, rectHeight)
+                            )
+                            if (p > 0.005f) {
+                                drawRect(
+                                    brush = fullBgBrush,
+                                    topLeft = Offset(side, top),
+                                    size = Size(rectWidth, rectHeight),
+                                    alpha = p
+                                )
+                                drawRect(
+                                    brush = radialGlowBrush,
+                                    topLeft = Offset(side, top),
+                                    size = Size(rectWidth, rectHeight),
+                                    alpha = p
+                                )
+                            }
+                            val strokeAlpha = (1f - p * 0.85f).coerceIn(0.15f, 1f)
+                            drawRoundRect(
+                                color = borderColor.copy(alpha = strokeAlpha),
+                                topLeft = Offset(side, top),
+                                size = Size(rectWidth, rectHeight),
+                                cornerRadius = CornerRadius(cornerPx, cornerPx),
+                                style = strokeStyle
+                            )
+                        }
+                    }
+            ) {
+                // Full-Player Content Layer: stays permanently composed & pre-measured at fillMaxSize
+                // and glides strictly via RenderThread graphicsLayer during morphs (zero per-frame layout).
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer {
-                            val p = expandFraction.value.coerceIn(0f, 1f)
-                            alpha = ((p - 0.08f) / 0.92f).coerceIn(0f, 1f)
-                            translationY = -(1f - p) * 18.dp.toPx()
-                        }
-                        .layout { measurable, _ ->
-                            val p = expandFraction.value.coerceIn(0f, 1f)
-                            val fullW = fullWidthPx.roundToInt().coerceAtLeast(1)
-                            val fullH = fullHeightPx.roundToInt().coerceAtLeast(1)
-                            val placeable = measurable.measure(Constraints.fixed(fullW, fullH))
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
                             layout(placeable.width, placeable.height) {
-                                if (p > 0.01f) {
+                                if (isFullInteractive) {
                                     placeable.placeRelative(0, 0)
                                 } else {
-                                    // Park offscreen when collapsed so Mini Player buttons receive all taps
-                                    placeable.placeRelative(fullW * 2, fullH * 2)
+                                    placeable.placeRelative(placeable.width * 2, placeable.height * 2)
                                 }
                             }
                         }
+                        .graphicsLayer {
+                            val p = expandFraction.value.coerceIn(0f, 1f)
+                            alpha = ((p - 0.10f) / 0.90f).coerceIn(0f, 1f)
+                            translationY = (1f - p) * (miniTopPx * 0.36f)
+                            val s = 0.945f + 0.055f * p
+                            scaleX = s
+                            scaleY = s
+                            transformOrigin = TransformOrigin(0.5f, 0.25f)
+                        }
+                        .then(
+                            if (activeBottomTab == "player") {
+                                attachVerticalSheetGesture(Modifier)
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .clickable(
+                            enabled = isFullInteractive,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {}
                 ) {
                     Column(
                         modifier = Modifier
@@ -4025,14 +4077,13 @@ fun NativeUnifiedMusicPlayerSheet(
                         }
                     }
 
-                // Mini-Player Header Row inside the same unified morphing surface (permanently composed, cross-fades on RenderThread)
+                // Mini-Player Header Row inside the same unified morphing surface (RenderThread GPU translationY + alpha)
                 Column(
                     modifier = Modifier
                         .layout { measurable, constraints ->
-                            val p = expandFraction.value.coerceIn(0f, 1f)
                             val placeable = measurable.measure(constraints)
                             layout(placeable.width, placeable.height) {
-                                if (p < 0.42f) {
+                                if (isMiniInteractive) {
                                     placeable.placeRelative(0, 0)
                                 } else {
                                     // Park offscreen when expanded so Full Player header receives all taps
@@ -4041,11 +4092,23 @@ fun NativeUnifiedMusicPlayerSheet(
                             }
                         }
                         .fillMaxWidth()
+                        .padding(horizontal = 10.dp)
                         .height(64.dp)
                         .graphicsLayer {
                             val p = expandFraction.value.coerceIn(0f, 1f)
-                            alpha = (1f - (p / 0.36f)).coerceIn(0f, 1f)
-                            translationY = -p * 16.dp.toPx()
+                            val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
+                            translationY = miniTopPx * (1f - p) + dismissY
+                            alpha = (1f - (p / 0.34f)).coerceIn(0f, 1f)
+                        }
+                        .then(attachVerticalSheetGesture(Modifier))
+                        .clickable(
+                            enabled = isMiniInteractive,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            if (expandFraction.value < 0.34f) {
+                                expandToFullPlayer()
+                            }
                         },
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -4580,223 +4643,162 @@ fun NativeMusicLibrarySheet(
     var activeTab by remember { mutableIntStateOf(0) } // 0=Liked, 1=History
     val libraryListState = rememberLazyListState()
     val density = LocalDensity.current
-    val dismissThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
-    val sheetDragOffsetY = remember { Animatable(0f) }
-
-    fun releaseSheetDrag(velocityY: Float) {
-        if (sheetDragOffsetY.value >= dismissThresholdPx || (sheetDragOffsetY.value > 0f && velocityY >= 240f)) {
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onDismiss()
-        } else {
-            scope.launch {
-                sheetDragOffsetY.animateTo(0f, KashishMotion.LivingFlowSheetSpring)
-            }
-        }
-    }
-
-    val librarySwipeConnection = remember(libraryListState, dismissThresholdPx, onDismiss) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                val curY = sheetDragOffsetY.value
-                // If the sheet is already pulled down and user drags back up, return sheet to 0 before scrolling list
-                if (available.y < 0f && curY > 0f) {
-                    val consumedY = (-curY).coerceAtLeast(available.y)
-                    scope.launch {
-                        sheetDragOffsetY.snapTo((curY + consumedY).coerceAtLeast(0f))
-                    }
-                    return Offset(0f, consumedY)
-                }
-                val listIsAtTop = libraryListState.firstVisibleItemIndex == 0 &&
-                    libraryListState.firstVisibleItemScrollOffset == 0
-                if (source == NestedScrollSource.Drag && available.y > 0f && listIsAtTop) {
-                    scope.launch {
-                        sheetDragOffsetY.snapTo((sheetDragOffsetY.value + available.y).coerceAtLeast(0f))
-                    }
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource
-            ): Offset {
-                val listIsAtTop = libraryListState.firstVisibleItemIndex == 0 &&
-                    libraryListState.firstVisibleItemScrollOffset == 0
-                if (source == NestedScrollSource.Drag && available.y > 0f && listIsAtTop) {
-                    scope.launch {
-                        sheetDragOffsetY.snapTo((sheetDragOffsetY.value + available.y).coerceAtLeast(0f))
-                    }
-                    return Offset(0f, available.y)
-                }
-                return Offset.Zero
-            }
-
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                if (sheetDragOffsetY.value > 0f) {
-                    if (sheetDragOffsetY.value >= dismissThresholdPx || available.y >= 240f) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onDismiss()
-                    } else {
-                        sheetDragOffsetY.animateTo(0f, KashishMotion.LivingFlowSheetSpring)
-                    }
-                    return available
-                }
-                return Velocity.Zero
-            }
-        }
-    }
 
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnBackPress = false)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0x99000000))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                ),
-            contentAlignment = Alignment.BottomCenter
-        ) {
-            KashishSurfaceCard(
+        val dialogView = LocalView.current
+        SideEffect {
+            (dialogView.parent as? DialogWindowProvider)?.window?.let { win ->
+                win.setWindowAnimations(0)
+                win.setDimAmount(0f)
+            }
+        }
+
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val fullHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+            val sheetMaxHeightPx = (fullHeightPx * 0.84f).coerceAtLeast(1f)
+            val dismissThresholdPx = remember(density, sheetMaxHeightPx) {
+                with(density) { 56.dp.toPx() }.coerceAtMost(sheetMaxHeightPx * 0.28f)
+            }
+            val sheetDragOffsetY = remember { Animatable(sheetMaxHeightPx) }
+            var isDismissing by remember { mutableStateOf(false) }
+
+            LaunchedEffect(Unit) {
+                sheetDragOffsetY.animateTo(
+                    targetValue = 0f,
+                    animationSpec = KashishMotion.LivingFlowSheetSpring
+                )
+            }
+
+            fun dismissSheet(initialVelocityY: Float = 0f) {
+                if (isDismissing) return
+                isDismissing = true
+                scope.launch {
+                    sheetDragOffsetY.animateTo(
+                        targetValue = sheetMaxHeightPx,
+                        animationSpec = KashishMotion.LivingFlowSheetSpring,
+                        initialVelocity = initialVelocityY.coerceAtLeast(0f)
+                    )
+                    onDismiss()
+                }
+            }
+
+            BackHandler(enabled = !isDismissing) {
+                dismissSheet()
+            }
+
+            fun releaseSheetDrag(velocityY: Float) {
+                if (isDismissing) return
+                val curY = sheetDragOffsetY.value
+                if (curY >= dismissThresholdPx || (curY > 0f && velocityY >= 240f)) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    dismissSheet(initialVelocityY = velocityY)
+                } else {
+                    scope.launch {
+                        sheetDragOffsetY.animateTo(
+                            targetValue = 0f,
+                            animationSpec = KashishMotion.LivingFlowSheetSpring,
+                            initialVelocity = velocityY
+                        )
+                    }
+                }
+            }
+
+            val librarySwipeConnection = remember(libraryListState, dismissThresholdPx, sheetMaxHeightPx) {
+                object : NestedScrollConnection {
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (isDismissing) return available
+                        val curY = sheetDragOffsetY.value
+                        // Synchronously snap back toward 0 before list scrolls up (zero coroutine frame lag)
+                        if (available.y < 0f && curY > 0f) {
+                            val consumedY = (-curY).coerceAtLeast(available.y)
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                sheetDragOffsetY.snapTo((curY + consumedY).coerceAtLeast(0f))
+                            }
+                            return Offset(0f, consumedY)
+                        }
+                        val listIsAtTop = libraryListState.firstVisibleItemIndex == 0 &&
+                            libraryListState.firstVisibleItemScrollOffset == 0
+                        if (source == NestedScrollSource.Drag && available.y > 0f && listIsAtTop) {
+                            val nextY = (curY + available.y).coerceIn(0f, sheetMaxHeightPx)
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                sheetDragOffsetY.snapTo(nextY)
+                            }
+                            return Offset(0f, available.y)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override fun onPostScroll(
+                        consumed: Offset,
+                        available: Offset,
+                        source: NestedScrollSource
+                    ): Offset {
+                        if (isDismissing) return Offset.Zero
+                        val listIsAtTop = libraryListState.firstVisibleItemIndex == 0 &&
+                            libraryListState.firstVisibleItemScrollOffset == 0
+                        if (source == NestedScrollSource.Drag && available.y > 0f && listIsAtTop) {
+                            val nextY = (sheetDragOffsetY.value + available.y).coerceIn(0f, sheetMaxHeightPx)
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                sheetDragOffsetY.snapTo(nextY)
+                            }
+                            return Offset(0f, available.y)
+                        }
+                        return Offset.Zero
+                    }
+
+                    override suspend fun onPreFling(available: Velocity): Velocity {
+                        if (isDismissing) return available
+                        if (sheetDragOffsetY.value > 0f) {
+                            releaseSheetDrag(available.y)
+                            return available
+                        }
+                        return Velocity.Zero
+                    }
+                }
+            }
+
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.84f)
-                    .nestedScroll(librarySwipeConnection)
-                    .graphicsLayer { translationY = sheetDragOffsetY.value }
+                    .fillMaxSize()
+                    .drawBehind {
+                        val progress = 1f - (sheetDragOffsetY.value / sheetMaxHeightPx).coerceIn(0f, 1f)
+                        drawRect(Color.Black.copy(alpha = 0.60f * progress))
+                    }
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {},
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                containerColor = t.ytmSheetBg,
-                borderColor = t.ytmBorder
+                        indication = null,
+                        onClick = { if (!isDismissing) dismissSheet() }
+                    ),
+                contentAlignment = Alignment.BottomCenter
             ) {
-                Column(
+                KashishSurfaceCard(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.84f)
+                        .graphicsLayer { translationY = sheetDragOffsetY.value }
+                        .nestedScroll(librarySwipeConnection)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {},
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    containerColor = t.ytmSheetBg,
+                    borderColor = t.ytmBorder
                 ) {
-                    // Top Drag Handle + Swipe-Down Sensor Area (tracks cumulative delta so translationY never zeroes velocity)
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .pointerInput(dismissThresholdPx) {
-                                val velocityTracker = VelocityTracker()
-                                var totalDy = 0f
-                                detectVerticalDragGestures(
-                                    onDragStart = {
-                                        velocityTracker.resetTracking()
-                                        totalDy = 0f
-                                    },
-                                    onVerticalDrag = { change, dragAmount ->
-                                        change.consume()
-                                        totalDy += dragAmount
-                                        velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDy))
-                                        val nextY = (sheetDragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                                        scope.launch { sheetDragOffsetY.snapTo(nextY) }
-                                    },
-                                    onDragEnd = {
-                                        val vy = velocityTracker.calculateVelocity().y
-                                        releaseSheetDrag(vy)
-                                    },
-                                    onDragCancel = {
-                                        releaseSheetDrag(0f)
-                                    }
-                                )
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .fillMaxSize()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 10.dp)
                     ) {
-                        Box(
+                        // Top Drag Handle + Swipe-Down Sensor Area (tracks cumulative delta + UNDISPATCHED snapTo)
+                        Column(
                             modifier = Modifier
-                                .padding(top = 4.dp, bottom = 8.dp)
-                                .size(width = 44.dp, height = 4.5.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(t.ytmTextMuted.copy(alpha = 0.45f))
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = t.ytmAccent)
-                                Text(
-                                    text = "Your Music Library",
-                                    color = t.ytmText,
-                                    fontSize = 19.sp,
-                                    fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            IconButton(
-                                onClick = onDismiss,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmText)
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        listOf("Liked (${favorites.size})", "History (${recent.size})").forEachIndexed { idx, label ->
-                            val selected = activeTab == idx
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 44.dp)
-                                    .kashishTouchClickable(pressedScale = 0.95f) { activeTab = idx }
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) t.ytmChipActiveBg else t.ytmChipBg)
-                                    .border(
-                                        1.dp,
-                                        if (selected) t.ytmChipActiveBg else t.ytmBorder,
-                                        RoundedCornerShape(999.dp)
-                                    )
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) t.ytmChipActiveText else t.ytmChipText,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    val displayedSongs = remember(activeTab, favorites, recent) {
-                        when (activeTab) {
-                            0 -> favorites.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
-                            else -> recent.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
-                        }
-                    }
-
-                    if (displayedSongs.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
                                 .fillMaxWidth()
-                                .pointerInput(dismissThresholdPx) {
+                                .pointerInput(dismissThresholdPx, sheetMaxHeightPx) {
                                     val velocityTracker = VelocityTracker()
                                     var totalDy = 0f
                                     detectVerticalDragGestures(
@@ -4805,53 +4807,169 @@ fun NativeMusicLibrarySheet(
                                             totalDy = 0f
                                         },
                                         onVerticalDrag = { change, dragAmount ->
+                                            if (isDismissing) return@detectVerticalDragGestures
                                             change.consume()
                                             totalDy += dragAmount
                                             velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDy))
-                                            val nextY = (sheetDragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                                            scope.launch { sheetDragOffsetY.snapTo(nextY) }
+                                            val nextY = (sheetDragOffsetY.value + dragAmount).coerceIn(0f, sheetMaxHeightPx)
+                                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                sheetDragOffsetY.snapTo(nextY)
+                                            }
                                         },
                                         onDragEnd = {
-                                            releaseSheetDrag(velocityTracker.calculateVelocity().y)
+                                            val vy = velocityTracker.calculateVelocity().y
+                                            releaseSheetDrag(vy)
                                         },
                                         onDragCancel = {
                                             releaseSheetDrag(0f)
                                         }
                                     )
                                 },
-                            contentAlignment = Alignment.Center
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text(
-                                text = when (activeTab) {
-                                    0 -> "Tap the heart on any song to build your Liked collection 💖"
-                                    else -> "Songs you play will appear here automatically 🎵"
-                                },
-                                color = t.ytmTextMuted,
-                                fontSize = 13.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(24.dp)
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 4.dp, bottom = 8.dp)
+                                    .size(width = 44.dp, height = 4.5.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(t.ytmTextMuted.copy(alpha = 0.45f))
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = t.ytmAccent)
+                                    Text(
+                                        text = "Your Music Library",
+                                        color = t.ytmText,
+                                        fontSize = 19.sp,
+                                        fontFamily = FontFamily.Serif,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { dismissSheet() },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmText)
+                                }
+                            }
                         }
-                    } else {
-                        LazyColumn(
-                            state = libraryListState,
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            items(displayedSongs, key = { "lib_${activeTab}_${it.videoId}" }) { song ->
-                                SongListRowCard(
-                                    song = song,
-                                    isActive = activeVideoId == song.videoId,
-                                    isFavorite = favIds.contains(song.videoId),
-                                    onPlay = {
-                                        NativeMusicSession.playSong(context, song, displayedSongs)
-                                        onDismiss()
-                                        onOpenNowPlaying()
+                            listOf("Liked (${favorites.size})", "History (${recent.size})").forEachIndexed { idx, label ->
+                                val selected = activeTab == idx
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .kashishTouchClickable(pressedScale = 0.95f) { activeTab = idx }
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (selected) t.ytmChipActiveBg else t.ytmChipBg)
+                                        .border(
+                                            1.dp,
+                                            if (selected) t.ytmChipActiveBg else t.ytmBorder,
+                                            RoundedCornerShape(999.dp)
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) t.ytmChipActiveText else t.ytmChipText,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        val displayedSongs = remember(activeTab, favorites, recent) {
+                            when (activeTab) {
+                                0 -> favorites.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
+                                else -> recent.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
+                            }
+                        }
+
+                        if (displayedSongs.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .pointerInput(dismissThresholdPx, sheetMaxHeightPx) {
+                                        val velocityTracker = VelocityTracker()
+                                        var totalDy = 0f
+                                        detectVerticalDragGestures(
+                                            onDragStart = {
+                                                velocityTracker.resetTracking()
+                                                totalDy = 0f
+                                            },
+                                            onVerticalDrag = { change, dragAmount ->
+                                                if (isDismissing) return@detectVerticalDragGestures
+                                                change.consume()
+                                                totalDy += dragAmount
+                                                velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDy))
+                                                val nextY = (sheetDragOffsetY.value + dragAmount).coerceIn(0f, sheetMaxHeightPx)
+                                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                                    sheetDragOffsetY.snapTo(nextY)
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                releaseSheetDrag(velocityTracker.calculateVelocity().y)
+                                            },
+                                            onDragCancel = {
+                                                releaseSheetDrag(0f)
+                                            }
+                                        )
                                     },
-                                    onToggleFavorite = {
-                                        NativeMusicSession.toggleFavorite(context, song)
-                                    }
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = when (activeTab) {
+                                        0 -> "Tap the heart on any song to build your Liked collection 💖"
+                                        else -> "Songs you play will appear here automatically 🎵"
+                                    },
+                                    color = t.ytmTextMuted,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(24.dp)
                                 )
+                            }
+                        } else {
+                            LazyColumn(
+                                state = libraryListState,
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                items(displayedSongs, key = { "lib_${activeTab}_${it.videoId}" }) { song ->
+                                    SongListRowCard(
+                                        song = song,
+                                        isActive = activeVideoId == song.videoId,
+                                        isFavorite = favIds.contains(song.videoId),
+                                        onPlay = {
+                                            NativeMusicSession.playSong(context, song, displayedSongs)
+                                            onOpenNowPlaying()
+                                            dismissSheet()
+                                        },
+                                        onToggleFavorite = {
+                                            NativeMusicSession.toggleFavorite(context, song)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }

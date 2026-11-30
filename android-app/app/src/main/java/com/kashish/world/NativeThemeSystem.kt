@@ -571,29 +571,39 @@ object KashishMotion {
         stiffness = 900f
     )
 
-    // Fluid sheet expansion/contraction with natural settle and zero robotic stiffness
+    // Fluid pixel-based sheet expansion/contraction with sub-pixel settle (0.5px threshold eliminates end-of-travel snap)
     val LivingFlowSheetSpring = spring<Float>(
-        dampingRatio = 0.90f,
-        stiffness = 720f
+        dampingRatio = 0.92f,
+        stiffness = 480f,
+        visibilityThreshold = 0.5f
+    )
+
+    // Ultra-smooth normalized (0f..1f) morph spring for Full Player <-> Mini Player & Bottom Nav transitions
+    val LivingFlowMorphSpring = spring<Float>(
+        dampingRatio = 0.92f,
+        stiffness = 460f,
+        visibilityThreshold = 0.0005f
     )
 
     // Fast, interruptible tab and screen transitions
     val LivingFlowTabSpring = spring<Float>(
-        dampingRatio = 0.86f,
-        stiffness = 640f
+        dampingRatio = 0.88f,
+        stiffness = 580f,
+        visibilityThreshold = 0.001f
     )
 
     // Subtle elastic deformation & snap-back for swipeable cards/artwork
     val LivingFlowElasticSpring = spring<Float>(
-        dampingRatio = 0.78f,
-        stiffness = 540f
+        dampingRatio = 0.80f,
+        stiffness = 500f,
+        visibilityThreshold = 0.5f
     )
 
     val LiquidSpring = LivingFlowTouchSpring
     val ButterSnap = LivingFlowSheetSpring
     val IntOffsetSpring = spring<IntOffset>(
-        dampingRatio = 0.86f,
-        stiffness = 640f
+        dampingRatio = 0.88f,
+        stiffness = 560f
     )
 }
 
