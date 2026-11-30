@@ -5,11 +5,22 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -18,13 +29,17 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,6 +61,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,7 +70,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -64,10 +85,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import coil.Coil
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -204,7 +228,7 @@ fun NativeGalleryScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -223,18 +247,26 @@ fun NativeGalleryScreen(
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 10.dp)
+                    ) {
                         Text(
                             text = "Precious Frames 📸",
                             color = t.text,
-                            fontSize = 18.sp,
+                            fontSize = 17.5.sp,
                             fontFamily = FontFamily.Serif,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = if (displayItems.isNotEmpty()) "${displayItems.size} cherished moments" else "Tap refresh to sync frames",
                             color = t.textSoft,
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     var showUploadPicker by remember { mutableStateOf(false) }
@@ -296,41 +328,47 @@ fun NativeGalleryScreen(
                         }
                     }
 
-                    if (site.features.galleryUpload) {
-                        IconButton(
-                            onClick = { showUploadPicker = true },
-                            enabled = !isUploadingMedia,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(t.accent.copy(alpha = 0.16f))
-                        ) {
-                            if (isUploadingMedia) {
-                                CircularProgressIndicator(color = t.accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Rounded.CloudUpload,
-                                    contentDescription = "Upload",
-                                    tint = t.accent,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (site.features.galleryUpload) {
+                            IconButton(
+                                onClick = { showUploadPicker = true },
+                                enabled = !isUploadingMedia,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(t.accent.copy(alpha = 0.16f))
+                                    .border(1.dp, t.accent.copy(alpha = 0.28f), CircleShape)
+                            ) {
+                                if (isUploadingMedia) {
+                                    CircularProgressIndicator(color = t.accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CloudUpload,
+                                        contentDescription = "Upload",
+                                        tint = t.accent,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
-                    IconButton(
-                        onClick = { refreshGallery() },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(t.cardSubtle)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Refresh,
-                            contentDescription = "Refresh",
-                            tint = t.accent,
-                            modifier = Modifier.size(19.dp)
-                        )
+                        IconButton(
+                            onClick = { refreshGallery() },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(t.cardSubtle)
+                                .border(1.dp, t.cardBorder, CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = "Refresh",
+                                tint = t.accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
 
                     if (showUploadPicker) {
@@ -567,48 +605,248 @@ fun NativeGalleryScreen(
         }
     }
 
-    selectedPhoto?.let { photo ->
-        val resolvedLightbox = rememberResolvedImageModel(photo.url)
-        Dialog(
-            onDismissRequest = { selectedPhoto = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+    selectedPhoto?.let { activePhoto ->
+        val startIndex = remember(activePhoto.id, filteredItems) {
+            filteredItems.indexOfFirst { it.id == activePhoto.id }.coerceAtLeast(0)
+        }
+        if (filteredItems.isNotEmpty()) {
+            ZoomableGalleryPagerDialog(
+                items = filteredItems,
+                initialIndex = startIndex,
+                onDismiss = { selectedPhoto = null }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ZoomableGalleryPagerDialog(
+    items: List<NativeGalleryItem>,
+    initialIndex: Int,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val pagerState = rememberPagerState(
+        initialPage = initialIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)),
+        pageCount = { items.size }
+    )
+    var showChrome by remember { mutableStateOf(true) }
+    var isCurrentPageZoomed by remember { mutableStateOf(false) }
+
+    // Prefetch adjacent HTTP/HTTPS gallery frames cleanly via Coil
+    LaunchedEffect(pagerState.currentPage, items) {
+        val loader = Coil.imageLoader(context)
+        listOf(pagerState.currentPage - 1, pagerState.currentPage + 1)
+            .filter { it in items.indices }
+            .forEach { adjIdx ->
+                val adj = items[adjIdx]
+                if (adj.url.startsWith("http", ignoreCase = true)) {
+                    val req = ImageRequest.Builder(context)
+                        .data(adj.url)
+                        .memoryCacheKey("gallery_${adj.id}")
+                        .diskCacheKey("gallery_${adj.id}")
+                        .build()
+                    loader.enqueue(req)
+                }
+            }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFA050409))
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xF5050409))
-                    .clickable { selectedPhoto = null }
-            ) {
-                if (resolvedLightbox != null) {
-                    AsyncImage(
-                        model = resolvedLightbox,
-                        contentDescription = photo.caption,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp)
-                    )
+            HorizontalPager(
+                state = pagerState,
+                userScrollEnabled = !isCurrentPageZoomed,
+                key = { page -> items[page].id },
+                modifier = Modifier.fillMaxSize()
+            ) { page ->
+                val photo = items[page]
+                val resolvedLightbox = rememberResolvedImageModel(photo.url)
+                var scale by remember(photo.id) { mutableFloatStateOf(1f) }
+                var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
+
+                LaunchedEffect(pagerState.settledPage, page) {
+                    if (pagerState.settledPage != page) {
+                        scale = 1f
+                        offset = Offset.Zero
+                    } else {
+                        isCurrentPageZoomed = scale > 1.02f
+                    }
                 }
-                IconButton(
-                    onClick = { selectedPhoto = null },
+
+                LaunchedEffect(scale, pagerState.currentPage) {
+                    if (pagerState.currentPage == page) {
+                        isCurrentPageZoomed = scale > 1.02f
+                    }
+                }
+
+                BoxWithConstraints(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(20.dp)
-                        .clip(CircleShape)
-                        .background(Color(0x66FFFFFF))
+                        .fillMaxSize()
+                        .pointerInput(photo.id) {
+                            detectTapGestures(
+                                onTap = { showChrome = !showChrome },
+                                onDoubleTap = { tapOffset ->
+                                    if (scale > 1.05f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        val targetScale = 2.5f
+                                        val center = Offset(size.width / 2f, size.height / 2f)
+                                        val rawOffset = (center - tapOffset) * (targetScale - 1f)
+                                        val maxX = ((size.width * targetScale - size.width) / 2f).coerceAtLeast(0f)
+                                        val maxY = ((size.height * targetScale - size.height) / 2f).coerceAtLeast(0f)
+                                        scale = targetScale
+                                        offset = Offset(
+                                            x = rawOffset.x.coerceIn(-maxX, maxX),
+                                            y = rawOffset.y.coerceIn(-maxY, maxY)
+                                        )
+                                    }
+                                    if (pagerState.currentPage == page) {
+                                        isCurrentPageZoomed = scale > 1.02f
+                                    }
+                                }
+                            )
+                        }
+                        .pointerInput(photo.id) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pointerCount = event.changes.count { it.pressed }
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+
+                                    if (pointerCount >= 2 || scale > 1.02f) {
+                                        val nextScale = (scale * zoomChange).coerceIn(1f, 4f)
+                                        val maxX = ((size.width * nextScale - size.width) / 2f).coerceAtLeast(0f)
+                                        val maxY = ((size.height * nextScale - size.height) / 2f).coerceAtLeast(0f)
+                                        val rawOffset = if (nextScale <= 1.02f) {
+                                            Offset.Zero
+                                        } else {
+                                            Offset(
+                                                x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
+                                                y = (offset.y + panChange.y).coerceIn(-maxY, maxY)
+                                            )
+                                        }
+                                        scale = if (nextScale <= 1.01f) 1f else nextScale
+                                        offset = rawOffset
+                                        if (pagerState.currentPage == page) {
+                                            isCurrentPageZoomed = scale > 1.02f
+                                        }
+                                        if (pointerCount >= 2 || (scale > 1.02f && (abs(panChange.x) > 0.5f || abs(panChange.y) > 0.5f))) {
+                                            event.changes.forEach { change ->
+                                                if (change.positionChanged()) change.consume()
+                                            }
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+                    if (resolvedLightbox != null) {
+                        val imageReq = remember(photo.id, resolvedLightbox) {
+                            ImageRequest.Builder(context)
+                                .data(resolvedLightbox)
+                                .memoryCacheKey("gallery_${photo.id}")
+                                .diskCacheKey("gallery_${photo.id}")
+                                .allowHardware(true)
+                                .crossfade(140)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = imageReq,
+                            contentDescription = photo.caption,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offset.x
+                                    translationY = offset.y
+                                }
+                        )
+                    } else {
+                        CircularProgressIndicator(color = Color.White)
+                    }
                 }
-                if (photo.caption.isNotBlank()) {
+            }
+
+            AnimatedVisibility(
+                visible = showChrome,
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color(0x73000000))
+                            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "${pagerState.currentPage + 1} / ${items.size}",
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x73000000))
+                            .border(1.dp, Color(0x33FFFFFF), CircleShape)
+                    ) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = Color.White)
+                    }
+                }
+            }
+
+            val currentPhoto = items.getOrNull(pagerState.currentPage)
+            AnimatedVisibility(
+                visible = showChrome && currentPhoto != null && currentPhoto.caption.isNotBlank(),
+                enter = fadeIn(tween(150)),
+                exit = fadeOut(tween(150)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0x8A050409))
+                        .navigationBarsPadding()
+                        .padding(horizontal = 24.dp, vertical = 16.dp),
+                    contentAlignment = Alignment.Center
+                ) {
                     Text(
-                        text = photo.caption,
+                        text = currentPhoto?.caption.orEmpty(),
                         color = Color.White,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(24.dp)
+                        textAlign = TextAlign.Center
                     )
                 }
             }

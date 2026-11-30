@@ -242,7 +242,7 @@ fun NativeSecretLetterScreen(
                             },
                             placeholder = {
                                 Text(
-                                    text = "Enter secret code (MMYYDD)",
+                                    text = "Enter Secret Code",
                                     color = t.textSoft.copy(alpha = 0.65f),
                                     fontSize = 14.sp
                                 )

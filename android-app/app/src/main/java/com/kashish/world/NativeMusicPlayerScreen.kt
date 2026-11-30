@@ -7,14 +7,15 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
@@ -38,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -165,6 +167,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 enum class NativeRepeatMode { OFF, ALL, ONE }
 
@@ -247,8 +251,11 @@ object NativeMusicSession {
     private val _shuffleEnabled = MutableStateFlow(false)
     val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
 
-    private val _repeatMode = MutableStateFlow(NativeRepeatMode.ALL)
+    private val _repeatMode = MutableStateFlow(NativeRepeatMode.OFF)
     val repeatMode: StateFlow<NativeRepeatMode> = _repeatMode.asStateFlow()
+
+    private val _lastSkipDirection = MutableStateFlow(1)
+    val lastSkipDirection: StateFlow<Int> = _lastSkipDirection.asStateFlow()
 
     private val _sleepTimerSecLeft = MutableStateFlow(0)
     val sleepTimerSecLeft: StateFlow<Int> = _sleepTimerSecLeft.asStateFlow()
@@ -256,10 +263,16 @@ object NativeMusicSession {
     private val _sleepAtEndOfTrack = MutableStateFlow(false)
     val sleepAtEndOfTrack: StateFlow<Boolean> = _sleepAtEndOfTrack.asStateFlow()
 
+    private val queueLock = Any()
+    private val navigationGeneration = AtomicLong(0L)
     private var sleepTimerJob: Job? = null
+    @Volatile
     private var relatedQueueJob: Job? = null
     private val playHistory = ArrayDeque<NativeSongItem>()
+    @Volatile
     private var currentActiveSong: NativeSongItem? = null
+    @Volatile
+    private var currentQueueIndex: Int = -1
     private val _isUpNextLoading = MutableStateFlow(false)
     val isUpNextLoading: StateFlow<Boolean> = _isUpNextLoading.asStateFlow()
     @Volatile
@@ -357,10 +370,17 @@ object NativeMusicSession {
                 return
             }
             NativeRepeatMode.OFF -> {
-                val list = _queue.value.ifEmpty { _quickPicks.value }
+                val (list, idx) = synchronized(queueLock) {
+                    val activeList = _queue.value.ifEmpty { _quickPicks.value }
+                    val curId = currentActiveSong?.videoId ?: NativeMusicPlayerEngine.playbackStateFlow.value.videoId
+                    val resolvedIdx = if (currentQueueIndex in activeList.indices && activeList[currentQueueIndex].videoId == curId) {
+                        currentQueueIndex
+                    } else {
+                        activeList.indexOfFirst { it.videoId == curId }
+                    }
+                    activeList to resolvedIdx
+                }
                 if (list.isEmpty()) return
-                val currentId = NativeMusicPlayerEngine.playbackStateFlow.value.videoId
-                val idx = list.indexOfFirst { it.videoId == currentId }
                 if (!_shuffleEnabled.value && (idx < 0 || idx >= list.lastIndex)) {
                     return
                 }
@@ -393,26 +413,45 @@ object NativeMusicSession {
         context: Context,
         song: NativeSongItem,
         sourceList: List<NativeSongItem> = emptyList(),
-        recordHistory: Boolean = true
+        recordHistory: Boolean = true,
+        preserveQueueOrder: Boolean = false,
+        skipDirection: Int = 1
     ) {
         val appCtx = context.applicationContext
         initEq(appCtx)
-        val prevActive = currentActiveSong
-        if (recordHistory && prevActive != null && prevActive.videoId != song.videoId) {
-            if (playHistory.lastOrNull()?.videoId != prevActive.videoId) {
-                playHistory.addLast(prevActive)
-                if (playHistory.size > 50) {
-                    playHistory.removeFirst()
+        _lastSkipDirection.value = if (skipDirection < 0) -1 else 1
+
+        val gen: Long
+        val updatedQueue: List<NativeSongItem>
+        val activeIdx: Int
+
+        synchronized(queueLock) {
+            gen = navigationGeneration.incrementAndGet()
+            relatedQueueJob?.cancel()
+            relatedQueueJob = null
+
+            val prevActive = currentActiveSong
+            if (recordHistory && prevActive != null && prevActive.videoId != song.videoId) {
+                if (playHistory.lastOrNull()?.videoId != prevActive.videoId) {
+                    playHistory.addLast(prevActive)
+                    if (playHistory.size > 50) {
+                        playHistory.removeFirst()
+                    }
                 }
             }
+            currentActiveSong = song
+
+            val baseSource = if (sourceList.isNotEmpty()) sourceList else _queue.value
+            val existingIdx = baseSource.indexOfFirst { it.videoId == song.videoId }
+            updatedQueue = when {
+                preserveQueueOrder && existingIdx >= 0 -> baseSource
+                existingIdx >= 0 && sourceList.isNotEmpty() -> baseSource
+                else -> listOf(song) + baseSource.filter { it.videoId != song.videoId }
+            }
+            activeIdx = updatedQueue.indexOfFirst { it.videoId == song.videoId }.coerceAtLeast(0)
+            currentQueueIndex = activeIdx
+            _queue.value = updatedQueue
         }
-        currentActiveSong = song
-        val initialTail = if (sourceList.isNotEmpty()) {
-            sourceList.filter { it.videoId != song.videoId }
-        } else {
-            _queue.value.filter { it.videoId != song.videoId }
-        }
-        _queue.value = listOf(song) + initialTail
 
         NativeMusicPlayerEngine.playTrack(
             context = appCtx,
@@ -423,58 +462,96 @@ object NativeMusicSession {
             startSeconds = 0.0
         )
 
-        // Preload immediate next candidate while dynamic Up Next radio loads
-        initialTail.firstOrNull()?.let { nextSong ->
-            NativeMusicPlayerEngine.preloadTrack(nextSong.videoId, nextSong.title, nextSong.artist)
+        // Preload immediate next candidate in queue
+        val immediateNext = updatedQueue.getOrNull(activeIdx + 1)
+            ?: if (updatedQueue.size > 1) updatedQueue.firstOrNull() else null
+        if (immediateNext != null && immediateNext.videoId != song.videoId) {
+            NativeMusicPlayerEngine.preloadTrack(immediateNext.videoId, immediateNext.title, immediateNext.artist)
         }
 
-        // Dynamically fetch tailored YouTube Music Automix Radio + related songs for Up Next
-        relatedQueueJob?.cancel()
-        relatedQueueJob = sessionScope.launch {
-            _isUpNextLoading.value = true
-            try {
-                val rawRelated = NativeMediaDataService.fetchRelatedUpNextSongsSync(
-                    context = appCtx,
-                    videoId = song.videoId,
-                    title = song.title,
-                    artist = song.artist,
-                    moodFilter = _upNextFilter.value
-                )
-                val relatedSongs = parseNativeSongsJson(rawRelated)
-                if (relatedSongs.isNotEmpty()) {
-                    _upNextRecommendations.value = relatedSongs
-                }
-                if (relatedSongs.isNotEmpty() &&
-                    NativeMusicPlayerEngine.playbackStateFlow.value.videoId == song.videoId
-                ) {
-                    val merged = LinkedHashMap<String, NativeSongItem>()
-                    merged[song.videoId] = song
-                    // Place tailored related tracks right after the active song
-                    for (rel in relatedSongs) {
-                        if (!merged.containsKey(rel.videoId)) {
-                            merged[rel.videoId] = rel
+        // Only expand Up Next radio recommendations when starting a fresh pick or near the tail of the queue,
+        // and strictly guard updates with the monotonic navigationGeneration token so rapid taps never scramble indices.
+        val shouldFetchRadio = !preserveQueueOrder || (updatedQueue.size - 1 - activeIdx) <= 2
+        if (shouldFetchRadio) {
+            relatedQueueJob = sessionScope.launch {
+                _isUpNextLoading.value = true
+                try {
+                    val rawRelated = NativeMediaDataService.fetchRelatedUpNextSongsSync(
+                        context = appCtx,
+                        videoId = song.videoId,
+                        title = song.title,
+                        artist = song.artist,
+                        moodFilter = _upNextFilter.value
+                    )
+                    if (gen != navigationGeneration.get()) return@launch
+                    val relatedSongs = parseNativeSongsJson(rawRelated)
+                    if (relatedSongs.isNotEmpty()) {
+                        _upNextRecommendations.value = relatedSongs
+                    }
+                    if (relatedSongs.isNotEmpty() && gen == navigationGeneration.get()) {
+                        var firstUpNext: NativeSongItem? = null
+                        synchronized(queueLock) {
+                            if (gen != navigationGeneration.get() || currentActiveSong?.videoId != song.videoId) {
+                                return@synchronized
+                            }
+                            val currentQ = _queue.value
+                            val idx = currentQ.indexOfFirst { it.videoId == song.videoId }
+                            if (idx < 0) return@synchronized
+
+                            val prefix = currentQ.subList(0, idx + 1)
+                            val existingTail = currentQ.subList(idx + 1, currentQ.size)
+                            val merged = LinkedHashMap<String, NativeSongItem>()
+                            for (item in prefix) {
+                                merged[item.videoId] = item
+                            }
+                            if (preserveQueueOrder) {
+                                // Keep existing queue order intact ahead of new recommendations
+                                for (item in existingTail) {
+                                    if (!merged.containsKey(item.videoId) && merged.size < 40) {
+                                        merged[item.videoId] = item
+                                    }
+                                }
+                                for (rel in relatedSongs) {
+                                    if (!merged.containsKey(rel.videoId) && merged.size < 40) {
+                                        merged[rel.videoId] = rel
+                                    }
+                                }
+                            } else {
+                                for (rel in relatedSongs) {
+                                    if (!merged.containsKey(rel.videoId) && merged.size < 40) {
+                                        merged[rel.videoId] = rel
+                                    }
+                                }
+                                for (item in existingTail) {
+                                    if (!merged.containsKey(item.videoId) && merged.size < 40) {
+                                        merged[item.videoId] = item
+                                    }
+                                }
+                            }
+                            val finalQueue = merged.values.toList()
+                            _queue.value = finalQueue
+                            currentQueueIndex = idx
+                            firstUpNext = finalQueue.getOrNull(idx + 1)
+                        }
+                        if (gen == navigationGeneration.get()) {
+                            firstUpNext?.let { upNext ->
+                                NativeMusicPlayerEngine.preloadTrack(
+                                    upNext.videoId,
+                                    upNext.title,
+                                    upNext.artist
+                                )
+                            }
                         }
                     }
-                    // Keep any remaining tracks from the user's current list at the tail
-                    for (item in initialTail) {
-                        if (!merged.containsKey(item.videoId) && merged.size < 36) {
-                            merged[item.videoId] = item
-                        }
-                    }
-                    val updatedQueue = merged.values.toList()
-                    _queue.value = updatedQueue
-                    updatedQueue.getOrNull(1)?.let { firstUpNext ->
-                        NativeMusicPlayerEngine.preloadTrack(
-                            firstUpNext.videoId,
-                            firstUpNext.title,
-                            firstUpNext.artist
-                        )
+                } catch (_: Exception) {
+                } finally {
+                    if (gen == navigationGeneration.get()) {
+                        _isUpNextLoading.value = false
                     }
                 }
-            } catch (_: Exception) {
-            } finally {
-                _isUpNextLoading.value = false
             }
+        } else {
+            _isUpNextLoading.value = false
         }
 
         sessionScope.launch {
@@ -504,35 +581,67 @@ object NativeMusicSession {
     }
 
     fun skipNext(context: Context) {
-        val list = _queue.value.ifEmpty { _quickPicks.value }
-        if (list.isEmpty()) return
-        val currentId = NativeMusicPlayerEngine.playbackStateFlow.value.videoId
-        val next = if (_shuffleEnabled.value && list.size > 1) {
-            val candidates = list.filter { it.videoId != currentId }
-            candidates.randomOrNull() ?: list.first()
-        } else {
-            val idx = list.indexOfFirst { it.videoId == currentId }
-            list[(idx + 1) % list.size]
+        val (nextSong, listSnapshot) = synchronized(queueLock) {
+            val list = _queue.value.ifEmpty { _quickPicks.value }
+            if (list.isEmpty()) return
+            val currentId = currentActiveSong?.videoId
+                ?: NativeMusicPlayerEngine.playbackStateFlow.value.videoId
+            val next = if (_shuffleEnabled.value && list.size > 1) {
+                val candidates = list.filter { it.videoId != currentId }
+                candidates.randomOrNull() ?: list.first()
+            } else {
+                val idx = if (currentQueueIndex in list.indices && list[currentQueueIndex].videoId == currentId) {
+                    currentQueueIndex
+                } else {
+                    list.indexOfFirst { it.videoId == currentId }
+                }
+                val nextIdx = if (idx >= 0) (idx + 1) % list.size else 0
+                list[nextIdx]
+            }
+            next to list
         }
-        playSong(context, next, list)
+        playSong(
+            context = context,
+            song = nextSong,
+            sourceList = listSnapshot,
+            recordHistory = true,
+            preserveQueueOrder = true,
+            skipDirection = 1
+        )
     }
 
     fun skipPrevious(context: Context) {
-        val st = NativeMusicPlayerEngine.playbackStateFlow.value
-        if (st.currentPosSec > 4.0) {
+        if (NativeMusicPlayerEngine.getCurrentPositionSec() > 4.0) {
             NativeMusicPlayerEngine.seekTo(0.0)
             return
         }
-        if (playHistory.isNotEmpty()) {
-            val prev = playHistory.removeLast()
-            playSong(context, prev, _queue.value, recordHistory = false)
-            return
+        val (prevSong, listSnapshot) = synchronized(queueLock) {
+            val list = _queue.value.ifEmpty { _quickPicks.value }
+            val currentId = currentActiveSong?.videoId
+                ?: NativeMusicPlayerEngine.playbackStateFlow.value.videoId
+            while (playHistory.isNotEmpty()) {
+                val candidate = playHistory.removeLast()
+                if (candidate.videoId != currentId) {
+                    return@synchronized candidate to list
+                }
+            }
+            if (list.isEmpty()) return
+            val idx = if (currentQueueIndex in list.indices && list[currentQueueIndex].videoId == currentId) {
+                currentQueueIndex
+            } else {
+                list.indexOfFirst { it.videoId == currentId }
+            }
+            val prevIdx = if (idx > 0) idx - 1 else list.lastIndex
+            list[prevIdx] to list
         }
-        val list = _queue.value.ifEmpty { _quickPicks.value }
-        if (list.isEmpty()) return
-        val idx = list.indexOfFirst { it.videoId == st.videoId }
-        val prev = if (idx > 0) list[idx - 1] else list.last()
-        playSong(context, prev, list, recordHistory = false)
+        playSong(
+            context = context,
+            song = prevSong,
+            sourceList = listSnapshot,
+            recordHistory = false,
+            preserveQueueOrder = true,
+            skipDirection = -1
+        )
     }
 
     fun toggleFavorite(context: Context, song: NativeSongItem) {
@@ -559,38 +668,54 @@ object NativeMusicSession {
     }
 
     fun addToQueue(song: NativeSongItem) {
-        val current = _queue.value
-        if (current.none { it.videoId == song.videoId }) {
-            _queue.value = current + song
+        synchronized(queueLock) {
+            val current = _queue.value
+            if (current.none { it.videoId == song.videoId }) {
+                _queue.value = current + song
+            }
         }
     }
 
     fun playNext(song: NativeSongItem) {
-        val current = _queue.value
-        val activeId = NativeMusicPlayerEngine.playbackStateFlow.value.videoId
-        val activeIdx = current.indexOfFirst { it.videoId == activeId }
-        val withoutSong = current.filter { it.videoId != song.videoId }
-        if (activeIdx >= 0) {
-            val list = withoutSong.toMutableList()
-            val targetIdx = (activeIdx + 1).coerceAtMost(list.size)
-            list.add(targetIdx, song)
-            _queue.value = list
-        } else {
-            _queue.value = listOf(song) + withoutSong
+        synchronized(queueLock) {
+            val current = _queue.value
+            val activeId = currentActiveSong?.videoId ?: NativeMusicPlayerEngine.playbackStateFlow.value.videoId
+            val activeIdx = current.indexOfFirst { it.videoId == activeId }
+            val withoutSong = current.filter { it.videoId != song.videoId }
+            if (activeIdx >= 0) {
+                val list = withoutSong.toMutableList()
+                val newActiveIdx = list.indexOfFirst { it.videoId == activeId }.coerceAtLeast(0)
+                val targetIdx = (newActiveIdx + 1).coerceAtMost(list.size)
+                list.add(targetIdx, song)
+                _queue.value = list
+                currentQueueIndex = newActiveIdx
+            } else {
+                _queue.value = listOf(song) + withoutSong
+                currentQueueIndex = 0
+            }
         }
     }
 
     fun removeFromQueue(song: NativeSongItem) {
-        val current = _queue.value
-        _queue.value = current.filter { it.videoId != song.videoId }
+        synchronized(queueLock) {
+            val updated = _queue.value.filter { it.videoId != song.videoId }
+            _queue.value = updated
+            val activeId = currentActiveSong?.videoId
+            if (activeId != null) {
+                currentQueueIndex = updated.indexOfFirst { it.videoId == activeId }
+            }
+        }
     }
 
     fun clearQueueExceptCurrent() {
-        val current = _queue.value
-        val activeId = NativeMusicPlayerEngine.playbackStateFlow.value.videoId
-        val activeSong = current.firstOrNull { it.videoId == activeId } ?: currentActiveSong
-        if (activeSong != null) {
-            _queue.value = listOf(activeSong)
+        synchronized(queueLock) {
+            val current = _queue.value
+            val activeId = currentActiveSong?.videoId ?: NativeMusicPlayerEngine.playbackStateFlow.value.videoId
+            val activeSong = current.firstOrNull { it.videoId == activeId } ?: currentActiveSong
+            if (activeSong != null) {
+                _queue.value = listOf(activeSong)
+                currentQueueIndex = 0
+            }
         }
     }
 
@@ -605,6 +730,7 @@ object NativeMusicSession {
         val song = currentActiveSong ?: return
         val appCtx = context.applicationContext
         _upNextFilter.value = filter
+        val gen = navigationGeneration.get()
         relatedQueueJob?.cancel()
         relatedQueueJob = sessionScope.launch {
             _isUpNextLoading.value = true
@@ -616,13 +742,16 @@ object NativeMusicSession {
                     artist = song.artist,
                     moodFilter = filter
                 )
+                if (gen != navigationGeneration.get()) return@launch
                 val relatedSongs = parseNativeSongsJson(rawRelated)
                 if (relatedSongs.isNotEmpty()) {
                     _upNextRecommendations.value = relatedSongs
                 }
             } catch (_: Exception) {
             } finally {
-                _isUpNextLoading.value = false
+                if (gen == navigationGeneration.get()) {
+                    _isUpNextLoading.value = false
+                }
             }
         }
     }
@@ -2158,10 +2287,12 @@ fun NativeMiniPlayerBar(
     val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
     if (playback.videoId.isEmpty()) return
 
-    val dragOffsetY = remember(playback.videoId) { Animatable(0f) }
-    val dragOffsetX = remember(playback.videoId) { Animatable(0f) }
+    val viewConfig = androidx.compose.ui.platform.LocalViewConfiguration.current
+    val dragOffsetY = remember { Animatable(0f) }
+    val dragOffsetX = remember { Animatable(0f) }
     val dismissThresholdPx = remember(density) { with(density) { 18.dp.toPx() } }
     val horizontalThresholdPx = remember(density) { with(density) { 18.dp.toPx() } }
+    val touchSlopPx = remember(viewConfig) { viewConfig.touchSlop.coerceAtLeast(8f) }
     val maxSlidePx = remember(density) { with(density) { 88.dp.toPx() } }
 
     Column(
@@ -2178,7 +2309,7 @@ fun NativeMiniPlayerBar(
             .clip(RoundedCornerShape(18.dp))
             .background(t.ytmSheetBg)
             .border(1.dp, t.ytmBorder, RoundedCornerShape(18.dp))
-            .pointerInput(playback.videoId) {
+            .pointerInput(Unit) {
                 val velocityTracker = VelocityTracker()
                 var gestureAxis = 0 // 0 = undecided, 1 = horizontal skip, 2 = vertical expand/dismiss
                 var totalDx = 0f
@@ -2192,11 +2323,11 @@ fun NativeMiniPlayerBar(
                     },
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
                         totalDx += dragAmount.x
                         totalDy += dragAmount.y
+                        velocityTracker.addPosition(change.uptimeMillis, Offset(totalDx, totalDy))
                         if (gestureAxis == 0) {
-                            if (kotlin.math.abs(totalDx) >= 12f || kotlin.math.abs(totalDy) >= 12f) {
+                            if (kotlin.math.abs(totalDx) >= touchSlopPx || kotlin.math.abs(totalDy) >= touchSlopPx) {
                                 gestureAxis = if (kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx) * 0.9f) 2 else 1
                             }
                         }
@@ -2215,11 +2346,11 @@ fun NativeMiniPlayerBar(
                         if (gestureAxis == 2) {
                             val curY = dragOffsetY.value
                             when {
-                                curY <= -dismissThresholdPx || vy <= -120f -> {
+                                curY <= -dismissThresholdPx || vy <= -220f -> {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onExpand()
                                 }
-                                curY >= dismissThresholdPx || vy >= 120f -> {
+                                curY >= dismissThresholdPx || vy >= 220f -> {
                                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     NativeMusicPlayerEngine.stopAndClear(context)
                                 }
@@ -2227,11 +2358,11 @@ fun NativeMiniPlayerBar(
                         } else if (gestureAxis == 1) {
                             val curX = dragOffsetX.value
                             when {
-                                curX <= -horizontalThresholdPx || vx <= -130f -> {
+                                curX <= -horizontalThresholdPx || vx <= -240f -> {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     NativeMusicSession.skipNext(context)
                                 }
-                                curX >= horizontalThresholdPx || vx >= 130f -> {
+                                curX >= horizontalThresholdPx || vx >= 240f -> {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     NativeMusicSession.skipPrevious(context)
                                 }
@@ -2342,7 +2473,7 @@ fun NativeMiniPlayerBar(
                 modifier = Modifier
                     .fillMaxWidth(bufferedProgress)
                     .height(3.dp)
-                    .background(Color(0x66FFFFFF))
+                    .background(t.ytmTextMuted.copy(alpha = 0.38f))
             )
             Box(
                 modifier = Modifier
@@ -2381,6 +2512,66 @@ fun NativeFullNowPlayingSheet(
  * - Supports 1:1 real-time finger drag UP from Mini Player to expand, DOWN from Full Player to collapse,
  *   instant direction reversal mid-gesture, and DOWN from Mini Player to stop & dismiss playback.
  */
+@Immutable
+private data class NativePlaybackHeaderState(
+    val videoId: String = "",
+    val title: String = "",
+    val artist: String = "",
+    val thumbnail: String = "",
+    val isPlaying: Boolean = false,
+    val isBuffering: Boolean = false
+)
+
+@Immutable
+private data class NativePlaybackProgressState(
+    val currentPosSec: Double = 0.0,
+    val durationSec: Double = 0.0,
+    val bufferedPosSec: Double = 0.0
+)
+
+@Composable
+private fun NativeMiniPlayerProgressStrip(
+    accentColor: Color,
+    bufferedColor: Color,
+    trackColor: Color
+) {
+    val progressFlow = remember {
+        NativeMusicPlayerEngine.playbackStateFlow
+            .map { NativePlaybackProgressState(it.currentPosSec, it.durationSec, it.bufferedPosSec) }
+            .distinctUntilChanged()
+    }
+    val progressState by progressFlow.collectAsStateWithLifecycle(initialValue = NativePlaybackProgressState())
+    val progress = if (progressState.durationSec > 0.5) {
+        (progressState.currentPosSec / progressState.durationSec).toFloat().coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val bufferedProgress = if (progressState.durationSec > 0.5) {
+        (progressState.bufferedPosSec / progressState.durationSec).toFloat().coerceIn(progress, 1f)
+    } else {
+        0f
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .background(trackColor)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(bufferedProgress)
+                .height(3.dp)
+                .background(bufferedColor)
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress)
+                .height(3.dp)
+                .background(accentColor)
+        )
+    }
+}
+
 @Composable
 fun NativeUnifiedMusicPlayerSheet(
     isExpanded: Boolean,
@@ -2392,7 +2583,21 @@ fun NativeUnifiedMusicPlayerSheet(
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val t = LocalKashishTheme.current
-    val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
+    val headerFlow = remember {
+        NativeMusicPlayerEngine.playbackStateFlow
+            .map {
+                NativePlaybackHeaderState(
+                    videoId = it.videoId,
+                    title = it.title,
+                    artist = it.artist,
+                    thumbnail = it.thumbnail,
+                    isPlaying = it.isPlaying,
+                    isBuffering = it.isBuffering
+                )
+            }
+            .distinctUntilChanged()
+    }
+    val playback by headerFlow.collectAsStateWithLifecycle(initialValue = NativePlaybackHeaderState())
     val queue by NativeMusicSession.queue.collectAsStateWithLifecycle()
     val upNextRecs by NativeMusicSession.upNextRecommendations.collectAsStateWithLifecycle()
     val upNextFilter by NativeMusicSession.upNextFilter.collectAsStateWithLifecycle()
@@ -2400,6 +2605,7 @@ fun NativeUnifiedMusicPlayerSheet(
     val eqState by NativeMusicSession.eqState.collectAsStateWithLifecycle()
     val shuffleEnabled by NativeMusicSession.shuffleEnabled.collectAsStateWithLifecycle()
     val repeatMode by NativeMusicSession.repeatMode.collectAsStateWithLifecycle()
+    val lastSkipDirection by NativeMusicSession.lastSkipDirection.collectAsStateWithLifecycle()
     val sleepSecLeft by NativeMusicSession.sleepTimerSecLeft.collectAsStateWithLifecycle()
     val sleepAtEnd by NativeMusicSession.sleepAtEndOfTrack.collectAsStateWithLifecycle()
     val dao = remember(context) { NativeAppDatabase.getInstance(context).dao() }
@@ -2415,6 +2621,32 @@ fun NativeUnifiedMusicPlayerSheet(
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var lyricsText by remember(playback.videoId) { mutableStateOf<String?>(null) }
     var isLoadingLyrics by remember(playback.videoId) { mutableStateOf(false) }
+
+    // Prefetch adjacent queue artwork via Coil so horizontal swipes render immediately with zero UI-thread stall
+    LaunchedEffect(playback.videoId, queue) {
+        if (playback.videoId.isBlank() || queue.isEmpty()) return@LaunchedEffect
+        val idx = queue.indexOfFirst { it.videoId == playback.videoId }
+        val candidates = if (idx >= 0) {
+            listOfNotNull(
+                queue.getOrNull(idx + 1),
+                queue.getOrNull(idx + 2),
+                if (idx > 0) queue.getOrNull(idx - 1) else queue.lastOrNull()
+            )
+        } else {
+            queue.take(2)
+        }
+        val loader = Coil.imageLoader(context)
+        candidates.forEach { song ->
+            if (song.thumbnail.startsWith("http", ignoreCase = true)) {
+                val req = ImageRequest.Builder(context)
+                    .data(song.thumbnail)
+                    .memoryCacheKey("art_${song.videoId}")
+                    .diskCacheKey("art_${song.videoId}")
+                    .build()
+                loader.enqueue(req)
+            }
+        }
+    }
 
     LaunchedEffect(showArtworkLyrics, playback.videoId) {
         if (showArtworkLyrics && lyricsText == null && playback.title.isNotBlank()) {
@@ -2443,16 +2675,21 @@ fun NativeUnifiedMusicPlayerSheet(
     }
 
     val density = LocalDensity.current
+    val viewConfig = androidx.compose.ui.platform.LocalViewConfiguration.current
     val sheetScope = rememberCoroutineScope()
     val miniDismissThresholdPx = remember(density) { with(density) { 18.dp.toPx() } }
     val maxMiniSlidePx = remember(density) { with(density) { 88.dp.toPx() } }
     val upNextThresholdPx = remember(density) { with(density) { 20.dp.toPx() } }
-    val quickCollapseDragPx = remember(density) { with(density) { 18.dp.toPx() } }
-    val quickExpandDragPx = remember(density) { with(density) { 18.dp.toPx() } }
+    val quickCollapseDragPx = remember(density) { with(density) { 36.dp.toPx() } }
+    val quickExpandDragPx = remember(density) { with(density) { 28.dp.toPx() } }
 
-    val miniDismissOffsetPx = remember(playback.videoId) { Animatable(0f) }
+    val miniDismissOffsetPx = remember { Animatable(0f) }
     val upNextPullOffsetPx = remember { Animatable(0f) }
     var internalDrivenTarget by remember { mutableStateOf<Boolean?>(null) }
+
+    LaunchedEffect(playback.videoId) {
+        miniDismissOffsetPx.snapTo(0f)
+    }
 
     LaunchedEffect(isExpanded) {
         if (!isExpanded) {
@@ -2543,9 +2780,10 @@ fun NativeUnifiedMusicPlayerSheet(
                 sharedDragStartFraction = expandFraction.value
             }
 
-            fun stepSheetVerticalDrag(uptimeMillis: Long, position: Offset, dragAmount: Float) {
-                sharedVelocityTracker.addPosition(uptimeMillis, position)
+            fun stepSheetVerticalDrag(uptimeMillis: Long, dragAmount: Float) {
                 sharedTotalDragDy += dragAmount
+                // Feed cumulative displacement in screen space so layout/translationY changes never cancel VelocityTracker!
+                sharedVelocityTracker.addPosition(uptimeMillis, Offset(0f, sharedTotalDragDy))
                 val curP = expandFraction.value
                 if (sharedDragMode == 0) {
                     sharedDragMode = when {
@@ -2557,7 +2795,7 @@ fun NativeUnifiedMusicPlayerSheet(
                 }
                 when (sharedDragMode) {
                     1 -> {
-                        val deltaP = (-dragAmount * 1.55f) / travelPx
+                        val deltaP = (-dragAmount * 1.45f) / travelPx
                         val nextP = (expandFraction.value + deltaP).coerceIn(0f, 1f)
                         sheetScope.launch {
                             if (miniDismissOffsetPx.value != 0f) {
@@ -2570,7 +2808,7 @@ fun NativeUnifiedMusicPlayerSheet(
                         val rawNext = miniDismissOffsetPx.value + dragAmount
                         if (rawNext < 0f) {
                             sharedDragMode = 1
-                            val nextP = ((-rawNext * 1.55f) / travelPx).coerceIn(0f, 1f)
+                            val nextP = ((-rawNext * 1.45f) / travelPx).coerceIn(0f, 1f)
                             sheetScope.launch {
                                 miniDismissOffsetPx.snapTo(0f)
                                 expandFraction.snapTo(nextP)
@@ -2586,7 +2824,7 @@ fun NativeUnifiedMusicPlayerSheet(
                         val rawPull = upNextPullOffsetPx.value + dragAmount
                         if (activeBottomTab == "player" && rawPull > 0f) {
                             sharedDragMode = 1
-                            val nextP = (1f - ((rawPull * 1.55f) / travelPx)).coerceIn(0f, 1f)
+                            val nextP = (1f - ((rawPull * 1.45f) / travelPx)).coerceIn(0f, 1f)
                             sheetScope.launch {
                                 upNextPullOffsetPx.snapTo(0f)
                                 expandFraction.snapTo(nextP)
@@ -2605,10 +2843,10 @@ fun NativeUnifiedMusicPlayerSheet(
                 when (sharedDragMode) {
                     1 -> {
                         val curP = expandFraction.value
-                        val vProgress = (-vy * 1.35f) / travelPx
+                        val vProgress = (-vy * 1.25f) / travelPx
                         val shouldExpand = when {
-                            vy <= -100f -> true
-                            vy >= 100f -> false
+                            vy <= -200f && sharedTotalDragDy < 0f -> true
+                            vy >= 200f && sharedTotalDragDy > 0f -> false
                             sharedTotalDragDy >= quickCollapseDragPx -> false
                             sharedTotalDragDy <= -quickExpandDragPx -> true
                             sharedDragStartFraction >= 0.5f -> curP > 0.88f
@@ -2623,7 +2861,7 @@ fun NativeUnifiedMusicPlayerSheet(
                     }
                     2 -> {
                         val curY = miniDismissOffsetPx.value
-                        if (curY >= miniDismissThresholdPx || (curY >= miniDismissThresholdPx * 0.35f && vy >= 140f)) {
+                        if (curY >= miniDismissThresholdPx || (curY >= miniDismissThresholdPx * 0.35f && vy >= 160f)) {
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             NativeMusicPlayerEngine.stopAndClear(context)
                         } else {
@@ -2635,12 +2873,12 @@ fun NativeUnifiedMusicPlayerSheet(
                     3 -> {
                         val curPull = upNextPullOffsetPx.value
                         if (activeBottomTab == "upnext") {
-                            if (curPull >= upNextThresholdPx || vy >= 120f) {
+                            if (curPull >= upNextThresholdPx || (curPull > 6f && vy >= 150f)) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 activeBottomTab = "player"
                             }
                         } else {
-                            if (curPull <= -upNextThresholdPx || (curPull <= -8f && vy <= -120f)) {
+                            if (curPull <= -upNextThresholdPx || (curPull <= -8f && vy <= -150f)) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 activeBottomTab = "upnext"
                             }
@@ -2674,12 +2912,12 @@ fun NativeUnifiedMusicPlayerSheet(
                 sharedTotalDragDy = 0f
             }
 
-            fun attachVerticalSheetGesture(mod: Modifier): Modifier = mod.pointerInput(activeBottomTab, playback.videoId, travelPx) {
+            fun attachVerticalSheetGesture(mod: Modifier): Modifier = mod.pointerInput(activeBottomTab, travelPx) {
                 detectVerticalDragGestures(
                     onDragStart = { beginSheetVerticalDrag() },
                     onVerticalDrag = { change, dragAmount ->
                         change.consume()
-                        stepSheetVerticalDrag(change.uptimeMillis, change.position, dragAmount)
+                        stepSheetVerticalDrag(change.uptimeMillis, dragAmount)
                     },
                     onDragEnd = { finishSheetVerticalDrag() },
                     onDragCancel = { cancelSheetVerticalDrag() }
@@ -2704,7 +2942,7 @@ fun NativeUnifiedMusicPlayerSheet(
                     .drawBehind {
                         val p = expandFraction.value.coerceIn(0f, 1f)
                         if (p > 0.005f) {
-                            drawRect(Color.Black.copy(alpha = 0.58f * p))
+                            drawRect(Color.Black.copy(alpha = (if (t.isDark) 0.58f else 0.32f) * p))
                         }
                     }
                     .clickable(
@@ -2717,8 +2955,20 @@ fun NativeUnifiedMusicPlayerSheet(
                     }
             )
 
-            // Single unified morphing container surface:
+            // Single unified morphing container surface (themed dynamically with LocalKashishTheme):
             // Computes size & position in Layout phase and clip/gradient/border in Draw phase (ZERO recomposition per frame)
+            val fullSheetTopColor = if (t.isDark) {
+                lerp(t.ytmSheetBg, ambientTop, 0.78f)
+            } else {
+                lerp(t.ytmSheetBg, ambientTop, 0.16f)
+            }
+            val fullSheetMidColor = if (t.isDark) {
+                lerp(t.ytmBg, ambientMid, 0.65f)
+            } else {
+                lerp(t.ytmBg, ambientMid, 0.10f)
+            }
+            val fullSheetBottomColor = t.ytmBg
+
             val surfaceModifier = Modifier
                 .layout { measurable, _ ->
                     val p = expandFraction.value.coerceIn(0f, 1f)
@@ -2745,18 +2995,19 @@ fun NativeUnifiedMusicPlayerSheet(
                 }
                 .drawBehind {
                     val p = expandFraction.value.coerceIn(0f, 1f)
-                    val topColor = lerp(t.ytmSheetBg, ambientTop, p)
-                    val midColor = lerp(t.ytmSheetBg, ambientMid, p)
-                    val bottomColor = lerp(t.ytmSheetBg, Color(0xFF07060B), p)
+                    val topColor = lerp(t.ytmSheetBg, fullSheetTopColor, p)
+                    val midColor = lerp(t.ytmSheetBg, fullSheetMidColor, p)
+                    val bottomColor = lerp(t.ytmSheetBg, fullSheetBottomColor, p)
                     drawRect(
                         brush = Brush.verticalGradient(
                             colors = listOf(topColor, midColor, bottomColor)
                         )
                     )
                     if (p > 0.01f) {
+                        val radialAlpha = if (t.isDark) 0.45f else 0.14f
                         drawRect(
                             brush = Brush.radialGradient(
-                                colors = listOf(ambientTop.copy(alpha = 0.65f * p), Color.Transparent),
+                                colors = listOf(t.ytmAccent.copy(alpha = radialAlpha * p), Color.Transparent),
                                 center = Offset(size.width * 0.5f, size.height * 0.24f),
                                 radius = (size.width * 0.9f).coerceAtLeast(1f)
                             )
@@ -2829,7 +3080,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                         .padding(top = 2.dp, bottom = 4.dp)
                                         .size(width = 40.dp, height = 4.dp)
                                         .clip(RoundedCornerShape(999.dp))
-                                        .background(Color(0x55FFFFFF))
+                                        .background(t.ytmTextMuted.copy(alpha = 0.45f))
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -2840,13 +3091,13 @@ fun NativeUnifiedMusicPlayerSheet(
                                         Icon(
                                             imageVector = Icons.Rounded.KeyboardArrowDown,
                                             contentDescription = "Minimize",
-                                            tint = Color.White,
+                                            tint = t.ytmText,
                                             modifier = Modifier.size(30.dp)
                                         )
                                     }
                                     Text(
                                         text = "NOW PLAYING",
-                                        color = Color(0xB8FFFFFF),
+                                        color = t.ytmTextMuted,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         letterSpacing = 2.4.sp
@@ -2856,7 +3107,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                             Icon(
                                                 imageVector = Icons.Rounded.Timer,
                                                 contentDescription = "Sleep Timer",
-                                                tint = if (sleepSecLeft > 0 || sleepAtEnd) Color(0xFF06B6D4) else Color.White,
+                                                tint = if (sleepSecLeft > 0 || sleepAtEnd) t.ytmAccent else t.ytmText,
                                                 modifier = Modifier.size(22.dp)
                                             )
                                         }
@@ -2864,7 +3115,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                             Icon(
                                                 imageVector = Icons.Rounded.Equalizer,
                                                 contentDescription = "Equalizer",
-                                                tint = if (eqState.preset != "Flat") Color(0xFFF43F5E) else Color.White,
+                                                tint = if (eqState.preset != "Flat") t.ytmAccent else t.ytmText,
                                                 modifier = Modifier.size(23.dp)
                                             )
                                         }
@@ -2903,7 +3154,8 @@ fun NativeUnifiedMusicPlayerSheet(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 // Large 1:1 Square Album Artwork (Tap for Lyrics, Swipe Left/Right for Next/Previous, Swipe Down/Up for Sheet Morph!)
-                val horizontalSwipeThresholdPx = remember(density) { with(density) { 20.dp.toPx() } }
+                val horizontalSwipeThresholdPx = remember(density) { with(density) { 26.dp.toPx() } }
+                val touchSlopPx = remember(viewConfig) { viewConfig.touchSlop.coerceAtLeast(8f) }
                 val artworkDragX = remember { Animatable(0f) }
                 Box(
                     modifier = Modifier
@@ -2912,16 +3164,16 @@ fun NativeUnifiedMusicPlayerSheet(
                         .aspectRatio(1f)
                         .graphicsLayer {
                             translationX = artworkDragX.value
-                            val absX = kotlin.math.abs(artworkDragX.value)
+                            val absX = abs(artworkDragX.value)
                             alpha = (1f - (absX / 600f)).coerceIn(0.65f, 1f)
                             val elasticScale = (1f - (absX / 2400f)).coerceIn(0.95f, 1f)
                             scaleX = elasticScale
                             scaleY = elasticScale
                         }
                         .clip(RoundedCornerShape(24.dp))
-                        .background(Color(0xFF16111F))
-                        .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(24.dp))
-                        .pointerInput(playback.videoId, activeBottomTab, travelPx) {
+                        .background(t.ytmSurfaceElevated)
+                        .border(1.dp, t.ytmBorder, RoundedCornerShape(24.dp))
+                        .pointerInput(activeBottomTab, travelPx) {
                             val artworkVelocityTracker = VelocityTracker()
                             var gestureAxis = 0 // 0 = undecided, 1 = horizontal track skip, 2 = vertical sheet morph
                             var totalDx = 0f
@@ -2936,16 +3188,16 @@ fun NativeUnifiedMusicPlayerSheet(
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    artworkVelocityTracker.addPosition(change.uptimeMillis, change.position)
                                     totalDx += dragAmount.x
                                     totalDy += dragAmount.y
+                                    artworkVelocityTracker.addPosition(change.uptimeMillis, Offset(totalDx, totalDy))
                                     if (gestureAxis == 0) {
-                                        if (kotlin.math.abs(totalDx) >= 10f || kotlin.math.abs(totalDy) >= 10f) {
-                                            gestureAxis = if (kotlin.math.abs(totalDy) >= kotlin.math.abs(totalDx) * 0.9f) 2 else 1
+                                        if (abs(totalDx) >= touchSlopPx || abs(totalDy) >= touchSlopPx) {
+                                            gestureAxis = if (abs(totalDy) >= abs(totalDx) * 0.9f) 2 else 1
                                         }
                                     }
                                     if (gestureAxis == 2) {
-                                        stepSheetVerticalDrag(change.uptimeMillis, change.position, dragAmount.y)
+                                        stepSheetVerticalDrag(change.uptimeMillis, dragAmount.y)
                                     } else if (gestureAxis == 1) {
                                         val nextX = (artworkDragX.value + dragAmount.x).coerceIn(-220f, 220f)
                                         sheetScope.launch { artworkDragX.snapTo(nextX) }
@@ -2957,10 +3209,10 @@ fun NativeUnifiedMusicPlayerSheet(
                                     } else {
                                         val vx = artworkVelocityTracker.calculateVelocity().x
                                         val curX = artworkDragX.value
-                                        if (curX <= -horizontalSwipeThresholdPx || vx <= -140f) {
+                                        if ((curX <= -horizontalSwipeThresholdPx || (vx <= -180f && curX < 0f))) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             NativeMusicSession.skipNext(context)
-                                        } else if (curX >= horizontalSwipeThresholdPx || vx >= 140f) {
+                                        } else if ((curX >= horizontalSwipeThresholdPx || (vx >= 180f && curX > 0f))) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             NativeMusicSession.skipPrevious(context)
                                         }
@@ -2987,12 +3239,38 @@ fun NativeUnifiedMusicPlayerSheet(
                             showArtworkLyrics = !showArtworkLyrics
                         }
                 ) {
-                    AsyncImage(
-                        model = playback.thumbnail,
-                        contentDescription = playback.title,
-                        contentScale = ContentScale.Crop,
+                    AnimatedContent(
+                        targetState = Triple(playback.videoId, playback.thumbnail, playback.title),
+                        transitionSpec = {
+                            val dir = if (lastSkipDirection < 0) -1 else 1
+                            (slideInHorizontally(
+                                initialOffsetX = { w -> dir * (w / 3) },
+                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f)
+                            ) + fadeIn(tween(150))) togetherWith
+                                (slideOutHorizontally(
+                                    targetOffsetX = { w -> -dir * (w / 4) },
+                                    animationSpec = tween(130)
+                                ) + fadeOut(tween(110)))
+                        },
+                        label = "artwork_swipe_transition",
                         modifier = Modifier.fillMaxSize()
-                    )
+                    ) { (vid, thumb, title) ->
+                        val artworkRequest = remember(vid, thumb) {
+                            ImageRequest.Builder(context)
+                                .data(thumb)
+                                .memoryCacheKey("art_$vid")
+                                .diskCacheKey("art_$vid")
+                                .allowHardware(true)
+                                .crossfade(120)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = artworkRequest,
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showArtworkLyrics,
                         enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.96f),
@@ -3001,13 +3279,13 @@ fun NativeUnifiedMusicPlayerSheet(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(Color(0xD9090611))
+                                .background(t.ytmSheetBg.copy(alpha = 0.92f))
                                 .padding(18.dp)
                         ) {
                             when {
                                 isLoadingLyrics -> {
                                     CircularProgressIndicator(
-                                        color = Color.White,
+                                        color = t.ytmAccent,
                                         modifier = Modifier.align(Alignment.Center)
                                     )
                                 }
@@ -3020,14 +3298,14 @@ fun NativeUnifiedMusicPlayerSheet(
                                         ) {
                                             Text(
                                                 text = "LYRICS",
-                                                color = Color(0xFFF9A8D4),
+                                                color = t.ytmAccent,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 letterSpacing = 1.6.sp
                                             )
                                             Text(
                                                 text = "Tap to close",
-                                                color = Color(0x99FFFFFF),
+                                                color = t.ytmTextMuted,
                                                 fontSize = 11.sp
                                             )
                                         }
@@ -3036,7 +3314,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                             item(key = "art_lyrics_text") {
                                                 Text(
                                                     text = lyricsText ?: "",
-                                                    color = Color(0xF0FFFFFF),
+                                                    color = t.ytmText,
                                                     fontSize = 15.sp,
                                                     lineHeight = 24.sp
                                                 )
@@ -3060,7 +3338,7 @@ fun NativeUnifiedMusicPlayerSheet(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = playback.title.ifBlank { "Melodies for Kashish" },
-                            color = Color.White,
+                            color = t.ytmText,
                             fontSize = 21.sp,
                             fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold,
@@ -3084,7 +3362,7 @@ fun NativeUnifiedMusicPlayerSheet(
                             itemsIndexed(splitArtists) { idx, artistName ->
                                 Text(
                                     text = artistName,
-                                    color = Color(0xD9FFFFFF),
+                                    color = t.ytmTextMuted,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
@@ -3099,7 +3377,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                 if (idx < splitArtists.lastIndex) {
                                     Text(
                                         text = ", ",
-                                        color = Color(0x99FFFFFF),
+                                        color = t.ytmTextMuted.copy(alpha = 0.7f),
                                         fontSize = 14.sp
                                     )
                                 }
@@ -3125,7 +3403,7 @@ fun NativeUnifiedMusicPlayerSheet(
                         Icon(
                             imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                             contentDescription = "Favorite",
-                            tint = if (isFav) Color(0xFFF43F5E) else Color.White,
+                            tint = if (isFav) t.ytmAccent else t.ytmText,
                             modifier = Modifier.size(26.dp)
                         )
                     }
@@ -3173,14 +3451,14 @@ fun NativeUnifiedMusicPlayerSheet(
                                     if (downloadProgress in 0.01f..1f) {
                                         CircularProgressIndicator(
                                             progress = { downloadProgress },
-                                            color = Color(0xFFF43F5E),
-                                            trackColor = Color(0x33FFFFFF),
+                                            color = t.ytmAccent,
+                                            trackColor = t.ytmBorder,
                                             strokeWidth = 2.5.dp,
                                             modifier = Modifier.size(24.dp)
                                         )
                                     } else {
                                         CircularProgressIndicator(
-                                            color = Color(0xFFF43F5E),
+                                            color = t.ytmAccent,
                                             strokeWidth = 2.5.dp,
                                             modifier = Modifier.size(24.dp)
                                         )
@@ -3188,7 +3466,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                     Icon(
                                         imageVector = Icons.Rounded.Download,
                                         contentDescription = "Downloading",
-                                        tint = Color.White,
+                                        tint = t.ytmText,
                                         modifier = Modifier.size(12.dp)
                                     )
                                 }
@@ -3197,7 +3475,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                 Icon(
                                     imageVector = Icons.Rounded.CheckCircle,
                                     contentDescription = "Downloaded",
-                                    tint = Color(0xFF34D399),
+                                    tint = Color(0xFF10B981),
                                     modifier = Modifier.size(24.dp)
                                 )
                             }
@@ -3205,7 +3483,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                 Icon(
                                     imageVector = Icons.Rounded.Download,
                                     contentDescription = "Download",
-                                    tint = Color(0xCCFFFFFF),
+                                    tint = t.ytmText.copy(alpha = 0.85f),
                                     modifier = Modifier.size(23.dp)
                                 )
                             }
@@ -3215,12 +3493,8 @@ fun NativeUnifiedMusicPlayerSheet(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Isolated Scrubber Composable (120fps granular recomposition + buffered progress track)
-                NativeIsolatedPlaybackScrubber(
-                    currentPosSec = playback.currentPosSec,
-                    durationSec = playback.durationSec,
-                    bufferedPosSec = playback.bufferedPosSec
-                )
+                // Isolated Scrubber Composable (1Hz updates isolated purely to this leaf!)
+                NativeIsolatedPlaybackScrubber()
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -3235,12 +3509,12 @@ fun NativeUnifiedMusicPlayerSheet(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             NativeMusicSession.toggleShuffle()
                         },
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Shuffle,
                             contentDescription = "Shuffle",
-                            tint = if (shuffleEnabled) Color(0xFFF43F5E) else Color(0x99FFFFFF),
+                            tint = if (shuffleEnabled) t.ytmAccent else t.ytmTextMuted,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -3250,12 +3524,12 @@ fun NativeUnifiedMusicPlayerSheet(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             NativeMusicSession.skipPrevious(context)
                         },
-                        modifier = Modifier.size(50.dp)
+                        modifier = Modifier.size(52.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
                             contentDescription = "Previous",
-                            tint = Color.White,
+                            tint = t.ytmText,
                             modifier = Modifier.size(34.dp)
                         )
                     }
@@ -3268,12 +3542,12 @@ fun NativeUnifiedMusicPlayerSheet(
                                 NativeMusicSession.togglePlayPause()
                             }
                             .clip(CircleShape)
-                            .background(Color.White),
+                            .background(t.ytmText),
                         contentAlignment = Alignment.Center
                     ) {
                         if (playback.isBuffering) {
                             CircularProgressIndicator(
-                                color = Color(0xFF0A0810),
+                                color = t.ytmBg,
                                 strokeWidth = 3.dp,
                                 modifier = Modifier.size(28.dp)
                             )
@@ -3281,7 +3555,7 @@ fun NativeUnifiedMusicPlayerSheet(
                             Icon(
                                 imageVector = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 contentDescription = if (playback.isPlaying) "Pause" else "Play",
-                                tint = Color(0xFF0A0810),
+                                tint = t.ytmBg,
                                 modifier = Modifier.size(36.dp)
                             )
                         }
@@ -3292,12 +3566,12 @@ fun NativeUnifiedMusicPlayerSheet(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             NativeMusicSession.skipNext(context)
                         },
-                        modifier = Modifier.size(50.dp)
+                        modifier = Modifier.size(52.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
                             contentDescription = "Next",
-                            tint = Color.White,
+                            tint = t.ytmText,
                             modifier = Modifier.size(34.dp)
                         )
                     }
@@ -3307,12 +3581,12 @@ fun NativeUnifiedMusicPlayerSheet(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             NativeMusicSession.cycleRepeatMode()
                         },
-                        modifier = Modifier.size(44.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = if (repeatMode == NativeRepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
                             contentDescription = "Repeat",
-                            tint = if (repeatMode != NativeRepeatMode.OFF) Color(0xFFF43F5E) else Color(0x99FFFFFF),
+                            tint = if (repeatMode != NativeRepeatMode.OFF) t.ytmAccent else t.ytmTextMuted,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -3329,7 +3603,7 @@ fun NativeUnifiedMusicPlayerSheet(
                     }
                     Text(
                         text = sleepLabel,
-                        color = Color(0xFF67E8F9),
+                        color = t.ytmAccent,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         textAlign = TextAlign.Center,
@@ -3353,7 +3627,7 @@ fun NativeUnifiedMusicPlayerSheet(
                 ) {
                     Text(
                         text = "Up Next (${queue.size})",
-                        color = Color.White,
+                        color = t.ytmText,
                         fontSize = 17.sp,
                         fontFamily = FontFamily.Serif,
                         fontWeight = FontWeight.Bold
@@ -3365,7 +3639,7 @@ fun NativeUnifiedMusicPlayerSheet(
                         if (queue.size > 1) {
                             Text(
                                 text = "Clear",
-                                color = Color(0xFFFF6B81),
+                                color = t.ytmAccent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
@@ -3379,7 +3653,7 @@ fun NativeUnifiedMusicPlayerSheet(
                         }
                         Text(
                             text = "Swipe down for Player",
-                            color = Color(0x88FFFFFF),
+                            color = t.ytmTextMuted,
                             fontSize = 11.5.sp
                         )
                     }
@@ -3398,10 +3672,10 @@ fun NativeUnifiedMusicPlayerSheet(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (active) Color(0xFFF43F5E) else Color(0x22FFFFFF))
+                                .background(if (active) t.ytmChipActiveBg else t.ytmChipBg)
                                 .border(
                                     1.dp,
-                                    if (active) Color(0xFFF43F5E) else Color(0x28FFFFFF),
+                                    if (active) t.ytmChipActiveBg else t.ytmBorder,
                                     RoundedCornerShape(999.dp)
                                 )
                                 .clickable {
@@ -3412,7 +3686,7 @@ fun NativeUnifiedMusicPlayerSheet(
                         ) {
                             Text(
                                 text = chip,
-                                color = if (active) Color.White else Color(0xDDFFFFFF),
+                                color = if (active) t.ytmChipActiveText else t.ytmChipText,
                                 fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
                             )
@@ -3473,9 +3747,14 @@ fun NativeUnifiedMusicPlayerSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(14.dp))
-                                .background(if (active) Color(0x33F43F5E) else Color(0x16FFFFFF))
+                                .background(if (active) t.ytmAccentSoft else t.ytmSurface)
+                                .border(
+                                    1.dp,
+                                    if (active) t.ytmAccent else t.ytmBorder,
+                                    RoundedCornerShape(14.dp)
+                                )
                                 .clickable {
-                                    NativeMusicSession.playSong(context, item, queue)
+                                    NativeMusicSession.playSong(context, item, queue, preserveQueueOrder = true)
                                 }
                                 .padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -3487,6 +3766,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                 modifier = Modifier
                                     .size(46.dp)
                                     .clip(RoundedCornerShape(10.dp))
+                                    .background(t.ytmSurfaceElevated)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
@@ -3496,7 +3776,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                 ) {
                                     Text(
                                         text = item.title,
-                                        color = if (active) Color(0xFFF9A8D4) else Color.White,
+                                        color = if (active) t.ytmAccent else t.ytmText,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -3507,14 +3787,14 @@ fun NativeUnifiedMusicPlayerSheet(
                                         Icon(
                                             imageVector = Icons.Rounded.Equalizer,
                                             contentDescription = "Playing",
-                                            tint = Color(0xFFF43F5E),
+                                            tint = t.ytmAccent,
                                             modifier = Modifier.size(15.dp)
                                         )
                                     }
                                 }
                                 Text(
                                     text = if (active) "Playing Now • ${item.artist}" else item.artist,
-                                    color = if (active) Color(0xFFFBCFE8) else Color(0x99FFFFFF),
+                                    color = t.ytmTextMuted,
                                     fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -3531,7 +3811,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                     Icon(
                                         imageVector = Icons.Rounded.Close,
                                         contentDescription = "Remove",
-                                        tint = Color(0x77FFFFFF),
+                                        tint = t.ytmTextMuted,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -3556,26 +3836,26 @@ fun NativeUnifiedMusicPlayerSheet(
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = null,
-                                        tint = Color(0xFFF43F5E),
+                                        tint = t.ytmAccent,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = "Similar songs & Autoplay",
-                                        color = Color.White,
+                                        color = t.ytmText,
                                         fontSize = 14.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                                 if (isUpNextLoading) {
                                     CircularProgressIndicator(
-                                        color = Color(0xFFF43F5E),
+                                        color = t.ytmAccent,
                                         strokeWidth = 2.dp,
                                         modifier = Modifier.size(15.dp)
                                     )
                                 } else {
                                     Text(
                                         text = "${recommendedCandidates.size} recommendations",
-                                        color = Color(0x88FFFFFF),
+                                        color = t.ytmTextMuted,
                                         fontSize = 11.5.sp
                                     )
                                 }
@@ -3587,7 +3867,8 @@ fun NativeUnifiedMusicPlayerSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(Color(0x12FFFFFF))
+                                    .background(t.ytmSurface)
+                                    .border(1.dp, t.ytmBorder, RoundedCornerShape(14.dp))
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         NativeMusicSession.playSong(context, rec, queue)
@@ -3602,12 +3883,13 @@ fun NativeUnifiedMusicPlayerSheet(
                                     modifier = Modifier
                                         .size(44.dp)
                                         .clip(RoundedCornerShape(10.dp))
+                                        .background(t.ytmSurfaceElevated)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = rec.title,
-                                        color = Color.White,
+                                        color = t.ytmText,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -3615,7 +3897,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                     )
                                     Text(
                                         text = rec.artist,
-                                        color = Color(0x99FFFFFF),
+                                        color = t.ytmTextMuted,
                                         fontSize = 11.5.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -3632,7 +3914,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                     Icon(
                                         imageVector = Icons.Rounded.Add,
                                         contentDescription = "Add to Up Next",
-                                        tint = Color(0xFFF9A8D4),
+                                        tint = t.ytmAccent,
                                         modifier = Modifier.size(19.dp)
                                     )
                                 }
@@ -3650,7 +3932,8 @@ fun NativeUnifiedMusicPlayerSheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0x1AFFFFFF))
+                    .background(t.ytmChipBg)
+                    .border(1.dp, t.ytmBorder, RoundedCornerShape(999.dp))
                     .padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -3660,7 +3943,7 @@ fun NativeUnifiedMusicPlayerSheet(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (upNextSelected) Color(0x36FFFFFF) else Color.Transparent)
+                        .background(if (upNextSelected) t.ytmSurfaceElevated else Color.Transparent)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             activeBottomTab = if (upNextSelected) "player" else "upnext"
@@ -3672,13 +3955,13 @@ fun NativeUnifiedMusicPlayerSheet(
                     Icon(
                         imageVector = Icons.Rounded.QueueMusic,
                         contentDescription = null,
-                        tint = if (upNextSelected) Color.White else Color(0xA6FFFFFF),
+                        tint = if (upNextSelected) t.ytmText else t.ytmTextMuted,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = if (upNextSelected) "Player" else "Up Next",
-                        color = if (upNextSelected) Color.White else Color(0xA6FFFFFF),
+                        color = if (upNextSelected) t.ytmText else t.ytmTextMuted,
                         fontSize = 12.5.sp,
                         fontWeight = if (upNextSelected) FontWeight.Bold else FontWeight.Medium
                     )
@@ -3688,7 +3971,7 @@ fun NativeUnifiedMusicPlayerSheet(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0x2EF43F5E))
+                        .background(t.ytmAccentSoft)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             showSearchInPlayer = true
@@ -3700,13 +3983,13 @@ fun NativeUnifiedMusicPlayerSheet(
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = "Search",
-                        tint = Color.White,
+                        tint = t.ytmAccent,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = "Search",
-                        color = Color.White,
+                        color = t.ytmText,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -3727,13 +4010,13 @@ fun NativeUnifiedMusicPlayerSheet(
                     Icon(
                         imageVector = Icons.Rounded.LibraryMusic,
                         contentDescription = "Library",
-                        tint = Color(0xA6FFFFFF),
+                        tint = t.ytmTextMuted,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = "Library",
-                        color = Color(0xA6FFFFFF),
+                        color = t.ytmTextMuted,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -3777,7 +4060,7 @@ fun NativeUnifiedMusicPlayerSheet(
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .pointerInput(playback.videoId) {
+                                    .pointerInput(Unit) {
                                         val miniRowVelTracker = VelocityTracker()
                                         var totalX = 0f
                                         detectHorizontalDragGestures(
@@ -3787,15 +4070,15 @@ fun NativeUnifiedMusicPlayerSheet(
                                             },
                                             onHorizontalDrag = { change, dragAmount ->
                                                 change.consume()
-                                                miniRowVelTracker.addPosition(change.uptimeMillis, change.position)
                                                 totalX += dragAmount
+                                                miniRowVelTracker.addPosition(change.uptimeMillis, Offset(totalX, 0f))
                                             },
                                             onDragEnd = {
                                                 val vx = miniRowVelTracker.calculateVelocity().x
-                                                if (totalX <= -miniHoriThresholdPx || vx <= -130f) {
+                                                if (totalX <= -miniHoriThresholdPx || (vx <= -150f && totalX < 0f)) {
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     NativeMusicSession.skipNext(context)
-                                                } else if (totalX >= miniHoriThresholdPx || vx >= 130f) {
+                                                } else if (totalX >= miniHoriThresholdPx || (vx >= 150f && totalX > 0f)) {
                                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                     NativeMusicSession.skipPrevious(context)
                                                 }
@@ -3809,8 +4092,16 @@ fun NativeUnifiedMusicPlayerSheet(
                                     .clickable { expandToFullPlayer() },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val miniArtReq = remember(playback.videoId, playback.thumbnail) {
+                                    ImageRequest.Builder(context)
+                                        .data(playback.thumbnail)
+                                        .memoryCacheKey("art_${playback.videoId}")
+                                        .diskCacheKey("art_${playback.videoId}")
+                                        .allowHardware(true)
+                                        .build()
+                                }
                                 AsyncImage(
-                                    model = playback.thumbnail,
+                                    model = miniArtReq,
                                     contentDescription = playback.title,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -3839,7 +4130,7 @@ fun NativeUnifiedMusicPlayerSheet(
                             }
                             IconButton(
                                 onClick = { NativeMusicSession.togglePlayPause() },
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 if (playback.isBuffering) {
                                     CircularProgressIndicator(
@@ -3858,7 +4149,7 @@ fun NativeUnifiedMusicPlayerSheet(
                             }
                             IconButton(
                                 onClick = { NativeMusicSession.skipNext(context) },
-                                modifier = Modifier.size(38.dp)
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipNext,
@@ -3868,35 +4159,11 @@ fun NativeUnifiedMusicPlayerSheet(
                                 )
                             }
                         }
-                        val progress = if (playback.durationSec > 0.5) {
-                            (playback.currentPosSec / playback.durationSec).toFloat().coerceIn(0f, 1f)
-                        } else {
-                            0f
-                        }
-                        val bufferedProgress = if (playback.durationSec > 0.5) {
-                            (playback.bufferedPosSec / playback.durationSec).toFloat().coerceIn(progress, 1f)
-                        } else {
-                            0f
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(3.dp)
-                                .background(t.ytmBorder.copy(alpha = 0.35f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(bufferedProgress)
-                                    .height(3.dp)
-                                    .background(Color(0x66FFFFFF))
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(progress)
-                                    .height(3.dp)
-                                    .background(t.ytmAccent)
-                            )
-                        }
+                        NativeMiniPlayerProgressStrip(
+                            accentColor = t.ytmAccent,
+                            bufferedColor = t.ytmTextMuted.copy(alpha = 0.38f),
+                            trackColor = t.ytmBorder.copy(alpha = 0.35f)
+                        )
                     }
             }
         }
@@ -3940,7 +4207,6 @@ fun NativeUnifiedMusicPlayerSheet(
     }
 
     if (showSleepTimerSheet) {
-        val t = LocalKashishTheme.current
         Dialog(
             onDismissRequest = { showSleepTimerSheet = false },
             properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -3957,8 +4223,8 @@ fun NativeUnifiedMusicPlayerSheet(
                         .fillMaxWidth()
                         .clickable(enabled = false) {},
                     shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    containerColor = t.cardSolid,
-                    borderColor = t.cardBorder
+                    containerColor = t.ytmSheetBg,
+                    borderColor = t.ytmBorder
                 ) {
                     Column(
                         modifier = Modifier
@@ -3974,13 +4240,13 @@ fun NativeUnifiedMusicPlayerSheet(
                         ) {
                             Text(
                                 text = "Sleep Timer",
-                                color = t.text,
+                                color = t.ytmText,
                                 fontSize = 19.sp,
                                 fontFamily = FontFamily.Serif,
                                 fontWeight = FontWeight.Bold
                             )
                             IconButton(onClick = { showSleepTimerSheet = false }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.text)
+                                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmText)
                             }
                         }
                         listOf(
@@ -3996,7 +4262,8 @@ fun NativeUnifiedMusicPlayerSheet(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(t.cardSubtle)
+                                    .background(t.ytmSurface)
+                                    .border(1.dp, t.ytmBorder, RoundedCornerShape(14.dp))
                                     .clickable {
                                         when (mins) {
                                             0 -> NativeMusicSession.cancelSleepTimer()
@@ -4008,7 +4275,7 @@ fun NativeUnifiedMusicPlayerSheet(
                                     }
                                     .padding(horizontal = 16.dp, vertical = 13.dp)
                             ) {
-                                Text(label, color = t.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(label, color = t.ytmText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                             }
                         }
                     }
@@ -4019,11 +4286,18 @@ fun NativeUnifiedMusicPlayerSheet(
 }
 
 @Composable
-private fun NativeIsolatedPlaybackScrubber(
-    currentPosSec: Double,
-    durationSec: Double,
-    bufferedPosSec: Double = 0.0
-) {
+private fun NativeIsolatedPlaybackScrubber() {
+    val t = LocalKashishTheme.current
+    val progressFlow = remember {
+        NativeMusicPlayerEngine.playbackStateFlow
+            .map { NativePlaybackProgressState(it.currentPosSec, it.durationSec, it.bufferedPosSec) }
+            .distinctUntilChanged()
+    }
+    val progressState by progressFlow.collectAsStateWithLifecycle(initialValue = NativePlaybackProgressState())
+    val currentPosSec = progressState.currentPosSec
+    val durationSec = progressState.durationSec
+    val bufferedPosSec = progressState.bufferedPosSec
+
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(0f) }
 
@@ -4045,14 +4319,14 @@ private fun NativeIsolatedPlaybackScrubber(
                     .padding(horizontal = 8.dp)
                     .height(4.dp)
                     .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0x2EFFFFFF))
+                    .background(t.ytmBorder.copy(alpha = 0.45f))
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(bufferedFraction)
                         .height(4.dp)
                         .clip(RoundedCornerShape(999.dp))
-                        .background(Color(0x75FFFFFF))
+                        .background(t.ytmTextMuted.copy(alpha = 0.42f))
                 )
             }
             Slider(
@@ -4067,8 +4341,8 @@ private fun NativeIsolatedPlaybackScrubber(
                     NativeMusicPlayerEngine.seekTo(targetSec)
                 },
                 colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = Color.White,
+                    thumbColor = t.ytmAccent,
+                    activeTrackColor = t.ytmAccent,
                     inactiveTrackColor = Color.Transparent
                 ),
                 modifier = Modifier.fillMaxWidth()
@@ -4080,13 +4354,13 @@ private fun NativeIsolatedPlaybackScrubber(
         ) {
             Text(
                 text = formatDurationMmSs(displayedPosSec),
-                color = Color(0xB8FFFFFF),
+                color = t.ytmTextMuted,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium
             )
             Text(
                 text = formatDurationMmSs(durationSec),
-                color = Color(0xB8FFFFFF),
+                color = t.ytmTextMuted,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -4293,41 +4567,82 @@ fun NativeMusicLibrarySheet(
     val context = LocalContext.current
     val t = LocalKashishTheme.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val dao = remember(context) { NativeAppDatabase.getInstance(context).dao() }
     val favorites by dao.observeFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
     val recent by dao.observeRecentTracks().collectAsStateWithLifecycle(initialValue = emptyList())
-    val playback by NativeMusicPlayerEngine.playbackStateFlow.collectAsStateWithLifecycle()
+    val activeVideoIdFlow = remember {
+        NativeMusicPlayerEngine.playbackStateFlow.map { it.videoId }.distinctUntilChanged()
+    }
+    val activeVideoId by activeVideoIdFlow.collectAsStateWithLifecycle(initialValue = "")
     val favIds = remember(favorites) { favorites.map { it.videoId }.toSet() }
 
     var activeTab by remember { mutableIntStateOf(0) } // 0=Liked, 1=History
     val libraryListState = rememberLazyListState()
     val density = LocalDensity.current
-    val dismissThresholdPx = with(density) { 20.dp.toPx() }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    val animatedDragOffsetY by animateFloatAsState(
-        targetValue = dragOffsetY,
-        animationSpec = KashishMotion.LivingFlowSheetSpring,
-        label = "librarySwipeDown"
-    )
+    val dismissThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
+    val sheetDragOffsetY = remember { Animatable(0f) }
+
+    fun releaseSheetDrag(velocityY: Float) {
+        if (sheetDragOffsetY.value >= dismissThresholdPx || (sheetDragOffsetY.value > 0f && velocityY >= 240f)) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onDismiss()
+        } else {
+            scope.launch {
+                sheetDragOffsetY.animateTo(0f, KashishMotion.LivingFlowSheetSpring)
+            }
+        }
+    }
+
     val librarySwipeConnection = remember(libraryListState, dismissThresholdPx, onDismiss) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val curY = sheetDragOffsetY.value
+                // If the sheet is already pulled down and user drags back up, return sheet to 0 before scrolling list
+                if (available.y < 0f && curY > 0f) {
+                    val consumedY = (-curY).coerceAtLeast(available.y)
+                    scope.launch {
+                        sheetDragOffsetY.snapTo((curY + consumedY).coerceAtLeast(0f))
+                    }
+                    return Offset(0f, consumedY)
+                }
                 val listIsAtTop = libraryListState.firstVisibleItemIndex == 0 &&
                     libraryListState.firstVisibleItemScrollOffset == 0
-                if (available.y > 0f && listIsAtTop) {
-                    dragOffsetY = (dragOffsetY + available.y * 1.35f).coerceAtLeast(0f)
+                if (source == NestedScrollSource.Drag && available.y > 0f && listIsAtTop) {
+                    scope.launch {
+                        sheetDragOffsetY.snapTo((sheetDragOffsetY.value + available.y).coerceAtLeast(0f))
+                    }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                val listIsAtTop = libraryListState.firstVisibleItemIndex == 0 &&
+                    libraryListState.firstVisibleItemScrollOffset == 0
+                if (source == NestedScrollSource.Drag && available.y > 0f && listIsAtTop) {
+                    scope.launch {
+                        sheetDragOffsetY.snapTo((sheetDragOffsetY.value + available.y).coerceAtLeast(0f))
+                    }
                     return Offset(0f, available.y)
                 }
                 return Offset.Zero
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (dragOffsetY >= dismissThresholdPx || available.y > 140f) {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onDismiss()
-                    return Velocity(0f, available.y)
+                if (sheetDragOffsetY.value > 0f) {
+                    if (sheetDragOffsetY.value >= dismissThresholdPx || available.y >= 240f) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onDismiss()
+                    } else {
+                        sheetDragOffsetY.animateTo(0f, KashishMotion.LivingFlowSheetSpring)
+                    }
+                    return available
                 }
-                dragOffsetY = 0f
                 return Velocity.Zero
             }
         }
@@ -4341,7 +4656,11 @@ fun NativeMusicLibrarySheet(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color(0x99000000))
-                .clickable(onClick = onDismiss),
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
             contentAlignment = Alignment.BottomCenter
         ) {
             KashishSurfaceCard(
@@ -4349,8 +4668,11 @@ fun NativeMusicLibrarySheet(
                     .fillMaxWidth()
                     .fillMaxHeight(0.84f)
                     .nestedScroll(librarySwipeConnection)
-                    .graphicsLayer { translationY = animatedDragOffsetY }
-                    .clickable(enabled = false) {},
+                    .graphicsLayer { translationY = sheetDragOffsetY.value }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {},
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 containerColor = t.ytmSheetBg,
                 borderColor = t.ytmBorder
@@ -4361,34 +4683,31 @@ fun NativeMusicLibrarySheet(
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    // Top Drag Handle + Swipe-Down Sensor Area
+                    // Top Drag Handle + Swipe-Down Sensor Area (tracks cumulative delta so translationY never zeroes velocity)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .pointerInput(dismissThresholdPx) {
                                 val velocityTracker = VelocityTracker()
+                                var totalDy = 0f
                                 detectVerticalDragGestures(
-                                    onDragStart = { velocityTracker.resetTracking() },
+                                    onDragStart = {
+                                        velocityTracker.resetTracking()
+                                        totalDy = 0f
+                                    },
                                     onVerticalDrag = { change, dragAmount ->
                                         change.consume()
-                                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                        dragOffsetY = (dragOffsetY + dragAmount * 1.4f).coerceAtLeast(0f)
+                                        totalDy += dragAmount
+                                        velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDy))
+                                        val nextY = (sheetDragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                        scope.launch { sheetDragOffsetY.snapTo(nextY) }
                                     },
                                     onDragEnd = {
                                         val vy = velocityTracker.calculateVelocity().y
-                                        if (dragOffsetY >= dismissThresholdPx || vy >= 140f) {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onDismiss()
-                                        } else {
-                                            dragOffsetY = 0f
-                                        }
+                                        releaseSheetDrag(vy)
                                     },
                                     onDragCancel = {
-                                        if (dragOffsetY >= dismissThresholdPx) {
-                                            onDismiss()
-                                        } else {
-                                            dragOffsetY = 0f
-                                        }
+                                        releaseSheetDrag(0f)
                                     }
                                 )
                             },
@@ -4396,10 +4715,10 @@ fun NativeMusicLibrarySheet(
                     ) {
                         Box(
                             modifier = Modifier
-                                .padding(top = 2.dp, bottom = 8.dp)
+                                .padding(top = 4.dp, bottom = 8.dp)
                                 .size(width = 44.dp, height = 4.5.dp)
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0x55FFFFFF))
+                                .background(t.ytmTextMuted.copy(alpha = 0.45f))
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -4419,7 +4738,10 @@ fun NativeMusicLibrarySheet(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            IconButton(onClick = onDismiss) {
+                            IconButton(
+                                onClick = onDismiss,
+                                modifier = Modifier.size(48.dp)
+                            ) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmText)
                             }
                         }
@@ -4429,13 +4751,14 @@ fun NativeMusicLibrarySheet(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         listOf("Liked (${favorites.size})", "History (${recent.size})").forEachIndexed { idx, label ->
                             val selected = activeTab == idx
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = 44.dp)
                                     .kashishTouchClickable(pressedScale = 0.95f) { activeTab = idx }
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (selected) t.ytmChipActiveBg else t.ytmChipBg)
@@ -4444,14 +4767,14 @@ fun NativeMusicLibrarySheet(
                                         if (selected) t.ytmChipActiveBg else t.ytmBorder,
                                         RoundedCornerShape(999.dp)
                                     )
-                                    .padding(vertical = 8.dp),
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = label,
                                     color = if (selected) t.ytmChipActiveText else t.ytmChipText,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -4469,7 +4792,35 @@ fun NativeMusicLibrarySheet(
                     }
 
                     if (displayedSongs.isEmpty()) {
-                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .pointerInput(dismissThresholdPx) {
+                                    val velocityTracker = VelocityTracker()
+                                    var totalDy = 0f
+                                    detectVerticalDragGestures(
+                                        onDragStart = {
+                                            velocityTracker.resetTracking()
+                                            totalDy = 0f
+                                        },
+                                        onVerticalDrag = { change, dragAmount ->
+                                            change.consume()
+                                            totalDy += dragAmount
+                                            velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDy))
+                                            val nextY = (sheetDragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                            scope.launch { sheetDragOffsetY.snapTo(nextY) }
+                                        },
+                                        onDragEnd = {
+                                            releaseSheetDrag(velocityTracker.calculateVelocity().y)
+                                        },
+                                        onDragCancel = {
+                                            releaseSheetDrag(0f)
+                                        }
+                                    )
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
                             Text(
                                 text = when (activeTab) {
                                     0 -> "Tap the heart on any song to build your Liked collection 💖"
@@ -4490,7 +4841,7 @@ fun NativeMusicLibrarySheet(
                             items(displayedSongs, key = { "lib_${activeTab}_${it.videoId}" }) { song ->
                                 SongListRowCard(
                                     song = song,
-                                    isActive = playback.videoId == song.videoId,
+                                    isActive = activeVideoId == song.videoId,
                                     isFavorite = favIds.contains(song.videoId),
                                     onPlay = {
                                         NativeMusicSession.playSong(context, song, displayedSongs)

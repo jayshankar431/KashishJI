@@ -29,6 +29,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -143,6 +144,12 @@ object NativeMusicPlayerEngine {
     @Volatile
     private var recoveryAttemptedVideoId: String = ""
 
+    @Volatile
+    private var recoveryAttemptCount: Int = 0
+
+    @Volatile
+    private var lastKnownProgressMs: Long = 0L
+
     private var lastNotifIsPlaying: Boolean? = null
     private var lastNotifVideoId: String = ""
     private var lastNotifTimeMs: Long = 0L
@@ -187,6 +194,10 @@ object NativeMusicPlayerEngine {
     var onSkipPreviousListener: (() -> Unit)? = null
 
     private var positionSyncRunnable: Runnable? = null
+    private var bufferingWatchdogRunnable: Runnable? = null
+
+    fun getCurrentPositionSec(): Double =
+        (lastKnownProgressMs.toDouble() / 1000.0).coerceAtLeast(0.0)
 
     internal fun obtainOrCreatePlayerOnMain(ctx: Context): ExoPlayer {
         check(Looper.myLooper() == Looper.getMainLooper()) {
@@ -220,8 +231,8 @@ object NativeMusicPlayerEngine {
         val appCtx = ctx.applicationContext
         val baseHttpFactory = DefaultHttpDataSource.Factory()
             .setUserAgent(DEFAULT_STREAM_UA)
-            .setConnectTimeoutMs(6_000)
-            .setReadTimeoutMs(10_000)
+            .setConnectTimeoutMs(10_000)
+            .setReadTimeoutMs(15_000)
             .setAllowCrossProtocolRedirects(true)
 
         // Inject exact per-stream User-Agent (and optional Referer) so CDNs never reject with HTTP 403
@@ -246,15 +257,18 @@ object NativeMusicPlayerEngine {
         // Wrap HTTP factory in DefaultDataSource.Factory so local file:// (firestore-chunked://) & HTTP(S) both work seamlessly
         val upstreamFactory = DefaultDataSource.Factory(appCtx, headerAwareHttpFactory)
         val dataSourceFactory = Media3CacheManager.buildCacheDataSourceFactory(appCtx, upstreamFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(DefaultLoadErrorHandlingPolicy(6))
 
-        // Zero-stutter fast-start buffer: 250ms start with 20s-60s ahead buffering
+        // Fast-start + deep ahead buffer (30s-90s) + 15s back-buffer to prevent 15-20s Range stalls
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                20_000, // minBufferMs
-                60_000, // maxBufferMs
-                250,    // bufferForPlaybackMs
-                1_000   // bufferForPlaybackAfterRebufferMs
+                30_000, // minBufferMs
+                90_000, // maxBufferMs
+                500,    // bufferForPlaybackMs
+                1_500   // bufferForPlaybackAfterRebufferMs
             )
+            .setBackBuffer(15_000, true)
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
@@ -265,21 +279,32 @@ object NativeMusicPlayerEngine {
 
         val player = ExoPlayer.Builder(appCtx)
             .setLooper(Looper.getMainLooper())
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setMediaSourceFactory(mediaSourceFactory)
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
+        player.repeatMode = Player.REPEAT_MODE_OFF
         player.volume = currentVolume
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_BUFFERING -> {
+                        val pos = player.currentPosition
+                        if (pos > 0L) lastKnownProgressMs = pos
                         emitPlaybackState("buffering")
+                        if (player.playWhenReady) {
+                            scheduleBufferingStallWatchdog(appCtx)
+                        } else {
+                            cancelBufferingStallWatchdog()
+                        }
                     }
                     Player.STATE_READY -> {
+                        cancelBufferingStallWatchdog()
+                        val pos = player.currentPosition
+                        if (pos >= 0L) lastKnownProgressMs = pos
                         attachEqualizerToSession(player.audioSessionId)
                         if (player.isPlaying) {
                             emitPlaybackState("playing")
@@ -291,11 +316,13 @@ object NativeMusicPlayerEngine {
                         }
                     }
                     Player.STATE_ENDED -> {
+                        cancelBufferingStallWatchdog()
                         stopForegroundPositionTicker()
                         emitPlaybackState("ended")
                         onTrackEndedListener?.invoke()
                     }
                     Player.STATE_IDLE -> {
+                        cancelBufferingStallWatchdog()
                         stopForegroundPositionTicker()
                     }
                 }
@@ -303,11 +330,13 @@ object NativeMusicPlayerEngine {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    cancelBufferingStallWatchdog()
                     attachEqualizerToSession(player.audioSessionId)
                     emitPlaybackState("playing")
                     updateNativeNotification(appCtx, true)
                     startForegroundPositionTicker()
                 } else if (player.playbackState == Player.STATE_READY) {
+                    cancelBufferingStallWatchdog()
                     stopForegroundPositionTicker()
                     emitPlaybackState("paused")
                     updateNativeNotification(appCtx, false)
@@ -316,45 +345,12 @@ object NativeMusicPlayerEngine {
 
             override fun onPlayerError(error: PlaybackException) {
                 Log.w(TAG, "ExoPlayer error for $currentVideoId: ${error.errorCodeName} ${error.message}")
+                cancelBufferingStallWatchdog()
                 stopForegroundPositionTicker()
                 val failedId = currentVideoId
-                val titleSnapshot = currentTitle
-                val artistSnapshot = currentArtist
-                val resumeSec = (player.currentPosition.toDouble() / 1000.0).coerceAtLeast(0.0)
-                streamCache.remove(failedId)
-                Media3CacheManager.removeCachedTrack(appCtx, failedId)
-                if (failedId.isNotEmpty() && recoveryAttemptedVideoId != failedId) {
-                    recoveryAttemptedVideoId = failedId
-                    val token = playTokenCounter.get()
-                    emitPlaybackState("buffering")
-                    playExecutor.execute {
-                        val refreshed = resolveAudioStreamSync(
-                            appCtx,
-                            failedId,
-                            titleSnapshot,
-                            artistSnapshot,
-                            forceRefresh = true,
-                            skipPrimaryClient = true
-                        )
-                        if (token != playTokenCounter.get()) return@execute
-                        mainHandler.post {
-                            if (token != playTokenCounter.get()) return@post
-                            if (refreshed != null && refreshed.url.isNotBlank()) {
-                                startPreparedMediaOnMain(
-                                    appCtx,
-                                    failedId,
-                                    refreshed.url,
-                                    refreshed.mimeType,
-                                    refreshed.userAgent,
-                                    resumeSec,
-                                    token
-                                )
-                            } else {
-                                emitPlaybackState("error")
-                                Toast.makeText(appCtx, "Unable to play this song right now. Try another track.", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    }
+                val resumeSec = (maxOf(player.currentPosition, lastKnownProgressMs).toDouble() / 1000.0)
+                    .coerceAtLeast(0.0)
+                if (failedId.isNotEmpty() && attemptStreamRecoveryOnMain(appCtx, failedId, resumeSec)) {
                     return
                 }
                 emitPlaybackState("error")
@@ -375,12 +371,83 @@ object NativeMusicPlayerEngine {
         return player
     }
 
+    private fun scheduleBufferingStallWatchdog(appCtx: Context) {
+        cancelBufferingStallWatchdog()
+        val stalledVideoId = currentVideoId
+        val stalledToken = playTokenCounter.get()
+        val runnable = Runnable {
+            val p = exoPlayer ?: return@Runnable
+            if (stalledToken != playTokenCounter.get() || stalledVideoId != currentVideoId) return@Runnable
+            if (p.playbackState == Player.STATE_BUFFERING && p.playWhenReady && stalledVideoId.isNotEmpty()) {
+                val resumeSec = (maxOf(p.currentPosition, lastKnownProgressMs).toDouble() / 1000.0)
+                    .coerceAtLeast(0.0)
+                Log.w(TAG, "Buffering stall watchdog triggered for $stalledVideoId at ${resumeSec}s")
+                attemptStreamRecoveryOnMain(appCtx, stalledVideoId, resumeSec)
+            }
+        }
+        bufferingWatchdogRunnable = runnable
+        mainHandler.postDelayed(runnable, 11_000L)
+    }
+
+    private fun cancelBufferingStallWatchdog() {
+        bufferingWatchdogRunnable?.let { mainHandler.removeCallbacks(it) }
+        bufferingWatchdogRunnable = null
+    }
+
+    private fun attemptStreamRecoveryOnMain(appCtx: Context, failedId: String, resumeSec: Double): Boolean {
+        if (failedId.isEmpty()) return false
+        if (recoveryAttemptedVideoId != failedId) {
+            recoveryAttemptedVideoId = failedId
+            recoveryAttemptCount = 0
+        }
+        if (recoveryAttemptCount >= 2) return false
+        recoveryAttemptCount += 1
+        val attemptIdx = recoveryAttemptCount
+        val titleSnapshot = currentTitle
+        val artistSnapshot = currentArtist
+        streamCache.remove(failedId)
+        Media3CacheManager.removeCachedTrack(appCtx, failedId)
+        val token = playTokenCounter.get()
+        emitPlaybackState("buffering")
+        playExecutor.execute {
+            val refreshed = resolveAudioStreamSync(
+                ctx = appCtx,
+                videoId = failedId,
+                titleHint = titleSnapshot,
+                artistHint = artistSnapshot,
+                forceRefresh = true,
+                skipPrimaryClient = (attemptIdx == 1)
+            )
+            if (token != playTokenCounter.get()) return@execute
+            mainHandler.post {
+                if (token != playTokenCounter.get()) return@post
+                if (refreshed != null && refreshed.url.isNotBlank()) {
+                    startPreparedMediaOnMain(
+                        appCtx = appCtx,
+                        cleanId = failedId,
+                        streamUrl = refreshed.url,
+                        mimeType = refreshed.mimeType,
+                        userAgent = refreshed.userAgent,
+                        startSeconds = resumeSec,
+                        token = token
+                    )
+                } else {
+                    emitPlaybackState("error")
+                    Toast.makeText(appCtx, "Unable to play this song right now. Try another track.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        return true
+    }
+
     private fun startForegroundPositionTicker() {
         stopForegroundPositionTicker()
         val runnable = object : Runnable {
             override fun run() {
                 val p = exoPlayer ?: return
                 if (p.isPlaying && currentVideoId.isNotEmpty()) {
+                    val pos = p.currentPosition
+                    if (pos >= 0L) lastKnownProgressMs = pos
                     if (!isAppInBackground) {
                         emitPlaybackState("playing")
                     }
@@ -452,7 +519,7 @@ object NativeMusicPlayerEngine {
     ) {
         if (token != playTokenCounter.get()) return
         try {
-            val cacheKey = Media3CacheManager.cacheKeyFor(cleanId)
+            val cacheKey = Media3CacheManager.cacheKeyFor(cleanId, streamUrl, appCtx)
             cacheKeyUserAgents[cacheKey] = userAgent.ifBlank { DEFAULT_STREAM_UA }
             if (streamUrl.contains("web.saavncdn.com", ignoreCase = true)) {
                 cacheKeyReferers[cacheKey] = "https://www.jiosaavn.com/"
@@ -485,11 +552,13 @@ object NativeMusicPlayerEngine {
             }
             val mediaItem = mediaItemBuilder.build()
 
-            player.setMediaItem(mediaItem)
-            player.prepare()
-            if (startSeconds > 0.5) {
-                player.seekTo((startSeconds * 1000.0).toLong())
+            val startMs = (startSeconds * 1000.0).toLong().coerceAtLeast(0L)
+            if (startMs > 500L) {
+                player.setMediaItem(mediaItem, startMs)
+            } else {
+                player.setMediaItem(mediaItem)
             }
+            player.prepare()
             player.volume = currentVolume
             player.playWhenReady = true
             attachEqualizerToSession(player.audioSessionId)
@@ -535,9 +604,25 @@ object NativeMusicPlayerEngine {
 
         currentVideoId = cleanId
         recoveryAttemptedVideoId = ""
+        recoveryAttemptCount = 0
+        lastKnownProgressMs = (startSeconds * 1000.0).toLong().coerceAtLeast(0L)
         currentTitle = title.ifBlank { "Melodies for Kashish" }
         currentArtist = artist.ifBlank { "Music Artist" }
         currentThumbnail = thumbnail.trim()
+
+        // Emit immediate deterministic transition state so UI & rapid Next/Previous taps stay synchronized
+        _playbackStateFlow.value = NativePlaybackState(
+            videoId = cleanId,
+            title = currentTitle,
+            artist = currentArtist,
+            thumbnail = currentThumbnail,
+            isPlaying = false,
+            isBuffering = true,
+            currentPosSec = startSeconds.coerceAtLeast(0.0),
+            durationSec = 0.0,
+            bufferedPosSec = 0.0
+        )
+
         val titleHint = currentTitle
         val artistHint = currentArtist
         if (lastLoggedPlayVideoId != cleanId) {
@@ -559,12 +644,17 @@ object NativeMusicPlayerEngine {
         }
 
         mainHandler.post {
+            if (token != playTokenCounter.get()) return@post
             val player = ensurePlayerOnMain(appCtx)
+            cancelBufferingStallWatchdog()
+            stopForegroundPositionTicker()
             player.playWhenReady = false
+            player.stop()
             emitPlaybackState("buffering")
         }
 
         playExecutor.execute {
+            if (token != playTokenCounter.get()) return@execute
             Media3CacheManager.coordinateStorageEviction(appCtx)
             val resolved = resolveAudioStreamSync(appCtx, cleanId, titleHint, artistHint, forceRefresh = false)
             if (token != playTokenCounter.get()) return@execute
@@ -578,7 +668,8 @@ object NativeMusicPlayerEngine {
 
             // 2. Offline cache-first fallback: play directly from SimpleCache even with 0 network!
             if (Media3CacheManager.isTrackCached(appCtx, cleanId)) {
-                val offlineUri = "https://kashish-offline.local/cache/${Media3CacheManager.cacheKeyFor(cleanId)}"
+                val offlineKey = Media3CacheManager.cacheKeyFor(cleanId)
+                val offlineUri = "https://kashish-offline.local/cache/$offlineKey"
                 mainHandler.post {
                     startPreparedMediaOnMain(appCtx, cleanId, offlineUri, MimeTypes.AUDIO_MP4, DEFAULT_STREAM_UA, startSeconds, token)
                 }
@@ -612,7 +703,10 @@ object NativeMusicPlayerEngine {
                     }
                     val ctx = appContext
                     if (ctx != null && stream != null && stream.url.isNotBlank()) {
-                        Media3CacheManager.prewarmTrack(ctx, cleanId, stream.url, stream.userAgent)
+                        val ref = if (stream.url.contains("web.saavncdn.com", ignoreCase = true)) {
+                            "https://www.jiosaavn.com/"
+                        } else ""
+                        Media3CacheManager.prewarmTrack(ctx, cleanId, stream.url, stream.userAgent, ref)
                     }
                 } finally {
                     preloadInFlight.remove(cleanId)
@@ -1282,27 +1376,30 @@ object NativeMusicPlayerEngine {
             }
         }
 
-        // Tier 1: Zero-Delay First-Winner Race between Official JioSaavn Direct API (~300ms) and InnerTube clients!
-        // Whichever resolves a valid direct audio stream first wins immediately without waiting for the slower tier.
-        val firstWinner = AtomicReference<CachedStream?>(null)
+        // Tier 1: Zero-Delay First-Winner Race between Official JioSaavn Direct API and InnerTube clients,
+        // giving JioSaavn a brief 450ms preference window if InnerTube wins first because progressive
+        // aac.saavncdn.com MP4 streams never stall or 403 mid-track at 15-20 seconds.
+        val saavnResult = AtomicReference<CachedStream?>(null)
+        val innerTubeWinner = AtomicReference<CachedStream?>(null)
         val totalWorkers = AtomicInteger(allClients.size + 1)
-        val firstWinnerLatch = CountDownLatch(1)
+        val saavnDoneLatch = CountDownLatch(1)
+        val anyWinnerLatch = CountDownLatch(1)
 
-        // Start Official JioSaavn Direct API immediately (0ms wait — never blocked by visitorData)
         playExecutor.execute {
             try {
                 val res = querySaavnDirectStream(clean, effectiveTitle, effectiveArtist)
-                if (fastResultValid(res) && firstWinner.compareAndSet(null, res)) {
-                    firstWinnerLatch.countDown()
+                if (fastResultValid(res)) {
+                    saavnResult.compareAndSet(null, res)
+                    anyWinnerLatch.countDown()
                 }
             } finally {
+                saavnDoneLatch.countDown()
                 if (totalWorkers.decrementAndGet() == 0) {
-                    firstWinnerLatch.countDown()
+                    anyWinnerLatch.countDown()
                 }
             }
         }
 
-        // Start InnerTube clients in parallel (refresh visitorData asynchronously in background if expired)
         val fastVisitorData = cachedVisitorData
         if (fastVisitorData.isBlank() || System.currentTimeMillis() >= cachedVisitorDataExpiresAtMs) {
             playExecutor.execute {
@@ -1315,26 +1412,32 @@ object NativeMusicPlayerEngine {
             playExecutor.execute {
                 try {
                     val res = queryInnerTubePlayer(clean, clientName, clientVersion, ua, fastVisitorData)
-                    if (fastResultValid(res) && firstWinner.compareAndSet(null, res)) {
+                    if (fastResultValid(res) && innerTubeWinner.compareAndSet(null, res)) {
                         lastWinningClientIndex = idx
-                        firstWinnerLatch.countDown()
+                        anyWinnerLatch.countDown()
                     }
                 } finally {
                     if (totalWorkers.decrementAndGet() == 0) {
-                        firstWinnerLatch.countDown()
+                        anyWinnerLatch.countDown()
                     }
                 }
             }
         }
 
         try {
-            firstWinnerLatch.await(4_500L, TimeUnit.MILLISECONDS)
+            anyWinnerLatch.await(4_500L, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {}
 
-        val winner = firstWinner.get()
-        if (fastResultValid(winner)) {
-            streamCache[clean] = winner!!
-            return winner
+        var chosen = saavnResult.get()
+        if (!fastResultValid(chosen) && fastResultValid(innerTubeWinner.get())) {
+            try {
+                saavnDoneLatch.await(450L, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {}
+            chosen = saavnResult.get() ?: innerTubeWinner.get()
+        }
+        if (fastResultValid(chosen)) {
+            streamCache[clean] = chosen!!
+            return chosen
         }
 
         return null

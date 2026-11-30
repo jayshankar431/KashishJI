@@ -18,13 +18,16 @@ import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Centralized Media3 Disk Cache Coordinator:
  * - Owns the single process-wide `SimpleCache` backed by `LeastRecentlyUsedCacheEvictor`
  *   and `StandaloneDatabaseProvider` (preventing concurrent SimpleCache lock crashes).
- * - Dynamically adjusts cache ceiling and evicts least-recently-used tracks via `StatFs`
- *   based on real-time internal storage availability.
+ * - Scopes cache keys per stream variant (`videoId` + normalized stream host/path hash) so a
+ *   320KB–512KB prewarmed JioSaavn MP4 chunk can never collide at byte offset with an InnerTube
+ *   WebM/MP4 stream (eliminating 15–20s playback stalls & decoder errors).
+ * - Dynamically adjusts cache ceiling and evicts least-recently-used tracks via `StatFs`.
  * - Provides `CacheDataSource.Factory` for zero-stutter cache-first ExoPlayer playback
  *   and a custom `android.media.MediaDataSource` for persistent offline reading of cached tracks.
  */
@@ -33,14 +36,90 @@ import java.io.IOException
 object Media3CacheManager {
     private const val TAG = "Media3CacheManager"
     private const val CACHE_DIR_NAME = "kashish_audio_cache"
+    private const val PREFS_KEY_MAP = "kashish_cache_variant_keys"
     private const val HARD_MAX_CACHE_BYTES = 300L * 1024L * 1024L // 300 MB upper bound
-    private const val PRELOAD_WARM_BYTES = 320L * 1024L // ~320KB initial chunk (~40s at 64kbps)
+    private const val PRELOAD_WARM_BYTES = 512L * 1024L // 512 KB initial chunk
     private const val MIN_OFFLINE_PLAYABLE_BYTES = 64L * 1024L
 
     @Volatile
     private var simpleCache: SimpleCache? = null
 
-    fun cacheKeyFor(videoId: String): String = "yt_audio_${videoId.trim()}"
+    private val activeKeyByVideoId = ConcurrentHashMap<String, String>()
+
+    fun cacheKeyFor(videoId: String): String {
+        val cleanId = videoId.trim()
+        return activeKeyByVideoId[cleanId] ?: "yt_audio_$cleanId"
+    }
+
+    /**
+     * Produces a source-variant-aware cache key so streams from different CDNs or encodings
+     * for the same videoId never mix partial byte ranges in `SimpleCache`.
+     */
+    fun cacheKeyFor(videoId: String, streamUrl: String, context: Context? = null): String {
+        val cleanId = videoId.trim()
+        val variantTag = streamVariantSignature(streamUrl)
+        val key = if (variantTag.isNotEmpty()) {
+            "yt_audio_${cleanId}_$variantTag"
+        } else {
+            "yt_audio_$cleanId"
+        }
+        activeKeyByVideoId[cleanId] = key
+        context?.applicationContext
+            ?.getSharedPreferences(PREFS_KEY_MAP, Context.MODE_PRIVATE)
+            ?.edit()
+            ?.putString(cleanId, key)
+            ?.apply()
+        return key
+    }
+
+    private fun streamVariantSignature(streamUrl: String): String {
+        if (streamUrl.isBlank()) return ""
+        return try {
+            val uri = Uri.parse(streamUrl)
+            val host = uri.host.orEmpty().lowercase()
+            val itag = uri.getQueryParameter("itag").orEmpty()
+            val mime = uri.getQueryParameter("mime").orEmpty()
+            val pathLeaf = uri.lastPathSegment.orEmpty()
+            val stableDescriptor = when {
+                host.contains("saavncdn.com") -> "saavn:$host:${uri.encodedPath.orEmpty()}"
+                host.contains("googlevideo.com") -> "yt:$itag:$mime"
+                else -> "$host:$pathLeaf"
+            }
+            Integer.toHexString(stableDescriptor.hashCode())
+        } catch (_: Exception) {
+            Integer.toHexString(streamUrl.substringBefore("?").hashCode())
+        }
+    }
+
+    private fun resolveBestOfflineKey(context: Context, cleanId: String): String? {
+        val cache = getOrCreateCache(context) ?: return null
+        val prefix = "yt_audio_${cleanId}"
+        val preferred = activeKeyByVideoId[cleanId]
+            ?: context.applicationContext
+                .getSharedPreferences(PREFS_KEY_MAP, Context.MODE_PRIVATE)
+                .getString(cleanId, null)
+        if (!preferred.isNullOrBlank()) {
+            val bytes = try {
+                cache.getCachedBytes(preferred, 0L, MIN_OFFLINE_PLAYABLE_BYTES)
+            } catch (_: Exception) {
+                0L
+            }
+            if (bytes >= MIN_OFFLINE_PLAYABLE_BYTES) return preferred
+        }
+        return try {
+            cache.keys
+                .filter { it == prefix || it.startsWith("${prefix}_") }
+                .maxByOrNull { key ->
+                    try {
+                        cache.getCachedBytes(key, 0L, 64L * 1024L * 1024L)
+                    } catch (_: Exception) {
+                        0L
+                    }
+                }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     @Synchronized
     fun getOrCreateCache(context: Context): SimpleCache? {
@@ -79,7 +158,6 @@ object Media3CacheManager {
             }
             if (cache.cacheSpace <= targetCeilingBytes) return
 
-            // Sort cached resources by oldest touch timestamp (LRU order) and evict until below ceiling
             val keysByOldest = cache.keys.mapNotNull { key ->
                 val spans = try { cache.getCachedSpans(key) } catch (_: Exception) { null }
                 val oldestTouch = spans?.minOfOrNull { it.lastTouchTimestamp } ?: Long.MAX_VALUE
@@ -123,7 +201,7 @@ object Media3CacheManager {
         val cleanId = videoId.trim()
         if (cleanId.isEmpty()) return false
         val cache = getOrCreateCache(context) ?: return false
-        val key = cacheKeyFor(cleanId)
+        val key = resolveBestOfflineKey(context, cleanId) ?: return false
         return try {
             val cached = cache.getCachedBytes(key, 0L, MIN_OFFLINE_PLAYABLE_BYTES)
             cached >= MIN_OFFLINE_PLAYABLE_BYTES
@@ -135,9 +213,16 @@ object Media3CacheManager {
     fun removeCachedTrack(context: Context, videoId: String) {
         val cleanId = videoId.trim()
         if (cleanId.isEmpty()) return
+        activeKeyByVideoId.remove(cleanId)
         val cache = getOrCreateCache(context) ?: return
+        val prefix = "yt_audio_$cleanId"
         try {
-            cache.removeResource(cacheKeyFor(cleanId))
+            val matchingKeys = cache.keys.filter { it == prefix || it.startsWith("${prefix}_") }
+            for (k in matchingKeys) {
+                try {
+                    cache.removeResource(k)
+                } catch (_: Exception) {}
+            }
         } catch (_: Exception) {}
     }
 
@@ -145,8 +230,9 @@ object Media3CacheManager {
         val cleanId = videoId.trim()
         if (cleanId.isEmpty()) return 0L
         val cache = getOrCreateCache(context) ?: return 0L
+        val key = resolveBestOfflineKey(context, cleanId) ?: return 0L
         return try {
-            cache.getCachedBytes(cacheKeyFor(cleanId), 0L, 64L * 1024L * 1024L)
+            cache.getCachedBytes(key, 0L, 64L * 1024L * 1024L)
         } catch (_: Exception) {
             0L
         }
@@ -154,31 +240,47 @@ object Media3CacheManager {
 
     /**
      * Pre-warms the opening bytes of a queued track into `SimpleCache` on a background thread
-     * so tapping Next starts audio immediately with zero rebuffering.
+     * so tapping Next starts audio immediately with zero rebuffering and consistent headers.
      */
     fun prewarmTrack(
         context: Context,
         videoId: String,
         streamUrl: String,
-        userAgent: String
+        userAgent: String,
+        referer: String = ""
     ) {
         val cleanId = videoId.trim()
         if (cleanId.isEmpty() || streamUrl.isBlank()) return
         val cache = getOrCreateCache(context) ?: return
-        val key = cacheKeyFor(cleanId)
+        val key = cacheKeyFor(cleanId, streamUrl, context)
         try {
             if (cache.getCachedBytes(key, 0L, PRELOAD_WARM_BYTES) >= PRELOAD_WARM_BYTES / 2) {
                 return
             }
             coordinateStorageEviction(context)
+            val headers = HashMap<String, String>()
+            if (referer.isNotBlank()) {
+                headers["Referer"] = referer
+            } else if (streamUrl.contains("web.saavncdn.com", ignoreCase = true)) {
+                headers["Referer"] = "https://www.jiosaavn.com/"
+            }
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent(userAgent)
-                .setConnectTimeoutMs(4_000)
-                .setReadTimeoutMs(5_000)
+                .setConnectTimeoutMs(6_000)
+                .setReadTimeoutMs(8_000)
                 .setAllowCrossProtocolRedirects(true)
+                .apply {
+                    if (headers.isNotEmpty()) {
+                        setDefaultRequestProperties(headers)
+                    }
+                }
+            val writeSinkFactory = CacheDataSink.Factory()
+                .setCache(cache)
+                .setFragmentSize(2L * 1024L * 1024L)
             val cacheDataSource = CacheDataSource.Factory()
                 .setCache(cache)
                 .setUpstreamDataSourceFactory(httpFactory)
+                .setCacheWriteDataSinkFactory(writeSinkFactory)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 .createDataSource()
             val dataSpec = DataSpec.Builder()
@@ -186,11 +288,21 @@ object Media3CacheManager {
                 .setPosition(0L)
                 .setLength(PRELOAD_WARM_BYTES)
                 .setKey(key)
+                .apply {
+                    if (headers.isNotEmpty()) {
+                        setHttpRequestHeaders(headers)
+                    }
+                }
                 .build()
             val writer = CacheWriter(cacheDataSource, dataSpec, ByteArray(16 * 1024), null)
             writer.cache()
         } catch (_: Exception) {
-            // Opportunistic pre-warming; normal playback still works seamlessly.
+            // If prewarm aborted midway, purge potentially partial/broken fragment cleanly
+            try {
+                if (cache.getCachedBytes(key, 0L, MIN_OFFLINE_PLAYABLE_BYTES) < MIN_OFFLINE_PLAYABLE_BYTES) {
+                    cache.removeResource(key)
+                }
+            } catch (_: Exception) {}
         }
     }
 
@@ -202,7 +314,7 @@ object Media3CacheManager {
         val cleanId = videoId.trim()
         if (cleanId.isEmpty()) return null
         val cache = getOrCreateCache(context) ?: return null
-        val key = cacheKeyFor(cleanId)
+        val key = resolveBestOfflineKey(context, cleanId) ?: return null
         val totalSize = try {
             val contentLen = cache.getContentMetadata(key).get("exo_len", C.LENGTH_UNSET.toLong())
             if (contentLen > 0L) contentLen else cache.getCachedBytes(key, 0L, 64L * 1024L * 1024L)
@@ -238,6 +350,7 @@ object Media3CacheManager {
 
     @Synchronized
     fun evictAll(context: Context) {
+        activeKeyByVideoId.clear()
         val cache = simpleCache
         if (cache != null) {
             try {

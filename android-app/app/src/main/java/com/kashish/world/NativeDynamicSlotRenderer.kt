@@ -25,13 +25,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CardGiftcard
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.FormatQuote
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.SentimentSatisfiedAlt
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Videocam
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -176,65 +186,97 @@ fun NativeDynamicSlotList(
                 }
 
                 "banner" -> {
+                    val bannerImage = rememberResolvedImageModel(item.imageUrl)
+                    val bannerIcon = remember(item.iconName) { resolveSlotIcon(item.iconName) }
                     KashishSurfaceCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .kashishTouchClickable(pressedScale = 0.97f) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            .let { mod ->
                                 if (hasAction) {
-                                    handleDynamicSlotAction(context, item, onNavigateTab, onPlayMusicQuery)
+                                    mod.kashishTouchClickable(pressedScale = 0.97f) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        handleDynamicSlotAction(context, item, onNavigateTab, onPlayMusicQuery)
+                                    }
+                                } else if (bannerImage != null && item.imageUrl.isNotBlank()) {
+                                    mod.kashishTouchClickable(pressedScale = 0.98f) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        lightboxUrlAndTitle = item.imageUrl to item.title
+                                    }
+                                } else {
+                                    mod
                                 }
                             },
                         shape = RoundedCornerShape(20.dp),
                         containerColor = schemeBg,
                         borderColor = schemeBorder
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(schemeAccent),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(19.dp)
+                            if (bannerImage != null) {
+                                AsyncImage(
+                                    model = bannerImage,
+                                    contentDescription = item.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(150.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(t.cardSubtle)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    color = t.text,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val sub = item.subtitle.ifBlank { item.content }
-                                if (sub.isNotBlank()) {
-                                    Text(
-                                        text = sub,
-                                        color = t.textSoft,
-                                        fontSize = 11.5.sp,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(schemeAccent),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = bannerIcon,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    if (item.title.isNotBlank()) {
+                                        Text(
+                                            text = item.title,
+                                            color = t.text,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    val sub = item.subtitle.ifBlank { item.content }
+                                    if (sub.isNotBlank()) {
+                                        Text(
+                                            text = sub,
+                                            color = t.textSoft,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                if (hasAction) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = t.textSoft
                                     )
                                 }
                             }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = t.textSoft
-                            )
                         }
                     }
                 }
@@ -825,6 +867,26 @@ private fun parseTargetDateMillis(raw: String): Long {
         } catch (_: Exception) {}
     }
     return 0L
+}
+
+private fun resolveSlotIcon(iconName: String): ImageVector {
+    return when (iconName.trim().lowercase(Locale.US)) {
+        "heart" -> Icons.Rounded.Favorite
+        "gift" -> Icons.Rounded.CardGiftcard
+        "star" -> Icons.Rounded.Star
+        "phone" -> Icons.Rounded.Phone
+        "message" -> Icons.Rounded.ChatBubbleOutline
+        "camera" -> Icons.Rounded.CameraAlt
+        "music" -> Icons.Rounded.MusicNote
+        "smile" -> Icons.Rounded.SentimentSatisfiedAlt
+        "zap" -> Icons.Rounded.FlashOn
+        "info" -> Icons.Rounded.Info
+        "external" -> Icons.Rounded.OpenInNew
+        "clock" -> Icons.Rounded.Schedule
+        "quote" -> Icons.Rounded.FormatQuote
+        "mail" -> Icons.Rounded.Mail
+        else -> Icons.Rounded.AutoAwesome
+    }
 }
 
 private fun resolveSlotSchemeAccent(scheme: String, defaultAccent: Color): Color {

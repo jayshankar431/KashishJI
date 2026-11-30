@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,6 +57,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -73,8 +75,6 @@ import java.util.TimeZone
 
 private const val HERO_BANNER_URL =
     "https://res.cloudinary.com/dsfcu9y1h/image/upload/f_auto,q_auto,w_800/v1791174014/Dreamy_Monochrome_Romance_with_Hearts_cie0p4.png"
-private const val CALLIGRAPHY_TITLE_URL =
-    "https://res.cloudinary.com/dsfcu9y1h/image/upload/f_auto,q_auto,w_800/v1791190420/Kashish_Silver_Calligraphy_with_Hearts_d0gbuz.png"
 private const val HUG_PREFS = "kashish_native_hugs"
 private const val KEY_HUG_COUNT = "hug_count"
 
@@ -188,9 +188,9 @@ fun NativeHomeScreen(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    // Kashish Silver Calligraphy Artwork
-                    AsyncImage(
-                        model = CALLIGRAPHY_TITLE_URL,
+                    // Local Bundled Kashish Silver Calligraphy Artwork (res/drawable/kashish_calligraphy.png)
+                    Image(
+                        painter = painterResource(id = R.drawable.kashish_calligraphy),
                         contentDescription = site.name,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
