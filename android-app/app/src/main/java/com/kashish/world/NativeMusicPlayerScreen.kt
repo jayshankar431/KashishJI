@@ -2306,7 +2306,7 @@ fun NativeUnifiedMusicPlayerSheet(
         visible = playback.videoId.isNotEmpty(),
         enter = slideInVertically(
             initialOffsetY = { it / 3 },
-            animationSpec = KashishMotion.LivingFlowSheetSpring
+            animationSpec = KashishMotion.IntOffsetSpring
         ) + fadeIn(tween(135)),
         exit = slideOutVertically(
             targetOffsetY = { it / 3 },
