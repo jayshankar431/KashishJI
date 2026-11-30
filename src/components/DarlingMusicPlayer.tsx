@@ -4537,7 +4537,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
   const [nowPlayingTab, setNowPlayingTab] = useState<'upnext' | 'lyrics' | 'related'>('upnext');
   const [isAppleSheetDrawerOpen, setIsAppleSheetDrawerOpen] = useState<boolean>(false);
   const [isKashishHubOpen, setIsKashishHubOpen] = useState<boolean>(false);
-  const [kashishHubTab, setKashishHubTab] = useState<'playlists' | 'liked' | 'history' | 'queue'>('playlists');
+  const [kashishHubTab, setKashishHubTab] = useState<'playlists' | 'liked' | 'history'>('playlists');
   const [verifiedVideoMap, setVerifiedVideoMap] = useState<Record<string, boolean>>({});
 
   // Home Mood Chips state (Relax, Workout, Focus, Party + All, Romantic, Lo-Fi, Punjabi)
@@ -7127,8 +7127,50 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                   <div className="w-full flex items-center justify-center my-auto py-1">
                     <div
                       onClick={handleTogglePlayPause}
+                      onTouchStart={(e) => {
+                        const t = e.touches[0];
+                        const startX = t.clientX;
+                        const startY = t.clientY;
+                        let moved = false;
+                        const handleTouchMove = (ev: TouchEvent) => {
+                          const curX = ev.touches[0].clientX;
+                          const curY = ev.touches[0].clientY;
+                          const dx = curX - startX;
+                          const dy = curY - startY;
+                          if (!moved && (Math.abs(dx) > 16 || Math.abs(dy) > 16)) {
+                            moved = true;
+                            if (Math.abs(dx) > Math.abs(dy)) {
+                              if (dx < -18) {
+                                triggerHaptic(12);
+                                playNextTrack();
+                                window.removeEventListener('touchmove', handleTouchMove);
+                              } else if (dx > 18) {
+                                triggerHaptic(12);
+                                playPrevTrack();
+                                window.removeEventListener('touchmove', handleTouchMove);
+                              }
+                            } else {
+                              if (dy > 18) {
+                                triggerHaptic(12);
+                                setIsNowPlayingOpen(false);
+                                window.removeEventListener('touchmove', handleTouchMove);
+                              } else if (dy < -18) {
+                                triggerHaptic(12);
+                                setIsAppleSheetDrawerOpen(true);
+                                window.removeEventListener('touchmove', handleTouchMove);
+                              }
+                            }
+                          }
+                        };
+                        window.addEventListener('touchmove', handleTouchMove, { passive: true });
+                        const handleTouchEnd = () => {
+                          window.removeEventListener('touchmove', handleTouchMove);
+                          window.removeEventListener('touchend', handleTouchEnd);
+                        };
+                        window.addEventListener('touchend', handleTouchEnd, { passive: true });
+                      }}
                       style={{ backgroundColor: '#14111f' }}
-                      className={`relative w-[min(76vw,36dvh)] sm:w-[min(76vw,40dvh)] max-w-[320px] aspect-square rounded-[24px] overflow-hidden cursor-pointer transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                      className={`relative w-[min(76vw,36dvh)] sm:w-[min(76vw,40dvh)] max-w-[320px] aspect-square rounded-[24px] overflow-hidden cursor-pointer select-none transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
                         isPlaying
                           ? 'scale-100 shadow-[0_24px_50px_rgba(0,0,0,0.72)] ring-1 ring-white/15'
                           : 'scale-[0.88] opacity-90 shadow-[0_12px_28px_rgba(0,0,0,0.45)] ring-1 ring-white/10'
@@ -7718,14 +7760,21 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             if (!st.active || e.touches.length !== 1) return;
             const t = e.touches[0];
             const dy = t.clientY - st.startY;
-            const dx = Math.abs(t.clientX - st.startX);
-            if (!st.moved && dx > 18 && dx > Math.max(6, Math.abs(dy))) {
+            const dx = t.clientX - st.startX;
+            if (!st.moved && Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy)) {
               st.active = false;
               setIsMiniDragging(false);
               setMiniDragY(0);
+              if (dx < -18) {
+                triggerHaptic(12);
+                playNextTrack();
+              } else if (dx > 18) {
+                triggerHaptic(12);
+                playPrevTrack();
+              }
               return;
             }
-            if (st.moved || (Math.abs(dy) > 4 && Math.abs(dy) > dx)) {
+            if (st.moved || (Math.abs(dy) > 4 && Math.abs(dy) > Math.abs(dx))) {
               const now = performance.now();
               const dt = Math.max(8, now - st.lastT);
               st.vy = (t.clientY - st.lastY) / dt;
@@ -7751,10 +7800,10 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             if (wasMoved) {
               miniSwipeSuppressClickUntilRef.current = performance.now() + 220;
             }
-            if (finalDy <= -24 || (finalDy <= -10 && finalVy <= -0.14)) {
+            if (finalDy <= -18 || (finalDy <= -8 && finalVy <= -0.12)) {
               triggerHaptic(14);
               setIsNowPlayingOpen(true);
-            } else if (finalDy >= 22 || (finalDy >= 12 && finalVy >= 0.22)) {
+            } else if (finalDy >= 18 || (finalDy >= 10 && finalVy >= 0.18)) {
               stopPlaybackAndDismissMiniPlayer();
             }
           }}
@@ -8240,15 +8289,37 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
           }}
           className="ytm-opaque-dark fixed inset-0 z-[165] w-screen h-[var(--stable-vh,100dvh)] flex flex-col overflow-hidden liquid-overlay-in"
         >
-          {/* Sticky Top Header */}
+          {/* Sticky Top Header with Swipe-Down to Dismiss */}
           <div
             style={{
               backgroundColor: '#120f1c',
               borderColor: 'var(--ytm-border)',
             }}
-            className="w-full border-b shrink-0"
+            className="w-full border-b shrink-0 select-none"
+            onTouchStart={(e) => {
+              const startY = e.touches[0].clientY;
+              const handleTouchMove = (ev: TouchEvent) => {
+                const dy = ev.touches[0].clientY - startY;
+                if (dy > 35) {
+                  setIsKashishHubOpen(false);
+                  triggerHaptic(10);
+                  window.removeEventListener('touchmove', handleTouchMove);
+                }
+              };
+              window.addEventListener('touchmove', handleTouchMove, { passive: true });
+              const handleTouchEnd = () => {
+                window.removeEventListener('touchmove', handleTouchMove);
+                window.removeEventListener('touchend', handleTouchEnd);
+              };
+              window.addEventListener('touchend', handleTouchEnd, { passive: true });
+            }}
           >
-            <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-2.5 pb-3">
+            {/* Grab Handle */}
+            <div className="w-full flex justify-center pt-2 pb-1 cursor-grab">
+              <div className="w-10 h-1.5 rounded-full bg-white/25" />
+            </div>
+
+            <div className="max-w-3xl mx-auto px-3 sm:px-5 pt-1 pb-3">
               <div className="flex items-center justify-between gap-2.5">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <button
@@ -8324,7 +8395,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                       style={{ color: 'var(--ytm-text-muted)' }}
                       className="text-[11px] truncate"
                     >
-                      Playlists • Liked Songs • History • Up Next
+                      Playlists • Liked Songs • History
                     </p>
                   </div>
                 </div>
@@ -8364,13 +8435,13 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                 </div>
               </div>
 
-              {/* 4-Tab Segmented Bar: Playlists | Liked | History | Queue */}
+              {/* 3-Tab Segmented Bar: Playlists | Liked | History */}
               <div
                 style={{
                   backgroundColor: 'var(--ytm-surface)',
                   borderColor: 'var(--ytm-border)',
                 }}
-                className="grid grid-cols-4 gap-1 p-1 rounded-2xl mt-3 border"
+                className="grid grid-cols-3 gap-1 p-1 rounded-2xl mt-3 border"
               >
                 {[
                   {
@@ -8390,12 +8461,6 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                     label: 'History',
                     count: recentPlayedTracks.length,
                     icon: Clock,
-                  },
-                  {
-                    id: 'queue' as const,
-                    label: 'Queue',
-                    count: activeQueueList.length,
-                    icon: Music,
                   },
                 ].map((tab) => {
                   const Icon = tab.icon;
@@ -8728,88 +8793,6 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                       />
                     </div>
                   )}
-                </div>
-              )}
-
-              {/* TAB 4: PLAYING NEXT QUEUE */}
-              {kashishHubTab === 'queue' && (
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <span
-                      style={{ color: 'var(--ytm-text-muted)' }}
-                      className="text-xs font-bold"
-                    >
-                      Playing Next Queue ({activeQueueList.length})
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={handleToggleShuffle}
-                        style={{
-                          backgroundColor: isShuffle
-                            ? 'var(--ytm-accent)'
-                            : 'var(--ytm-surface)',
-                          color: isShuffle
-                            ? 'var(--ytm-accent-text)'
-                            : 'var(--ytm-text-muted)',
-                          borderColor: isShuffle
-                            ? 'var(--ytm-accent)'
-                            : 'var(--ytm-border)',
-                        }}
-                        className="px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
-                      >
-                        <Shuffle className="w-3 h-3" />
-                        <span>Shuffle</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleToggleRepeat}
-                        style={{
-                          backgroundColor:
-                            repeatMode !== 'off'
-                              ? 'var(--ytm-accent)'
-                              : 'var(--ytm-surface)',
-                          color:
-                            repeatMode !== 'off'
-                              ? 'var(--ytm-accent-text)'
-                              : 'var(--ytm-text-muted)',
-                          borderColor:
-                            repeatMode !== 'off'
-                              ? 'var(--ytm-accent)'
-                              : 'var(--ytm-border)',
-                        }}
-                        className="px-2.5 py-1 rounded-full border text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
-                      >
-                        <Repeat className="w-3 h-3" />
-                        <span>Repeat: {repeatMode}</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      backgroundColor: 'var(--ytm-surface)',
-                      borderColor: 'var(--ytm-border)',
-                    }}
-                    className="rounded-2xl border p-1.5 space-y-0.5"
-                  >
-                    <MemoSongList
-                      tracks={activeQueueList}
-                      queueLabel={activeQueueLabel}
-                      currentTrackId={displayTrack.videoId}
-                      isPlaying={isPlaying}
-                      favoriteIds={favoriteIds}
-                      showQueueControls
-                      onPreCue={handlePreCueTrack}
-                      onSelect={handleSelectTrack}
-                      onToggleFavorite={handleToggleFavorite}
-                      onOpenPlaylistModal={handleOpenPlaylistModal}
-                      onAddToQueue={handleAddTrackToQueue}
-                      onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
-                      onMoveQueueItem={handleMoveQueueItem}
-                      onRemoveFromQueue={handleRemoveFromQueue}
-                    />
-                  </div>
                 </div>
               )}
             </div>
