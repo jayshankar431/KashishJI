@@ -7,6 +7,7 @@ import { Navbar, NavTab } from './components/Navbar';
 import { HomeSection } from './components/HomeSection';
 import { NameGameSection } from './components/NameGameSection';
 import { loadProgress, saveProgress, resetProgress, UserProgressData } from './storage';
+import { useGesture } from './hooks/useGesture';
 import {
   triggerHaptic,
   showNativeToast,
@@ -783,10 +784,9 @@ export default function App() {
     }
 
     resetScrollToTopInstant();
-    startTransition(() => {
-      setNavDirection(direction);
-      setActiveTab(tab);
-    });
+    activeTabRef.current = tab;
+    setNavDirection(direction);
+    setActiveTab(tab);
 
     // Defer analytics/stats/progress writes slightly so section transition paints immediately at 60fps
     window.setTimeout(() => {
@@ -808,6 +808,37 @@ export default function App() {
       });
     }, 80);
   }, [resetScrollToTopInstant, site.name]);
+
+  const playChimeDeferred = useCallback(() => {
+    romanticAudio.playChime();
+  }, []);
+
+  const melodiesNavGesture = useGesture({
+    hapticMs: 16,
+    pressedScale: 0.93,
+    onTrigger: useCallback(() => {
+      handleTabSelect('melodies', true, 'forward');
+    }, [handleTabSelect]),
+    onDeferredEffect: playChimeDeferred,
+  });
+
+  const homeNavGesture = useGesture({
+    hapticMs: 16,
+    pressedScale: 0.93,
+    onTrigger: useCallback(() => {
+      handleTabSelect('home', true, activeTabRef.current === 'home' ? 'neutral' : 'back');
+    }, [handleTabSelect]),
+    onDeferredEffect: playChimeDeferred,
+  });
+
+  const roomsNavGesture = useGesture({
+    hapticMs: 16,
+    pressedScale: 0.93,
+    onTrigger: useCallback(() => {
+      handleTabSelect('rooms', true, 'forward');
+    }, [handleTabSelect]),
+    onDeferredEffect: playChimeDeferred,
+  });
 
   const handleTabSelectRef = useRef(handleTabSelect);
   const activeTabRef = useRef(activeTab);
@@ -1713,11 +1744,7 @@ export default function App() {
                   {site.features?.music !== false && (
                     <button
                       type="button"
-                      onClick={() => {
-                        triggerHaptic(20);
-                        romanticAudio.playChime();
-                        handleTabSelect('melodies', true, 'forward');
-                      }}
+                      {...melodiesNavGesture}
                       title="Melodies"
                       aria-label="Melodies"
                       aria-current={isMelodiesActive ? 'page' : undefined}
@@ -1728,8 +1755,9 @@ export default function App() {
                         backgroundColor: isMelodiesActive
                           ? 'var(--ytm-accent-soft)'
                           : 'transparent',
+                        transition: 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1), background-color 110ms ease-out, color 110ms ease-out',
                       }}
-                      className="w-20 h-11 rounded-full flex items-center justify-center cursor-pointer active:scale-95 shrink-0"
+                      className="w-20 h-11 rounded-full flex items-center justify-center cursor-pointer touch-manipulation shrink-0"
                     >
                       <Music className="w-5.5 h-5.5 shrink-0" />
                     </button>
@@ -1738,11 +1766,7 @@ export default function App() {
                   {/* Home (Icon Only) */}
                   <button
                     type="button"
-                    onClick={() => {
-                      triggerHaptic(20);
-                      romanticAudio.playChime();
-                      handleTabSelect('home', true, activeTab === 'home' ? 'neutral' : 'back');
-                    }}
+                    {...homeNavGesture}
                     title="Home"
                     aria-label="Home"
                     aria-current={isHomeActive ? 'page' : undefined}
@@ -1753,8 +1777,9 @@ export default function App() {
                       color: isHomeActive
                         ? 'var(--accent)'
                         : 'var(--text-soft)',
+                      transition: 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1), background-color 110ms ease-out, color 110ms ease-out',
                     }}
-                    className="w-20 h-11 rounded-full flex items-center justify-center cursor-pointer active:scale-95 shrink-0"
+                    className="w-20 h-11 rounded-full flex items-center justify-center cursor-pointer touch-manipulation shrink-0"
                   >
                     <Home className="w-5.5 h-5.5 shrink-0" />
                   </button>
@@ -1762,11 +1787,7 @@ export default function App() {
                   {/* Rooms (Icon Only) */}
                   <button
                     type="button"
-                    onClick={() => {
-                      triggerHaptic(20);
-                      romanticAudio.playChime();
-                      handleTabSelect('rooms', true, 'forward');
-                    }}
+                    {...roomsNavGesture}
                     title="Rooms"
                     aria-label="Rooms"
                     aria-current={isRoomsActive ? 'page' : undefined}
@@ -1777,8 +1798,9 @@ export default function App() {
                       backgroundColor: isRoomsActive
                         ? 'var(--ytm-accent-soft)'
                         : 'transparent',
+                      transition: 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1), background-color 110ms ease-out, color 110ms ease-out',
                     }}
-                    className="w-20 h-11 rounded-full flex items-center justify-center cursor-pointer active:scale-95 shrink-0"
+                    className="w-20 h-11 rounded-full flex items-center justify-center cursor-pointer touch-manipulation shrink-0"
                   >
                     <LayoutGrid className="w-5.5 h-5.5 shrink-0" />
                   </button>

@@ -1,6 +1,6 @@
-import React, { memo } from 'react';
+import React, { memo, useCallback } from 'react';
 import { CONFIG } from '../config';
-import { isNativeApp, triggerHaptic } from '../androidBridge';
+import { isNativeApp } from '../androidBridge';
 import {
   Home,
   Sun,
@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { auth, ADMIN_EMAIL } from '../firebase';
 import type { AppThemeId } from './ThemeSection';
+import { useGesture } from '../hooks/useGesture';
 
 export type NavTab =
   | 'home'
@@ -49,18 +50,42 @@ export const Navbar: React.FC<NavbarProps> = memo(({
   const isSubRoom =
     activeTab !== 'home' && activeTab !== 'melodies' && activeTab !== 'rooms';
 
-  const handleBrandClick = () => {
-    triggerHaptic(30);
-    onSelectTab('home');
-    window.scrollTo(0, 0);
-  };
+  const brandGesture = useGesture({
+    hapticMs: 16,
+    pressedScale: 0.96,
+    onTrigger: useCallback(() => {
+      onSelectTab('home');
+      window.scrollTo(0, 0);
+    }, [onSelectTab]),
+  });
 
-  const handleBackClick = () => {
-    triggerHaptic(30);
-    onSelectTab(isSubRoom ? 'rooms' : 'home');
-    window.scrollTo(0, 0);
-  };
+  const backGesture = useGesture({
+    hapticMs: 16,
+    pressedScale: 0.94,
+    onTrigger: useCallback(() => {
+      onSelectTab(isSubRoom ? 'rooms' : 'home');
+      window.scrollTo(0, 0);
+    }, [isSubRoom, onSelectTab]),
+  });
 
+  const themeToggleGesture = useGesture({
+    hapticMs: 18,
+    pressedScale: 0.92,
+    onTrigger: useCallback(
+      (e) => {
+        onToggleDarkMode(e as React.MouseEvent<HTMLElement>);
+      },
+      [onToggleDarkMode]
+    ),
+  });
+
+  const adminGesture = useGesture({
+    hapticMs: 22,
+    pressedScale: 0.94,
+    onTrigger: useCallback(() => {
+      onShowAdmin();
+    }, [onShowAdmin]),
+  });
 
   return (
     <header
@@ -83,13 +108,14 @@ export const Navbar: React.FC<NavbarProps> = memo(({
           {/* Brand Wordmark Pill Button (pinned at exact left position across all pages) */}
           <button
             type="button"
-            onClick={handleBrandClick}
+            {...brandGesture}
             style={{
               backgroundColor: 'var(--card-subtle)',
               borderColor: 'var(--card-border)',
               color: 'var(--text)',
+              transition: 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
-            className="flex items-center gap-1.5 sm:gap-2 pl-1 pr-3 sm:pl-1.5 sm:pr-3.5 h-9 rounded-full border shadow-xs group text-left cursor-pointer touch-manipulation select-none min-w-0 max-w-full hover:border-amber-400/60 active:scale-[0.98]"
+            className="flex items-center gap-1.5 sm:gap-2 pl-1 pr-3 sm:pl-1.5 sm:pr-3.5 h-9 rounded-full border shadow-xs group text-left cursor-pointer touch-manipulation select-none min-w-0 max-w-full hover:border-amber-400/60"
             aria-label={`${name}'s World home`}
           >
             <div
@@ -124,12 +150,13 @@ export const Navbar: React.FC<NavbarProps> = memo(({
           {isSubRoom && (
             <button
               type="button"
-              onClick={handleBackClick}
-              className="flex items-center gap-1 px-2.5 sm:px-3 h-9 rounded-full border text-[11px] sm:text-xs font-bold cursor-pointer active:scale-95 shadow-xs shrink-0 whitespace-nowrap"
+              {...backGesture}
+              className="flex items-center gap-1 px-2.5 sm:px-3 h-9 rounded-full border text-[11px] sm:text-xs font-bold cursor-pointer touch-manipulation shadow-xs shrink-0 whitespace-nowrap"
               style={{
                 backgroundColor: 'var(--card-subtle)',
                 borderColor: 'var(--card-border)',
                 color: 'var(--accent)',
+                transition: 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
               title="Back to Rooms"
               aria-label="Back to Rooms"
@@ -146,18 +173,16 @@ export const Navbar: React.FC<NavbarProps> = memo(({
           <button
             type="button"
             id="kashish-theme-toggle-btn"
-            onClick={(e) => {
-              triggerHaptic(30);
-              onToggleDarkMode(e);
-            }}
+            {...themeToggleGesture}
             title="Switch Theme"
             aria-label="Quick switch theme"
             style={{
               backgroundColor: 'var(--card-subtle)',
               color: 'var(--text)',
               borderColor: 'var(--card-border)',
+              transition: 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)',
             }}
-            className="w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer shadow-xs active:scale-95 shrink-0"
+            className="w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer touch-manipulation shadow-xs shrink-0"
           >
             {isDarkMode ? (
               <Sun className="w-4 h-4 sm:w-5 sm:h-5 text-amber-300" />
@@ -170,18 +195,16 @@ export const Navbar: React.FC<NavbarProps> = memo(({
           {auth.currentUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() && (
             <button
               type="button"
-              onClick={() => {
-                triggerHaptic(50);
-                onShowAdmin();
-              }}
+              {...adminGesture}
               title="Admin Panel"
               aria-label="Admin Panel"
               style={{
                 backgroundColor: 'var(--card-subtle)',
                 color: 'var(--text)',
                 borderColor: 'var(--card-border)',
+                transition: 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)',
               }}
-              className="w-9 h-9 sm:w-auto sm:px-2.5 rounded-full border text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer shadow-xs active:scale-95 shrink-0 border-amber-400/50"
+              className="w-9 h-9 sm:w-auto sm:px-2.5 rounded-full border text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer touch-manipulation shadow-xs shrink-0 border-amber-400/50"
             >
               <ShieldCheck className="w-3.5 h-3.5 text-amber-500 shrink-0" />
               <span className="hidden md:inline text-amber-600 dark:text-amber-400">Admin</span>
