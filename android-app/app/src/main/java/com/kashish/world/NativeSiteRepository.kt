@@ -47,6 +47,12 @@ data class NativeCustomTab(
 @Immutable
 data class NativeAppFeatures(
     val games: Boolean = true,
+    val gallery: Boolean = true,
+    val secretLetter: Boolean = true,
+    val nameGame: Boolean = true,
+    val theme: Boolean = true,
+    val music: Boolean = true,
+    val countdown: Boolean = true,
     val galleryUpload: Boolean = true,
     val hug: Boolean = true,
     val call: Boolean = true,
@@ -152,7 +158,7 @@ object NativeSiteRepository {
         if (liveSyncScheduler != null) return
         val scheduler = Executors.newSingleThreadScheduledExecutor()
         liveSyncScheduler = scheduler
-        // Sync Admin Panel config/toggles every 8s while the app is in foreground
+        // Sync Admin Panel config/toggles every 3s while the app is in foreground
         scheduler.scheduleWithFixedDelay(
             {
                 try {
@@ -161,10 +167,36 @@ object NativeSiteRepository {
                     }
                 } catch (_: Exception) {}
             },
-            8L,
-            8L,
+            3L,
+            3L,
             TimeUnit.SECONDS
         )
+    }
+
+    /**
+     * Applies config changes pushed directly over the WebView -> Native postMessage bridge
+     * (`SYNC_NATIVE_CONFIG`) in 0ms on the device, while also persisting to SharedPreferences.
+     */
+    fun applyDirectBridgeConfig(context: Context, patchObj: JSONObject?) {
+        if (patchObj == null || patchObj.length() == 0) return
+        val appCtx = context.applicationContext
+        try {
+            val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existingRaw = prefs.getString(KEY_CONFIG_JSON, null)
+            val merged = if (!existingRaw.isNullOrBlank()) {
+                try { JSONObject(existingRaw) } catch (_: Exception) { JSONObject() }
+            } else {
+                JSONObject()
+            }
+            copyFields(patchObj, merged)
+            merged.put("lastSyncedAtMs", System.currentTimeMillis())
+            prefs.edit().putString(KEY_CONFIG_JSON, merged.toString()).apply()
+            val parsedConfig = parseMergedConfigJson(merged)
+            _siteConfig.value = parsedConfig
+            if (parsedConfig.callPhoneNumber.isNotBlank()) {
+                CallAndOverlayHelper.saveCachedPhoneNumber(appCtx, parsedConfig.callPhoneNumber)
+            }
+        } catch (_: Exception) {}
     }
 
     private fun loadCachedSync(context: Context) {
@@ -420,8 +452,15 @@ object NativeSiteRepository {
 
     private fun parseMergedConfigJson(obj: JSONObject): NativeSiteConfig {
         val featuresObj = obj.optJSONObject("features")
+        val hideDefGallery = obj.optBoolean("hideDefaultGallery", false)
         val features = NativeAppFeatures(
             games = featuresObj?.optBoolean("games", true) ?: true,
+            gallery = (featuresObj?.optBoolean("gallery", true) ?: true) && !hideDefGallery,
+            secretLetter = featuresObj?.optBoolean("secretLetter", true) ?: true,
+            nameGame = featuresObj?.optBoolean("nameGame", true) ?: true,
+            theme = featuresObj?.optBoolean("theme", true) ?: true,
+            music = featuresObj?.optBoolean("music", true) ?: true,
+            countdown = featuresObj?.optBoolean("countdown", true) ?: true,
             galleryUpload = featuresObj?.optBoolean("galleryUpload", true) ?: true,
             hug = featuresObj?.optBoolean("hug", true) ?: true,
             call = featuresObj?.optBoolean("call", true) ?: true,

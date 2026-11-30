@@ -278,11 +278,13 @@ html {
   -webkit-touch-callout: none;
   user-select: none;
   -webkit-user-select: none;
-  scroll-behavior: auto;
+  scroll-behavior: auto !important;
   text-rendering: optimizeSpeed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overscroll-behavior-x: none;
+  overscroll-behavior: none !important;
+  overscroll-behavior-x: none !important;
+  overscroll-behavior-y: none !important;
   overflow-x: clip;
   max-width: 100%;
   height: auto;
@@ -292,6 +294,7 @@ html {
   width: 100%;
   max-width: 100%;
   overflow-x: clip;
+  overscroll-behavior: none !important;
 }
 
 body {
@@ -305,7 +308,10 @@ body {
   overflow-wrap: break-word;
   word-break: normal;
   overflow-x: clip;
-  overscroll-behavior-x: none;
+  overscroll-behavior: none !important;
+  overscroll-behavior-x: none !important;
+  overscroll-behavior-y: none !important;
+  scroll-behavior: auto !important;
   height: auto;
   min-height: 100vh;
   min-height: 100dvh;
@@ -313,6 +319,18 @@ body {
   -webkit-touch-callout: none;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.overflow-y-auto,
+.overflow-x-auto,
+.overflow-auto,
+main,
+section,
+aside,
+nav,
+div {
+  overscroll-behavior: none;
+  scroll-behavior: auto;
 }
 
 /* ==========================================================================

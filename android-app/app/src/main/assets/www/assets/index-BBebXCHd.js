@@ -1,4 +1,4 @@
-const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/AdminPanel-Dp-QG2mE.js","assets/rolldown-runtime-CuZPuSbt.js","assets/vendor-icons-DvDqPPWX.js","assets/vendor-firebase-zQSCo761.js","assets/vendor-motion-CzZNkbN0.js"])))=>i.map(i=>d[i]);
+const __vite__mapDeps=(i,m=__vite__mapDeps,d=(m.f||(m.f=["assets/AdminPanel-DmHUsive.js","assets/rolldown-runtime-CuZPuSbt.js","assets/vendor-icons-DvDqPPWX.js","assets/vendor-firebase-zQSCo761.js","assets/vendor-motion-CzZNkbN0.js"])))=>i.map(i=>d[i]);
 import { n as __toESM } from "./rolldown-runtime-CuZPuSbt.js";
 import { n as require_react_dom, t as require_client } from "./vendor-react-C5sHkshM.js";
 import { $ as Library, A as Quote, At as ChevronDown, B as Minimize2, Bt as require_react, Ct as Compass, D as Repeat, Dt as CircleCheck, E as RotateCcw, Et as CircleQuestionMark, F as Pause, G as Maximize2, I as PartyPopper, J as LogIn, K as Mail, L as Palette, Lt as ArrowUpLeft, M as Plus, Mt as Camera, N as Play, Nt as Calendar, O as Repeat1, Ot as ChevronUp, P as Phone, Pt as Cake, Q as ListMusic, R as Music, Rt as ArrowLeft, S as ShieldAlert, T as Search, Tt as CircleStop, U as MessageCircle, V as Mic, X as LockOpen, Y as Lock, Z as LoaderCircle, _ as SlidersVertical, _t as EyeOff, a as Volume2, b as Shuffle, bt as Download, ct as House, d as Trash2, dt as Gamepad2, et as LayoutGrid, f as Sun, ft as FolderPlus, gt as Eye, h as Smile, i as X, it as Info, j as Podcast, jt as Check, k as RefreshCw, kt as ChevronRight, l as Upload, lt as Heart, m as Sparkles, mt as Film, n as ZoomIn, nt as Layers, o as User, ot as Images, p as Star, pt as Flame, q as LogOut, r as Zap, rt as KeyRound, s as UserPlus, t as ZoomOut, u as Trophy, ut as Gift, v as SkipForward, vt as ExternalLink, w as Send, wt as Clock, x as ShieldCheck, xt as Disc3, y as SkipBack, yt as Droplets, z as Moon } from "./vendor-icons-DvDqPPWX.js";
@@ -1039,6 +1039,16 @@ function syncNativeAuthToken(token) {
 		if (typeof window !== "undefined" && window.AndroidApp?.setUserInfo) window.AndroidApp.setUserInfo(ident.uid, ident.name, ident.email);
 	} catch {}
 }
+if (typeof window !== "undefined") window.__kashishSyncNativeAuth = async (forceRefresh = false) => {
+	try {
+		const user = auth.currentUser;
+		if (user) {
+			syncNativeAuthToken(await user.getIdToken(Boolean(forceRefresh)));
+			return true;
+		}
+	} catch {}
+	return false;
+};
 function saveCurrentUserIdentity(uid, name, email) {
 	try {
 		if (typeof window === "undefined") return;
@@ -1954,6 +1964,12 @@ var SITE_DEFAULTS = {
 	cloudinaryGalleryFolder: "kashish-memories",
 	features: {
 		games: true,
+		gallery: true,
+		secretLetter: true,
+		nameGame: true,
+		theme: true,
+		music: true,
+		countdown: true,
 		galleryUpload: true,
 		hug: true,
 		call: true,
@@ -1966,7 +1982,7 @@ var SITE_DEFAULTS = {
 	forceLock: false,
 	apkUpdateRequired: false,
 	apkAutoUpdateOnPush: true,
-	apkLatestVersion: "2.4.0",
+	apkLatestVersion: "3.2.0",
 	apkDownloadUrl: "https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk",
 	apkUpdateTitle: "New Update Available for Kashishhh 💖",
 	apkUpdateNotes: "A new version of your special app is ready! Please download & install the update below to continue.",
@@ -4680,36 +4696,36 @@ var HomeSection = (0, import_react.memo)(({ name, birthday, favouriteSong, favou
 		onSendHug?.();
 	};
 	const cards = [
-		{
+		...site.features?.gallery !== false && !site.hideDefaultGallery ? [{
 			id: "gallery",
 			title: "Memories of Kashish",
 			subtitle: "Memories, candid moments & surprises",
 			icon: Images
-		},
+		}] : [],
 		...site.features?.games !== false ? [{
 			id: "games",
 			title: "Games & Play",
 			subtitle: "Quiz, mini games & surprises",
 			icon: Gamepad2
 		}] : [],
-		{
+		...site.features?.secretLetter !== false ? [{
 			id: "secret-letter",
 			title: "The Secret Letter",
 			subtitle: "A secret letter for you",
 			icon: Lock
-		},
-		{
+		}] : [],
+		...site.features?.nameGame !== false ? [{
 			id: "name-game",
 			title: "The Name Game",
 			subtitle: "Meaning of your name",
 			icon: Sparkles
-		},
-		{
+		}] : [],
+		...site.features?.theme !== false ? [{
 			id: "theme",
 			title: "Theme & Appearance",
 			subtitle: "Default & Glassmorphism themes ✨",
 			icon: Palette
-		}
+		}] : []
 	];
 	const showHomeTop = viewMode === "home" || viewMode === "full";
 	const showRoomsSection = viewMode === "rooms" || viewMode === "full";
@@ -4952,7 +4968,7 @@ var HomeSection = (0, import_react.memo)(({ name, birthday, favouriteSong, favou
 					onNavigate,
 					isDarkMode
 				}),
-				/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BirthdayCountdownCard, {
+				site.features?.countdown !== false && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(BirthdayCountdownCard, {
 					name,
 					birthday,
 					isAdminUser,
@@ -11296,7 +11312,7 @@ var MemoTrackCard = (0, import_react.memo)(({ song, isCurrent, isRowPlaying, isF
 			backgroundColor: "var(--ytm-surface)",
 			borderColor: isCurrent ? "var(--ytm-accent)" : "var(--ytm-border)"
 		},
-		className: isCarousel ? "snap-start group w-[132px] min-w-[132px] max-w-[132px] sm:w-[164px] sm:min-w-[164px] sm:max-w-[164px] shrink-0 rounded-2xl p-2 sm:p-2.5 border transition-transform cursor-pointer flex flex-col justify-between overflow-hidden shadow-xs active:scale-[0.97]" : "cv-card-auto group min-w-0 w-full rounded-xl sm:rounded-2xl border p-1.5 sm:p-2.5 transition-transform cursor-pointer flex flex-col overflow-hidden shadow-xs active:scale-[0.97]",
+		className: isCarousel ? "group w-[132px] min-w-[132px] max-w-[132px] sm:w-[164px] sm:min-w-[164px] sm:max-w-[164px] shrink-0 rounded-2xl p-2 sm:p-2.5 border transition-transform cursor-pointer flex flex-col justify-between overflow-hidden shadow-xs active:scale-[0.97]" : "cv-card-auto group min-w-0 w-full rounded-xl sm:rounded-2xl border p-1.5 sm:p-2.5 transition-transform cursor-pointer flex flex-col overflow-hidden shadow-xs active:scale-[0.97]",
 		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 			style: { backgroundColor: "var(--ytm-surface-elevated)" },
 			className: `relative w-full aspect-square rounded-lg sm:rounded-xl overflow-hidden ${isCarousel ? "mb-2 shadow-sm" : "mb-1.5 sm:mb-2"} shrink-0`,
@@ -11347,7 +11363,7 @@ var MemoTrackCard = (0, import_react.memo)(({ song, isCurrent, isRowPlaying, isF
 	});
 });
 var MemoListenAgainRow = (0, import_react.memo)(({ tracks, currentTrackId, isPlaying, favoriteIds, queueLabel, onPreCue, onSelect, onToggleFavorite }) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-	className: "-mx-3 px-3 sm:mx-0 sm:px-0 flex items-stretch gap-3 sm:gap-4 overflow-x-auto overflow-y-hidden pb-2 no-scrollbar touch-pan-x snap-x snap-mandatory scroll-pl-3 sm:scroll-pl-0",
+	className: "-mx-3 px-3 sm:mx-0 sm:px-0 flex items-stretch gap-3 sm:gap-4 overflow-x-auto overflow-y-hidden pb-2 no-scrollbar touch-pan-x",
 	children: tracks.map((item) => {
 		const isCurrent = currentTrackId === item.videoId;
 		return /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MemoTrackCard, {
@@ -13556,14 +13572,14 @@ var DarlingMusicPlayer = (0, import_react.memo)(({ activeTab, recipientName = "D
 		isPullRefreshing,
 		recentHistoryCacheKey
 	]);
-	const handleMainTouchStart = (0, import_react.useCallback)((e) => {
+	(0, import_react.useCallback)((e) => {
 		if (isPullRefreshing || e.touches.length !== 1) return;
 		if ((mainScrollRef.current?.scrollTop ?? 0) <= 2) {
 			pullStartYRef.current = e.touches[0].clientY;
 			isPullingRef.current = false;
 		} else pullStartYRef.current = null;
 	}, [isPullRefreshing]);
-	const handleMainTouchMove = (0, import_react.useCallback)((e) => {
+	(0, import_react.useCallback)((e) => {
 		if (pullStartYRef.current === null || isPullRefreshing || e.touches.length !== 1) return;
 		if ((mainScrollRef.current?.scrollTop ?? 0) > 2) {
 			pullStartYRef.current = null;
@@ -13577,7 +13593,7 @@ var DarlingMusicPlayer = (0, import_react.memo)(({ activeTab, recipientName = "D
 			setPullDistance(Math.min(84, Math.round((dy - 8) * .45)));
 		} else if (isPullingRef.current) setPullDistance(0);
 	}, [isPullRefreshing]);
-	const handleMainTouchEnd = (0, import_react.useCallback)(() => {
+	(0, import_react.useCallback)(() => {
 		if (isPullRefreshing) {
 			pullStartYRef.current = null;
 			isPullingRef.current = false;
@@ -14308,379 +14324,349 @@ var DarlingMusicPlayer = (0, import_react.memo)(({ activeTab, recipientName = "D
 				className: "relative flex-1 min-h-0 flex overflow-hidden",
 				children: [keepMelodiesUiMounted && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("main", {
 					ref: mainScrollRef,
-					onTouchStart: handleMainTouchStart,
-					onTouchMove: handleMainTouchMove,
-					onTouchEnd: handleMainTouchEnd,
-					onTouchCancel: handleMainTouchEnd,
 					style: {
 						backgroundColor: "transparent",
 						color: "var(--ytm-text)"
 					},
-					className: "flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-4 sm:pb-6 space-y-6",
-					children: [
-						(pullDistance > 0 || isPullRefreshing) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-							style: {
-								height: `${isPullRefreshing ? 48 : Math.max(24, pullDistance)}px`,
-								transition: isPullingRef.current ? "none" : "height 220ms cubic-bezier(0.22, 1, 0.36, 1)"
-							},
-							className: "w-full flex items-center justify-center overflow-hidden select-none pointer-events-none",
-							children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-								style: {
-									backgroundColor: "var(--ytm-surface-elevated)",
-									borderColor: "var(--ytm-border)",
-									color: "var(--ytm-text)"
-								},
-								className: "inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-semibold shadow-sm",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, {
-									style: {
-										color: "var(--ytm-accent)",
-										transform: isPullRefreshing ? void 0 : `rotate(${Math.min(360, pullDistance * 4)}deg)`
-									},
-									className: `w-3.5 h-3.5 ${isPullRefreshing ? "animate-spin" : ""}`
-								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: isPullRefreshing ? "Refreshing songs..." : pullDistance >= 50 ? "Release to refresh" : "Pull down to refresh" })]
-							})
-						}),
-						ytmView !== "search" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "max-w-6xl mx-auto space-y-6 pb-2",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex items-center gap-2 overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x pb-1",
-									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					className: "flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden overscroll-none px-3 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-4 sm:pb-6 space-y-6",
+					children: [ytmView !== "search" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "max-w-6xl mx-auto space-y-6 pb-2",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-2 overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x pb-1",
+								children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => {
+											triggerHaptic(16);
+											setIsKashishHubOpen(true);
+										},
+										style: {
+											whiteSpace: "nowrap",
+											backgroundColor: "var(--ytm-surface)",
+											borderColor: "var(--ytm-accent)",
+											color: "var(--ytm-text)"
+										},
+										className: "pl-1.5 pr-3 py-1 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 flex items-center gap-2 border shadow-xs",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+											style: {
+												width: "22px",
+												height: "22px",
+												minWidth: "22px",
+												minHeight: "22px"
+											},
+											className: "relative rounded-full overflow-hidden border border-amber-300/80 bg-[#1a0812] flex items-center justify-center shrink-0",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Library, { className: "w-3 h-3 text-amber-300" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
+												src: "/apple-touch-icon.png",
+												alt: "Library",
+												width: 22,
+												height: 22,
+												style: {
+													width: "100%",
+													height: "100%",
+													objectFit: "cover",
+													display: "block",
+													position: "absolute",
+													inset: 0
+												},
+												onError: (e) => {
+													const target = e.currentTarget;
+													if (!target.dataset.step) {
+														target.dataset.step = "1";
+														target.src = "/pwa-192x192.png";
+													} else if (target.dataset.step === "1") {
+														target.dataset.step = "2";
+														target.src = "/assets/golden_gaze_logo.svg";
+													} else target.style.display = "none";
+												}
+											})]
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Library" })]
+									}),
+									HOME_MOOD_CHIPS.map((chip) => {
+										const isActive = homeMood === chip.id;
+										return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 											type: "button",
 											onClick: () => {
-												triggerHaptic(16);
-												setIsKashishHubOpen(true);
+												triggerHaptic(12);
+												setHomeMood(chip.id);
 											},
 											style: {
 												whiteSpace: "nowrap",
-												backgroundColor: "var(--ytm-surface)",
-												borderColor: "var(--ytm-accent)",
-												color: "var(--ytm-text)"
+												backgroundColor: isActive ? "var(--ytm-chip-active-bg)" : "var(--ytm-chip-bg)",
+												color: isActive ? "var(--ytm-chip-active-text)" : "var(--ytm-chip-text)",
+												borderColor: isActive ? "var(--ytm-chip-active-bg)" : "var(--ytm-border)"
 											},
-											className: "pl-1.5 pr-3 py-1 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 flex items-center gap-2 border shadow-xs",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
-												style: {
-													width: "22px",
-													height: "22px",
-													minWidth: "22px",
-													minHeight: "22px"
-												},
-												className: "relative rounded-full overflow-hidden border border-amber-300/80 bg-[#1a0812] flex items-center justify-center shrink-0",
-												children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Library, { className: "w-3 h-3 text-amber-300" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
-													src: "/apple-touch-icon.png",
-													alt: "Library",
-													width: 22,
-													height: 22,
-													style: {
-														width: "100%",
-														height: "100%",
-														objectFit: "cover",
-														display: "block",
-														position: "absolute",
-														inset: 0
-													},
-													onError: (e) => {
-														const target = e.currentTarget;
-														if (!target.dataset.step) {
-															target.dataset.step = "1";
-															target.src = "/pwa-192x192.png";
-														} else if (target.dataset.step === "1") {
-															target.dataset.step = "2";
-															target.src = "/assets/golden_gaze_logo.svg";
-														} else target.style.display = "none";
-													}
-												})]
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Library" })]
-										}),
-										HOME_MOOD_CHIPS.map((chip) => {
-											const isActive = homeMood === chip.id;
-											return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-												type: "button",
-												onClick: () => {
-													triggerHaptic(12);
-													setHomeMood(chip.id);
-												},
-												style: {
-													whiteSpace: "nowrap",
-													backgroundColor: isActive ? "var(--ytm-chip-active-bg)" : "var(--ytm-chip-bg)",
-													color: isActive ? "var(--ytm-chip-active-text)" : "var(--ytm-chip-text)",
-													borderColor: isActive ? "var(--ytm-chip-active-bg)" : "var(--ytm-border)"
-												},
-												className: "px-3.5 py-1.5 rounded-xl border text-xs sm:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0",
-												children: chip.label
-											}, chip.id);
-										}),
-										isLoadingMood && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											style: { color: "var(--ytm-text-muted)" },
-											className: "flex items-center gap-1.5 text-xs pl-2 shrink-0 whitespace-nowrap",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, {
-												className: "w-3.5 h-3.5 animate-spin shrink-0",
-												style: { color: "var(--ytm-accent)" }
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-												className: "whitespace-nowrap",
-												children: "Updating..."
-											})]
-										})
-									]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
-									className: "space-y-3",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-end justify-between gap-2",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "min-w-0",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-												style: { color: "var(--ytm-text-muted)" },
-												className: "text-[11px] font-semibold uppercase tracking-wider truncate",
-												children: homeMood === "All" ? "Jump back in" : `${homeMood} mix`
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-												style: { color: "var(--ytm-text)" },
-												className: "text-lg sm:text-2xl font-extrabold tracking-tight truncate",
-												children: "Listen again"
-											})]
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											onClick: () => {
-												if (homeListenAgain.length > 0) handleSelectTrack(homeListenAgain[0], homeListenAgain, `LISTEN_AGAIN_${homeMood.toUpperCase()}`, true);
-											},
-											style: {
-												borderColor: "var(--ytm-border)",
-												color: "var(--ytm-text)",
-												backgroundColor: "var(--ytm-surface)"
-											},
-											className: "px-3 py-1 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer",
-											children: "Play all"
+											className: "px-3.5 py-1.5 rounded-xl border text-xs sm:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0",
+											children: chip.label
+										}, chip.id);
+									}),
+									isLoadingMood && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										style: { color: "var(--ytm-text-muted)" },
+										className: "flex items-center gap-1.5 text-xs pl-2 shrink-0 whitespace-nowrap",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, {
+											className: "w-3.5 h-3.5 animate-spin shrink-0",
+											style: { color: "var(--ytm-accent)" }
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "whitespace-nowrap",
+											children: "Updating..."
 										})]
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MemoListenAgainRow, {
-										tracks: homeListenAgain,
-										currentTrackId: displayTrack.videoId,
-										isPlaying,
-										favoriteIds,
-										queueLabel: `LISTEN_AGAIN_${homeMood.toUpperCase()}`,
-										onPreCue: handlePreCueTrack,
-										onSelect: handleSelectTrack,
-										onToggleFavorite: handleToggleFavorite
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
-									className: "space-y-3",
+									})
+								]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+								className: "space-y-3",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-end justify-between gap-2",
 									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-end justify-between gap-2",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											className: "min-w-0",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-												style: { color: "var(--ytm-text-muted)" },
-												className: "text-[11px] font-semibold uppercase tracking-wider truncate",
-												children: homeMood === "All" && recentHistorySeeds.length > 0 ? recentHistorySeeds.length > 1 ? `Based on your last ${recentHistorySeeds.length} played songs` : `Based on "${recentHistorySeeds[0].title}" & recent plays` : "Start radio from a song"
-											}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
-												style: { color: "var(--ytm-text)" },
-												className: "text-lg sm:text-2xl font-extrabold tracking-tight truncate",
-												children: "Quick picks"
-											})]
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											onClick: () => {
-												if (homeQuickPicks.length > 0) handleSelectTrack(homeQuickPicks[0], homeQuickPicks, `QUICK_PICKS_${homeMood.toUpperCase()}`, true);
-											},
-											style: {
-												borderColor: "var(--ytm-border)",
-												color: "var(--ytm-text)",
-												backgroundColor: "var(--ytm-surface)"
-											},
-											className: "px-3 py-1 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer",
-											children: "Play all"
-										})]
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MemoQuickPicksGrid, {
-										tracks: homeQuickPicks,
-										currentTrackId: displayTrack.videoId,
-										isPlaying,
-										favoriteIds,
-										queueLabel: `QUICK_PICKS_${homeMood.toUpperCase()}`,
-										isLoadingSkeleton: isLoadingMood && !moodTracksCache[homeMood === "All" ? recentHistoryCacheKey : homeMood]?.length && homeQuickPicks.length === 0,
-										onPreCue: handlePreCueTrack,
-										onSelect: handleSelectTrack,
-										onToggleFavorite: handleToggleFavorite
-									})]
-								})
-							]
-						}),
-						ytmView === "search" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "max-w-6xl mx-auto space-y-5 pb-6",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "flex flex-wrap items-center justify-between gap-3",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-										className: "flex items-center gap-2.5",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-											type: "button",
-											onClick: () => setYtmView("home"),
-											style: {
-												backgroundColor: "var(--ytm-surface)",
-												borderColor: "var(--ytm-border)",
-												color: "var(--ytm-text)"
-											},
-											className: "px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer transition-colors",
-											children: "← Back"
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "min-w-0",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
 											style: { color: "var(--ytm-text-muted)" },
-											className: "text-[11px] font-semibold uppercase tracking-wider",
-											children: "Music Catalog"
+											className: "text-[11px] font-semibold uppercase tracking-wider truncate",
+											children: homeMood === "All" ? "Jump back in" : `${homeMood} mix`
 										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
 											style: { color: "var(--ytm-text)" },
-											className: "text-lg sm:text-xl font-extrabold",
-											children: searchQuery.trim() ? `Results for "${searchQuery.trim()}"` : "Featured Search Results"
-										})] })]
-									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+											className: "text-lg sm:text-2xl font-extrabold tracking-tight truncate",
+											children: "Listen again"
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => {
+											if (homeListenAgain.length > 0) handleSelectTrack(homeListenAgain[0], homeListenAgain, `LISTEN_AGAIN_${homeMood.toUpperCase()}`, true);
+										},
+										style: {
+											borderColor: "var(--ytm-border)",
+											color: "var(--ytm-text)",
+											backgroundColor: "var(--ytm-surface)"
+										},
+										className: "px-3 py-1 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer",
+										children: "Play all"
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MemoListenAgainRow, {
+									tracks: homeListenAgain,
+									currentTrackId: displayTrack.videoId,
+									isPlaying,
+									favoriteIds,
+									queueLabel: `LISTEN_AGAIN_${homeMood.toUpperCase()}`,
+									onPreCue: handlePreCueTrack,
+									onSelect: handleSelectTrack,
+									onToggleFavorite: handleToggleFavorite
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
+								className: "space-y-3",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-end justify-between gap-2",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "min-w-0",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											style: { color: "var(--ytm-text-muted)" },
+											className: "text-[11px] font-semibold uppercase tracking-wider truncate",
+											children: homeMood === "All" && recentHistorySeeds.length > 0 ? recentHistorySeeds.length > 1 ? `Based on your last ${recentHistorySeeds.length} played songs` : `Based on "${recentHistorySeeds[0].title}" & recent plays` : "Start radio from a song"
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+											style: { color: "var(--ytm-text)" },
+											className: "text-lg sm:text-2xl font-extrabold tracking-tight truncate",
+											children: "Quick picks"
+										})]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => {
+											if (homeQuickPicks.length > 0) handleSelectTrack(homeQuickPicks[0], homeQuickPicks, `QUICK_PICKS_${homeMood.toUpperCase()}`, true);
+										},
+										style: {
+											borderColor: "var(--ytm-border)",
+											color: "var(--ytm-text)",
+											backgroundColor: "var(--ytm-surface)"
+										},
+										className: "px-3 py-1 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer",
+										children: "Play all"
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MemoQuickPicksGrid, {
+									tracks: homeQuickPicks,
+									currentTrackId: displayTrack.videoId,
+									isPlaying,
+									favoriteIds,
+									queueLabel: `QUICK_PICKS_${homeMood.toUpperCase()}`,
+									isLoadingSkeleton: isLoadingMood && !moodTracksCache[homeMood === "All" ? recentHistoryCacheKey : homeMood]?.length && homeQuickPicks.length === 0,
+									onPreCue: handlePreCueTrack,
+									onSelect: handleSelectTrack,
+									onToggleFavorite: handleToggleFavorite
+								})]
+							})
+						]
+					}), ytmView === "search" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "max-w-6xl mx-auto space-y-5 pb-6",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex flex-wrap items-center justify-between gap-3",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2.5",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										type: "button",
+										onClick: () => setYtmView("home"),
 										style: {
 											backgroundColor: "var(--ytm-surface)",
-											borderColor: "var(--ytm-border)"
+											borderColor: "var(--ytm-border)",
+											color: "var(--ytm-text)"
 										},
-										className: "flex items-center gap-2 p-1 rounded-full border",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-											type: "button",
-											onClick: () => {
-												setActiveResultSection("songs");
-												activeResultSectionRef.current = "songs";
-											},
-											style: {
-												backgroundColor: activeResultSection !== "videos" ? "var(--ytm-accent)" : "transparent",
-												color: activeResultSection !== "videos" ? "var(--ytm-accent-text)" : "var(--ytm-text-muted)"
-											},
-											className: "px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Music, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-												"Songs (",
-												tracks.length,
-												")"
-											] })]
-										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-											type: "button",
-											onClick: () => {
-												setActiveResultSection("videos");
-												activeResultSectionRef.current = "videos";
-											},
-											style: {
-												backgroundColor: activeResultSection === "videos" ? "var(--ytm-accent)" : "transparent",
-												color: activeResultSection === "videos" ? "var(--ytm-accent-text)" : "var(--ytm-text-muted)"
-											},
-											className: "px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors",
-											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Film, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
-												"Videos (",
-												videoTracks.length,
-												")"
-											] })]
-										})]
-									})]
-								}),
-								searchError && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									style: {
-										backgroundColor: "var(--ytm-surface)",
-										borderColor: "var(--ytm-accent)",
-										color: "var(--ytm-text)"
-									},
-									className: "p-4 rounded-2xl border flex items-center justify-between gap-3 text-xs",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: searchError }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-										type: "button",
-										onClick: () => void runSearch(searchQuery || "Bollywood hits", false),
-										style: {
-											backgroundColor: "var(--ytm-accent)",
-											color: "var(--ytm-accent-text)"
-										},
-										className: "px-3 py-1.5 rounded-full font-bold flex items-center gap-1 cursor-pointer shrink-0",
-										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RotateCcw, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Retry" })]
-									})]
-								}),
-								activeResultSection === "videos" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-									className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4",
-									children: videoTracks.map((vid) => {
-										const isCurrent = displayTrack.videoId === vid.videoId;
-										return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-											onClick: () => {
-												setShowVideoViewport(true);
-												showVideoViewportRef.current = true;
-												setIsNowPlayingOpen(true);
-												handleSelectTrack({
-													...vid,
-													mediaType: "video",
-													catalogSource: "youtube_video"
-												}, videoTracks, "VIDEOS");
-											},
-											style: {
-												backgroundColor: "var(--ytm-surface)",
-												borderColor: isCurrent ? "var(--ytm-accent)" : "var(--ytm-border)"
-											},
-											className: "group rounded-2xl border p-2.5 transition-all cursor-pointer",
-											children: [
-												/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-													className: "relative w-full aspect-square rounded-xl overflow-hidden bg-[#120f1c] mb-2.5",
-													children: [
-														/* @__PURE__ */ (0, import_jsx_runtime.jsx)(HighResThumbnail, {
-															videoId: vid.videoId,
-															rawThumbnail: vid.thumbnail,
-															alt: vid.title,
-															aspect: "square",
-															size: "md",
-															className: "w-full h-full object-cover group-hover:scale-105 transition-transform"
-														}),
-														/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-															className: "absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity",
-															children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-																style: { backgroundColor: "var(--ytm-accent)" },
-																className: "w-10 h-10 rounded-full text-white flex items-center justify-center shadow-lg",
-																children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-5 h-5 fill-white ml-0.5" })
-															})
-														}),
-														vid.durationText && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-															className: "absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white",
-															children: vid.durationText
-														})
-													]
-												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-													style: { color: "var(--ytm-text)" },
-													className: "text-xs sm:text-sm font-bold truncate",
-													children: vid.title
-												}),
-												/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
-													style: { color: "var(--ytm-text-muted)" },
-													className: "text-[11px] truncate mt-0.5",
-													children: vid.artist
-												})
-											]
-										}, `vid-${vid.videoId}`);
-									})
-								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer transition-colors",
+										children: "← Back"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										style: { color: "var(--ytm-text-muted)" },
+										className: "text-[11px] font-semibold uppercase tracking-wider",
+										children: "Music Catalog"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+										style: { color: "var(--ytm-text)" },
+										className: "text-lg sm:text-xl font-extrabold",
+										children: searchQuery.trim() ? `Results for "${searchQuery.trim()}"` : "Featured Search Results"
+									})] })]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 									style: {
 										backgroundColor: "var(--ytm-surface)",
 										borderColor: "var(--ytm-border)"
 									},
-									className: "border rounded-2xl p-2 sm:p-3 space-y-0.5",
-									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MemoSongList, {
-										tracks,
-										queueLabel: "SEARCH_RESULTS",
-										currentTrackId: displayTrack.videoId,
-										isPlaying,
-										favoriteIds,
-										onPreCue: handlePreCueTrack,
-										onSelect: handleSelectTrack,
-										onToggleFavorite: handleToggleFavorite,
-										onOpenPlaylistModal: handleOpenPlaylistModal,
-										onAddToQueue: handleAddTrackToQueue,
-										onRemoveFromPlaylist: handleRemoveTrackFromPlaylist,
-										onMoveQueueItem: handleMoveQueueItem,
-										onRemoveFromQueue: handleRemoveFromQueue
-									})
+									className: "flex items-center gap-2 p-1 rounded-full border",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => {
+											setActiveResultSection("songs");
+											activeResultSectionRef.current = "songs";
+										},
+										style: {
+											backgroundColor: activeResultSection !== "videos" ? "var(--ytm-accent)" : "transparent",
+											color: activeResultSection !== "videos" ? "var(--ytm-accent-text)" : "var(--ytm-text-muted)"
+										},
+										className: "px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Music, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+											"Songs (",
+											tracks.length,
+											")"
+										] })]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: () => {
+											setActiveResultSection("videos");
+											activeResultSectionRef.current = "videos";
+										},
+										style: {
+											backgroundColor: activeResultSection === "videos" ? "var(--ytm-accent)" : "transparent",
+											color: activeResultSection === "videos" ? "var(--ytm-accent-text)" : "var(--ytm-text-muted)"
+										},
+										className: "px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Film, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", { children: [
+											"Videos (",
+											videoTracks.length,
+											")"
+										] })]
+									})]
+								})]
+							}),
+							searchError && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								style: {
+									backgroundColor: "var(--ytm-surface)",
+									borderColor: "var(--ytm-accent)",
+									color: "var(--ytm-text)"
+								},
+								className: "p-4 rounded-2xl border flex items-center justify-between gap-3 text-xs",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: searchError }), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => void runSearch(searchQuery || "Bollywood hits", false),
+									style: {
+										backgroundColor: "var(--ytm-accent)",
+										color: "var(--ytm-accent-text)"
+									},
+									className: "px-3 py-1.5 rounded-full font-bold flex items-center gap-1 cursor-pointer shrink-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RotateCcw, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Retry" })]
+								})]
+							}),
+							activeResultSection === "videos" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4",
+								children: videoTracks.map((vid) => {
+									const isCurrent = displayTrack.videoId === vid.videoId;
+									return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										onClick: () => {
+											setShowVideoViewport(true);
+											showVideoViewportRef.current = true;
+											setIsNowPlayingOpen(true);
+											handleSelectTrack({
+												...vid,
+												mediaType: "video",
+												catalogSource: "youtube_video"
+											}, videoTracks, "VIDEOS");
+										},
+										style: {
+											backgroundColor: "var(--ytm-surface)",
+											borderColor: isCurrent ? "var(--ytm-accent)" : "var(--ytm-border)"
+										},
+										className: "group rounded-2xl border p-2.5 transition-all cursor-pointer",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "relative w-full aspect-square rounded-xl overflow-hidden bg-[#120f1c] mb-2.5",
+												children: [
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)(HighResThumbnail, {
+														videoId: vid.videoId,
+														rawThumbnail: vid.thumbnail,
+														alt: vid.title,
+														aspect: "square",
+														size: "md",
+														className: "w-full h-full object-cover group-hover:scale-105 transition-transform"
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+														className: "absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity",
+														children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+															style: { backgroundColor: "var(--ytm-accent)" },
+															className: "w-10 h-10 rounded-full text-white flex items-center justify-center shadow-lg",
+															children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-5 h-5 fill-white ml-0.5" })
+														})
+													}),
+													vid.durationText && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+														className: "absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white",
+														children: vid.durationText
+													})
+												]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												style: { color: "var(--ytm-text)" },
+												className: "text-xs sm:text-sm font-bold truncate",
+												children: vid.title
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+												style: { color: "var(--ytm-text-muted)" },
+												className: "text-[11px] truncate mt-0.5",
+												children: vid.artist
+											})
+										]
+									}, `vid-${vid.videoId}`);
 								})
-							]
-						})
-					]
+							}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								style: {
+									backgroundColor: "var(--ytm-surface)",
+									borderColor: "var(--ytm-border)"
+								},
+								className: "border rounded-2xl p-2 sm:p-3 space-y-0.5",
+								children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MemoSongList, {
+									tracks,
+									queueLabel: "SEARCH_RESULTS",
+									currentTrackId: displayTrack.videoId,
+									isPlaying,
+									favoriteIds,
+									onPreCue: handlePreCueTrack,
+									onSelect: handleSelectTrack,
+									onToggleFavorite: handleToggleFavorite,
+									onOpenPlaylistModal: handleOpenPlaylistModal,
+									onAddToQueue: handleAddTrackToQueue,
+									onRemoveFromPlaylist: handleRemoveTrackFromPlaylist,
+									onMoveQueueItem: handleMoveQueueItem,
+									onRemoveFromQueue: handleRemoveFromQueue
+								})
+							})
+						]
+					})]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 					onTouchStart: (e) => {
 						if (!isMelodiesPage || !isNowPlayingOpen || e.touches.length !== 1) return;
 						const target = e.target;
 						if (target?.closest("input[type=\"range\"], [data-no-swipe-down]")) return;
-						const scrollHost = target?.closest(".overflow-y-auto, [data-vertical-scroll]");
-						if (scrollHost && scrollHost.scrollTop > 4) return;
+						if (target?.closest(".overflow-y-auto, [data-vertical-scroll]")) return;
 						const t = e.touches[0];
 						const now = performance.now();
 						nowPlayingSwipeRef.current = {
@@ -16577,7 +16563,7 @@ var GamesSection = ({ name, compliments, isDarkMode, onGameWin, onUpdateHighScor
 			}),
 			"      ",
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "flex gap-2 overflow-x-auto pb-2 scrollbar-none snap-x",
+				className: "flex gap-2 overflow-x-auto pb-2 scrollbar-none",
 				children: [
 					{
 						id: "runaway",
@@ -19903,7 +19889,7 @@ var __vitePreload = function preload(baseModule, deps, importerUrl) {
 };
 //#endregion
 //#region src/App.tsx
-var AdminPanel = (0, import_react.lazy)(() => __vitePreload(() => import("./AdminPanel-Dp-QG2mE.js").then((m) => ({ default: m.AdminPanel })), __vite__mapDeps([0,1,2,3,4])));
+var AdminPanel = (0, import_react.lazy)(() => __vitePreload(() => import("./AdminPanel-DmHUsive.js").then((m) => ({ default: m.AdminPanel })), __vite__mapDeps([0,1,2,3,4])));
 var SectionSuspenseFallback = () => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 	className: "min-h-[45vh] flex flex-col items-center justify-center gap-3 py-12 select-none",
 	children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Heart, { className: "w-8 h-8 text-rose-500 fill-rose-500 animate-heartbeat" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
@@ -20007,6 +19993,7 @@ function App() {
 				return;
 			}
 			saveCurrentUserIdentity(user.uid, user.displayName || user.email?.split("@")[0] || site.name || "Kashish", user.email || "");
+			user.getIdToken().then((t) => syncNativeAuthToken(t)).catch(() => {});
 			if (user.email?.toLowerCase() === "jayshankar431@gmail.com".toLowerCase()) {
 				setApprovalStatus("approved");
 				prevApprovalRef.current = "approved";
@@ -21177,9 +21164,9 @@ function App() {
 								},
 								className: "fixed bottom-0 left-0 right-0 z-[88] w-full border-t select-none",
 								children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-									className: "max-w-lg mx-auto h-14 px-4 grid grid-cols-3 items-center justify-items-center",
+									className: `max-w-lg mx-auto h-14 px-4 grid ${site.features?.music !== false ? "grid-cols-3" : "grid-cols-2"} items-center justify-items-center`,
 									children: [
-										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+										site.features?.music !== false && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 											type: "button",
 											onClick: () => {
 												triggerHaptic(20);

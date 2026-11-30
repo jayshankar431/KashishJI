@@ -154,6 +154,212 @@ object NativeMediaDataService {
         return queryYouTubeMusicInternal(context, query, isVideoMode = false)
     }
 
+    /**
+     * Fetches a tailored "Up Next" queue for the currently playing song using YouTube Music's
+     * official Watch Next / Automix Radio endpoint (`youtubei/v1/next` with `RDAMVM<videoId>`)
+     * plus smart artist & title similarity fallback so Up Next suggestions always match the active song's vibe.
+     */
+    fun fetchRelatedUpNextSongsSync(
+        context: Context,
+        videoId: String,
+        title: String,
+        artist: String
+    ): String {
+        val cleanId = videoId.trim()
+        val cleanTitle = sanitizeSongTitle(title)
+        val primaryArtist = sanitizeArtist(artist.split(",", "&", "/").firstOrNull()?.trim() ?: "")
+        val cacheKey = "upnext::${cleanId}::${cleanTitle.lowercase()}::${primaryArtist.lowercase()}"
+
+        readDiskOrMemCache(context, "ytm_upnext", cacheKey, SEARCH_TTL_MS)?.let { cached ->
+            return cached
+        }
+
+        val results = JSONArray()
+        val seenIds = HashSet<String>()
+        val seenTitles = HashSet<String>()
+        if (cleanId.length == 11) {
+            seenIds.add(cleanId)
+        }
+        if (cleanTitle.isNotEmpty()) {
+            seenTitles.add(cleanTitle.lowercase().replace(Regex("[^a-z0-9]"), ""))
+        }
+
+        // 1. Primary: YouTube Music Watch Next / Automix Radio (`RDAMVM<videoId>`)
+        if (cleanId.length == 11) {
+            var conn: HttpURLConnection? = null
+            try {
+                val url = URL("https://music.youtube.com/youtubei/v1/next?prettyPrint=false")
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 5500
+                    readTimeout = 5500
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Origin", "https://music.youtube.com")
+                    setRequestProperty("Referer", "https://music.youtube.com/")
+                    setRequestProperty(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                    )
+                }
+                val payload = JSONObject().apply {
+                    put(
+                        "context",
+                        JSONObject().put(
+                            "client",
+                            JSONObject().apply {
+                                put("clientName", "WEB_REMIX")
+                                put("clientVersion", "1.20250120.01.00")
+                                put("hl", "en")
+                                put("gl", "IN")
+                            }
+                        )
+                    )
+                    put("videoId", cleanId)
+                    put("playlistId", "RDAMVM$cleanId")
+                    put("isAudioOnly", true)
+                    put("enablePersistentPlaylistPanel", true)
+                }
+                OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                    writer.write(payload.toString())
+                    writer.flush()
+                }
+                if (conn.responseCode in 200..299) {
+                    val raw = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+                    val root = JSONObject(raw)
+
+                    fun extractPanelItems(node: Any?) {
+                        when (node) {
+                            is JSONObject -> {
+                                val panelItem = node.optJSONObject("playlistPanelVideoRenderer")
+                                if (panelItem != null) {
+                                    val vid = panelItem.optString("videoId", "").trim()
+                                    if (vid.length == 11 && !seenIds.contains(vid)) {
+                                        val titleRuns = panelItem.optJSONObject("title")?.optJSONArray("runs")
+                                        val rawTrackTitle = StringBuilder().apply {
+                                            if (titleRuns != null) {
+                                                for (i in 0 until titleRuns.length()) {
+                                                    append(titleRuns.optJSONObject(i)?.optString("text", "") ?: "")
+                                                }
+                                            }
+                                        }.toString().trim()
+
+                                        val bylineRuns = panelItem.optJSONObject("longBylineText")?.optJSONArray("runs")
+                                            ?: panelItem.optJSONObject("shortBylineText")?.optJSONArray("runs")
+                                        var rawArtist = ""
+                                        if (bylineRuns != null) {
+                                            for (i in 0 until bylineRuns.length()) {
+                                                val part = bylineRuns.optJSONObject(i)?.optString("text", "")?.trim() ?: ""
+                                                if (part.isNotEmpty() && part != "•" && !part.contains("views", true)) {
+                                                    rawArtist = part
+                                                    break
+                                                }
+                                            }
+                                        }
+
+                                        val durRuns = panelItem.optJSONObject("lengthText")?.optJSONArray("runs")
+                                        val duration = durRuns?.optJSONObject(0)?.optString("text", "")?.trim() ?: ""
+                                        val durationSec = parseDurationSec(duration)
+
+                                        if (rawTrackTitle.isNotEmpty() && !isJunkNonSong(rawTrackTitle, durationSec)) {
+                                            val finalTitle = sanitizeSongTitle(rawTrackTitle)
+                                            val normTitle = finalTitle.lowercase().replace(Regex("[^a-z0-9]"), "")
+                                            if (normTitle.isNotEmpty() && !seenTitles.contains(normTitle)) {
+                                                val finalArtist = sanitizeArtist(rawArtist.ifEmpty { primaryArtist })
+                                                val thumbs = panelItem.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+                                                var thumbUrl = "https://i.ytimg.com/vi/$vid/hqdefault.jpg"
+                                                if (thumbs != null && thumbs.length() > 0) {
+                                                    val lastThumb = thumbs.optJSONObject(thumbs.length() - 1)?.optString("url", "") ?: ""
+                                                    if (lastThumb.contains("googleusercontent.com") || lastThumb.contains("ggpht.com")) {
+                                                        thumbUrl = lastThumb.replace(Regex("=w\\d+-h\\d+.*$"), "=w512-h512-l90-rj")
+                                                    }
+                                                }
+                                                seenIds.add(vid)
+                                                seenTitles.add(normTitle)
+                                                results.put(
+                                                    JSONObject().apply {
+                                                        put("id", vid)
+                                                        put("videoId", vid)
+                                                        put("title", finalTitle)
+                                                        put("artist", finalArtist)
+                                                        put("thumbnail", thumbUrl)
+                                                        put("durationText", duration)
+                                                        put("durationSeconds", durationSec)
+                                                        put("mediaType", "song")
+                                                        put("catalogSource", "youtube_music_upnext")
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    val keys = node.keys()
+                                    while (keys.hasNext() && results.length() < 24) {
+                                        extractPanelItems(node.opt(keys.next()))
+                                    }
+                                }
+                            }
+                            is JSONArray -> {
+                                for (i in 0 until node.length()) {
+                                    if (results.length() >= 24) break
+                                    extractPanelItems(node.opt(i))
+                                }
+                            }
+                        }
+                    }
+
+                    extractPanelItems(root)
+                }
+            } catch (_: Exception) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+        }
+
+        // 2. Supplement / Fallback: Smart artist & song vibe queries if Automix returned fewer than 16 songs
+        if (results.length() < 16) {
+            val queries = mutableListOf<String>()
+            val hasRealArtist = primaryArtist.isNotEmpty() &&
+                !primaryArtist.equals("Music Artist", true) &&
+                !primaryArtist.equals("Kashish World", true)
+            if (cleanTitle.isNotEmpty() && hasRealArtist) {
+                queries.add("$cleanTitle $primaryArtist")
+                queries.add("Best of $primaryArtist songs")
+            } else if (cleanTitle.isNotEmpty()) {
+                queries.add("$cleanTitle romantic songs")
+            } else if (hasRealArtist) {
+                queries.add("$primaryArtist hit songs")
+            }
+            queries.add("Bollywood trending romantic hits Hindi songs")
+
+            for (q in queries) {
+                if (results.length() >= 24) break
+                val rawSearch = queryYouTubeMusicInternal(context, q, isVideoMode = false)
+                try {
+                    val arr = JSONArray(rawSearch)
+                    for (i in 0 until arr.length()) {
+                        if (results.length() >= 24) break
+                        val item = arr.optJSONObject(i) ?: continue
+                        val vid = item.optString("videoId", "").trim()
+                        val itemTitle = item.optString("title", "").trim()
+                        val normTitle = itemTitle.lowercase().replace(Regex("[^a-z0-9]"), "")
+                        if (vid.length == 11 && !seenIds.contains(vid) && normTitle.isNotEmpty() && !seenTitles.contains(normTitle)) {
+                            seenIds.add(vid)
+                            seenTitles.add(normTitle)
+                            results.put(item)
+                        }
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        val out = results.toString()
+        if (results.length() > 0) {
+            writeDiskAndMemCache(context, "ytm_upnext", cacheKey, out)
+        }
+        return out
+    }
+
     private fun queryYouTubeMusicInternal(context: Context, query: String, isVideoMode: Boolean): String {
         val cleanQuery = query.trim()
         if (cleanQuery.isEmpty()) return "[]"

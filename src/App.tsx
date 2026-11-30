@@ -22,6 +22,7 @@ import {
   LatestReleaseApkInfo,
   syncContactsToCloud,
   saveCurrentUserIdentity,
+  syncNativeAuthToken,
   getFriendlyDeviceName,
   ensureBridgeMessageRelay,
   getCurrentNavigationState,
@@ -197,6 +198,10 @@ export default function App() {
         user.displayName || user.email?.split('@')[0] || site.name || 'Kashish',
         user.email || ''
       );
+      void user
+        .getIdToken()
+        .then((t) => syncNativeAuthToken(t))
+        .catch(() => {});
 
       // Admin is always automatically approved
       if (user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()) {
@@ -1699,30 +1704,32 @@ export default function App() {
                 }}
                 className="fixed bottom-0 left-0 right-0 z-[88] w-full border-t select-none"
               >
-                <div className="max-w-lg mx-auto h-14 px-4 grid grid-cols-3 items-center justify-items-center">
+                <div className={`max-w-lg mx-auto h-14 px-4 grid ${site.features?.music !== false ? 'grid-cols-3' : 'grid-cols-2'} items-center justify-items-center`}>
                   {/* Melodies (Icon Only) */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      triggerHaptic(20);
-                      romanticAudio.playChime();
-                      handleTabSelect('melodies', true, 'forward');
-                    }}
-                    title="Melodies"
-                    aria-label="Melodies"
-                    aria-current={isMelodiesActive ? 'page' : undefined}
-                    style={{
-                      color: isMelodiesActive
-                        ? 'var(--accent)'
-                        : 'var(--text-soft)',
-                      backgroundColor: isMelodiesActive
-                        ? 'var(--ytm-accent-soft)'
-                        : 'transparent',
-                    }}
-                    className="w-20 h-11 rounded-full flex items-center justify-center cursor-pointer active:scale-95 shrink-0"
-                  >
-                    <Music className="w-5.5 h-5.5 shrink-0" />
-                  </button>
+                  {site.features?.music !== false && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(20);
+                        romanticAudio.playChime();
+                        handleTabSelect('melodies', true, 'forward');
+                      }}
+                      title="Melodies"
+                      aria-label="Melodies"
+                      aria-current={isMelodiesActive ? 'page' : undefined}
+                      style={{
+                        color: isMelodiesActive
+                          ? 'var(--accent)'
+                          : 'var(--text-soft)',
+                        backgroundColor: isMelodiesActive
+                          ? 'var(--ytm-accent-soft)'
+                          : 'transparent',
+                      }}
+                      className="w-20 h-11 rounded-full flex items-center justify-center cursor-pointer active:scale-95 shrink-0"
+                    >
+                      <Music className="w-5.5 h-5.5 shrink-0" />
+                    </button>
+                  )}
 
                   {/* Home (Icon Only) */}
                   <button

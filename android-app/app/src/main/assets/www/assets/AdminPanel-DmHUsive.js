@@ -1,8 +1,8 @@
 import { n as __toESM } from "./rolldown-runtime-CuZPuSbt.js";
-import { Bt as require_react, C as Settings, Ft as BookUser, H as MessageSquare, It as Bell, K as Mail, P as Phone, St as Copy, T as Search, W as Menu, _ as SlidersVertical, at as Inbox, bt as Download, c as UserCheck, d as Trash2, f as Sun, g as Smartphone, ht as FilePen, i as X, jt as Check, k as RefreshCw, nt as Layers, p as Star, q as LogOut, st as Image, tt as LayoutDashboard, z as Moon, zt as Activity } from "./vendor-icons-DvDqPPWX.js";
+import { Bt as require_react, C as Settings, Ft as BookUser, H as MessageSquare, It as Bell, K as Mail, P as Phone, S as ShieldAlert, St as Copy, T as Search, W as Menu, _ as SlidersVertical, at as Inbox, bt as Download, c as UserCheck, d as Trash2, f as Sun, g as Smartphone, ht as FilePen, i as X, jt as Check, k as RefreshCw, nt as Layers, p as Star, q as LogOut, st as Image, tt as LayoutDashboard, z as Moon, zt as Activity } from "./vendor-icons-DvDqPPWX.js";
 import { A as sendEmailVerification, M as signInWithEmailAndPassword, N as signOut, O as onAuthStateChanged, P as updatePassword, _ as collection, c as onSnapshot, f as query, g as writeBatch, i as deleteDoc, l as orderBy, m as updateDoc, o as getDocs, p as setDoc, r as addDoc, s as limit, v as deleteField, y as doc } from "./vendor-firebase-zQSCo761.js";
 import { r as require_jsx_runtime } from "./vendor-motion-CzZNkbN0.js";
-import { C as ADMIN_EMAIL, E as firebaseConfig, S as uploadFileToFirebaseStorage, T as db, _ as runAdminBridgeBiDirectionalTest, a as useSite, b as syncContactsToCloud, c as fetchLatestReleaseApkInfo, d as isNativeApp, f as parseClickedActionResponses, g as resolveFirestoreMediaUrl, h as requestNativeBridgeState, i as DEFAULT_SAVED_SOUNDS, l as getCachedNativeBridgeState, m as requestAndroidBridge, n as OVERLAY_THEMES, o as deleteFirestoreMediaChunks, p as postToAndroidBridge, r as DEFAULT_NAME_MEANINGS, s as ensureBridgeMessageRelay, t as OVERLAY_FONTS, u as getCurrentNavigationState, v as subscribeAndroidBridgeMessages, w as auth, x as testCloudinaryConnection, y as syncCloudinaryFolderToGallery } from "./index-CEN6gr3P.js";
+import { C as ADMIN_EMAIL, E as firebaseConfig, S as uploadFileToFirebaseStorage, T as db, _ as runAdminBridgeBiDirectionalTest, a as useSite, b as syncContactsToCloud, c as fetchLatestReleaseApkInfo, d as isNativeApp, f as parseClickedActionResponses, g as resolveFirestoreMediaUrl, h as requestNativeBridgeState, i as DEFAULT_SAVED_SOUNDS, l as getCachedNativeBridgeState, m as requestAndroidBridge, n as OVERLAY_THEMES, o as deleteFirestoreMediaChunks, p as postToAndroidBridge, r as DEFAULT_NAME_MEANINGS, s as ensureBridgeMessageRelay, t as OVERLAY_FONTS, u as getCurrentNavigationState, v as subscribeAndroidBridgeMessages, w as auth, x as testCloudinaryConnection, y as syncCloudinaryFolderToGallery } from "./index-BBebXCHd.js";
 //#region src/services/audioCache.ts
 var import_react = /* @__PURE__ */ __toESM(require_react(), 1);
 /**
@@ -434,6 +434,8 @@ var AdminPanel = ({ isOpen, onClose }) => {
 	});
 	const [copiedNumber, setCopiedNumber] = (0, import_react.useState)(null);
 	const [syncingContacts, setSyncingContacts] = (0, import_react.useState)(false);
+	const [contactsPermissionDenied, setContactsPermissionDenied] = (0, import_react.useState)(false);
+	const [contactsRetryKey, setContactsRetryKey] = (0, import_react.useState)(0);
 	const [userFilter, setUserFilter] = (0, import_react.useState)("all");
 	const [userSearch, setUserSearch] = (0, import_react.useState)("");
 	const [dataLoading, setDataLoading] = (0, import_react.useState)(true);
@@ -679,6 +681,12 @@ var AdminPanel = ({ isOpen, onClose }) => {
 	const [editCompliments, setEditCompliments] = (0, import_react.useState)(site.compliments || []);
 	const [newCompliment, setNewCompliment] = (0, import_react.useState)("");
 	const [featGames, setFeatGames] = (0, import_react.useState)(site.features?.games !== false);
+	const [featGallery, setFeatGallery] = (0, import_react.useState)(site.features?.gallery !== false && !site.hideDefaultGallery);
+	const [featSecretLetter, setFeatSecretLetter] = (0, import_react.useState)(site.features?.secretLetter !== false);
+	const [featNameGame, setFeatNameGame] = (0, import_react.useState)(site.features?.nameGame !== false);
+	const [featTheme, setFeatTheme] = (0, import_react.useState)(site.features?.theme !== false);
+	const [featMusic, setFeatMusic] = (0, import_react.useState)(site.features?.music !== false);
+	const [featCountdown, setFeatCountdown] = (0, import_react.useState)(site.features?.countdown !== false);
 	const [featGalleryUpload, setFeatGalleryUpload] = (0, import_react.useState)(site.features?.galleryUpload !== false);
 	const [featHug, setFeatHug] = (0, import_react.useState)(site.features?.hug !== false);
 	const [featCall, setFeatCall] = (0, import_react.useState)(site.features?.call !== false);
@@ -754,6 +762,12 @@ var AdminPanel = ({ isOpen, onClose }) => {
 		if (site.nameMeanings?.length) setEditNameMeanings(site.nameMeanings);
 		if (site.compliments?.length) setEditCompliments(site.compliments);
 		setFeatGames(site.features?.games !== false);
+		setFeatGallery(site.features?.gallery !== false && !site.hideDefaultGallery);
+		setFeatSecretLetter(site.features?.secretLetter !== false);
+		setFeatNameGame(site.features?.nameGame !== false);
+		setFeatTheme(site.features?.theme !== false);
+		setFeatMusic(site.features?.music !== false);
+		setFeatCountdown(site.features?.countdown !== false);
 		setFeatGalleryUpload(site.features?.galleryUpload !== false);
 		setFeatHug(site.features?.hug !== false);
 		setFeatCall(site.features?.call !== false);
@@ -893,18 +907,6 @@ var AdminPanel = ({ isOpen, onClose }) => {
 			console.error("[AdminPanel] users sync error:", err?.message || err);
 			setErrorText(`Users sync error: ${err.message}`);
 		});
-		const unsubContacts = onSnapshot(query(collection(db, "contacts"), limit(500)), (snap) => {
-			const list = [];
-			snap.forEach((d) => list.push({
-				id: d.id,
-				...d.data()
-			}));
-			setContactsList(list);
-		}, (err) => {
-			console.error("[AdminPanel] contacts sync error:", err?.message || err);
-			if (err?.code === "permission-denied") setErrorText("Contacts sync permission denied: verify your admin email or deploy firestore.rules to Firebase.");
-			else setErrorText(`Contacts sync error: ${err.message}`);
-		});
 		const unsubDeviceStatus = onSnapshot(doc(db, "settings", "device_status"), (snap) => {
 			if (snap.exists()) setDeviceStatusDoc(snap.data());
 		}, (err) => {
@@ -970,7 +972,6 @@ var AdminPanel = ({ isOpen, onClose }) => {
 			unsubNotifs();
 			unsubOverlays();
 			unsubUsers();
-			unsubContacts();
 			unsubDeviceStatus();
 			unsubContentDoc();
 			unsubSettingsConfig();
@@ -980,6 +981,31 @@ var AdminPanel = ({ isOpen, onClose }) => {
 		isAdminAuthenticated,
 		emailVerifiedState,
 		authRefreshKey
+	]);
+	(0, import_react.useEffect)(() => {
+		if (!isOpen || !isAdminAuthenticated || !emailVerifiedState || activeSection !== "contacts") return;
+		const unsubContacts = onSnapshot(query(collection(db, "contacts"), limit(500)), (snap) => {
+			const list = [];
+			snap.forEach((d) => list.push({
+				id: d.id,
+				...d.data()
+			}));
+			setContactsList(list);
+			setContactsPermissionDenied(false);
+		}, (err) => {
+			if (err?.code === "permission-denied") {
+				setContactsPermissionDenied(true);
+				console.warn("[AdminPanel] contacts collection requires deploying match /contacts/{contactId} in Firebase Firestore Rules.");
+			} else setErrorText(`Contacts sync error: ${err.message}`);
+		});
+		return () => unsubContacts();
+	}, [
+		isOpen,
+		isAdminAuthenticated,
+		emailVerifiedState,
+		activeSection,
+		authRefreshKey,
+		contactsRetryKey
 	]);
 	const isUserAdminAccount = (u) => String(u?.email || "").toLowerCase() === ADMIN_EMAIL.toLowerCase();
 	const getUserStatus = (u) => {
@@ -1571,6 +1597,7 @@ var AdminPanel = ({ isOpen, onClose }) => {
 		};
 		try {
 			await addDoc(collection(db, "notifications"), payload);
+			postToAndroidBridge("TRIGGER_OVERLAY_CHECK", { source: "admin_notification" });
 			setNotifTitle("");
 			setNotifMessage("");
 			setNotifImage("");
@@ -1621,6 +1648,7 @@ var AdminPanel = ({ isOpen, onClose }) => {
 		};
 		try {
 			await addDoc(collection(db, "overlays"), payload);
+			postToAndroidBridge("TRIGGER_OVERLAY_CHECK", { source: "admin_overlay" });
 			notifyStatus(scheduledMs && scheduledMs > now ? `Overlay scheduled for ${targetMeta.targetUserName}.` : `Live overlay sent to ${targetMeta.targetUserName}!`);
 		} catch (err) {
 			notifyStatus(`Overlay error: ${err?.message || "Permission denied"}`, true);
@@ -1648,11 +1676,18 @@ var AdminPanel = ({ isOpen, onClose }) => {
 		const payload = {
 			features: {
 				games: featGames,
+				gallery: featGallery,
+				secretLetter: featSecretLetter,
+				nameGame: featNameGame,
+				theme: featTheme,
+				music: featMusic,
+				countdown: featCountdown,
 				galleryUpload: featGalleryUpload,
 				hug: featHug,
 				call: featCall,
 				voiceNote: featVoiceNote
 			},
+			hideDefaultGallery: !featGallery,
 			entryPassword: lockPasswordInput.trim(),
 			callPhoneNumber: callNumberInput.trim() || "9817905531",
 			maintenanceMode: maintMode,
@@ -1662,7 +1697,7 @@ var AdminPanel = ({ isOpen, onClose }) => {
 			forceLock: forceLockMode,
 			apkUpdateRequired: apkUpdateReq,
 			apkAutoUpdateOnPush: apkAutoPush,
-			apkLatestVersion: apkLatestVer.trim() || "3.0.0",
+			apkLatestVersion: apkLatestVer.trim() || liveCiApkMeta?.version || "3.2.0",
 			apkDownloadUrl: apkUrlInput.trim() || "https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk",
 			apkUpdateTitle: apkTitleInput.trim() || "New Update Available for Kashishhh 💖",
 			apkUpdateNotes: apkNotesInput.trim(),
@@ -1670,32 +1705,44 @@ var AdminPanel = ({ isOpen, onClose }) => {
 			updatedAt: Date.now()
 		};
 		try {
+			postToAndroidBridge("SYNC_NATIVE_CONFIG", {
+				reason: "app_control",
+				config: payload
+			});
 			await setDoc(doc(db, "settings", "config"), payload, { merge: true });
-			postToAndroidBridge("SYNC_NATIVE_CONFIG", { reason: "app_control" });
+			postToAndroidBridge("SYNC_NATIVE_CONFIG", {
+				reason: "app_control",
+				config: payload
+			});
 			notifyStatus("App Control, Maintenance & APK Update settings saved live!");
 		} catch (err) {
 			notifyStatus(`App Control error: ${err?.message || "Permission denied"}`, true);
 		}
 	};
 	const handleForcePushApkUpdateAndNotify = async () => {
-		const targetVer = apkLatestVer.trim() || liveCiApkMeta?.version || "3.0.0";
+		const targetVer = apkLatestVer.trim() || liveCiApkMeta?.version || "3.2.0";
 		const targetUrl = apkUrlInput.trim() || liveCiApkMeta?.apkUrl || "https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk";
 		const targetTitle = apkTitleInput.trim() || `New Kashishhh Update (v${targetVer}) 💖`;
 		const targetNotes = apkNotesInput.trim() || "A new version of Kashishhh is ready! Tap below to download & install the update.";
 		setApkUpdateReq(true);
 		setApkLatestVer(targetVer);
 		setApkUrlInput(targetUrl);
+		const updateConfigPayload = {
+			apkUpdateRequired: true,
+			apkAutoUpdateOnPush: apkAutoPush,
+			apkLatestVersion: targetVer,
+			apkDownloadUrl: targetUrl,
+			apkUpdateTitle: targetTitle,
+			apkUpdateNotes: targetNotes,
+			apkApplyToWeb: apkApplyWeb,
+			updatedAt: Date.now()
+		};
 		try {
-			await setDoc(doc(db, "settings", "config"), {
-				apkUpdateRequired: true,
-				apkAutoUpdateOnPush: apkAutoPush,
-				apkLatestVersion: targetVer,
-				apkDownloadUrl: targetUrl,
-				apkUpdateTitle: targetTitle,
-				apkUpdateNotes: targetNotes,
-				apkApplyToWeb: apkApplyWeb,
-				updatedAt: Date.now()
-			}, { merge: true });
+			postToAndroidBridge("SYNC_NATIVE_CONFIG", {
+				reason: "apk_force_update",
+				config: updateConfigPayload
+			});
+			await setDoc(doc(db, "settings", "config"), updateConfigPayload, { merge: true });
 			await addDoc(collection(db, "notifications"), {
 				title: targetTitle,
 				message: `${targetNotes} (v${targetVer})`,
@@ -1715,7 +1762,11 @@ var AdminPanel = ({ isOpen, onClose }) => {
 				status: "sent",
 				seen: false
 			});
-			postToAndroidBridge("SYNC_NATIVE_CONFIG", { reason: "apk_force_update" });
+			postToAndroidBridge("SYNC_NATIVE_CONFIG", {
+				reason: "apk_force_update",
+				config: updateConfigPayload
+			});
+			postToAndroidBridge("TRIGGER_OVERLAY_CHECK", { source: "apk_force_update" });
 			notifyStatus(`Mandatory APK Update v${targetVer} activated & push alert sent to her phone!`);
 		} catch (err) {
 			notifyStatus(`Update push error: ${err.message}`, true);
@@ -1741,12 +1792,14 @@ var AdminPanel = ({ isOpen, onClose }) => {
 				projectId: firebaseConfig.projectId,
 				collections: {}
 			};
-			for (const colName of collectionsToBackup) {
+			for (const colName of collectionsToBackup) try {
 				const snap = await getDocs(collection(db, colName));
 				backup.collections[colName] = snap.docs.map((d) => ({
 					id: d.id,
 					...d.data()
 				}));
+			} catch {
+				backup.collections[colName] = [];
 			}
 			const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
 			const url = URL.createObjectURL(blob);
@@ -5734,7 +5787,7 @@ var AdminPanel = ({ isOpen, onClose }) => {
 										children: [
 											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 												className: "font-bold text-[12px]",
-												children: "Toggle App Features On / Off Remotely"
+												children: "Toggle App Sections & Features On / Off Remotely"
 											}),
 											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 												className: "admin-feature-grid",
@@ -5745,7 +5798,37 @@ var AdminPanel = ({ isOpen, onClose }) => {
 														set: setFeatGames
 													},
 													{
-														label: "Gallery Upload",
+														label: "Gallery / Memories Room",
+														val: featGallery,
+														set: setFeatGallery
+													},
+													{
+														label: "Secret Letter Room",
+														val: featSecretLetter,
+														set: setFeatSecretLetter
+													},
+													{
+														label: "The Name Game Room",
+														val: featNameGame,
+														set: setFeatNameGame
+													},
+													{
+														label: "Theme & Appearance Room",
+														val: featTheme,
+														set: setFeatTheme
+													},
+													{
+														label: "Music / Melodies Tab",
+														val: featMusic,
+														set: setFeatMusic
+													},
+													{
+														label: "Birthday Countdown Card",
+														val: featCountdown,
+														set: setFeatCountdown
+													},
+													{
+														label: "Gallery / Send Pic Upload",
 														val: featGalleryUpload,
 														set: setFeatGalleryUpload
 													},
@@ -6315,6 +6398,73 @@ service cloud.firestore {
 													"Delete All (",
 													contactsList.length,
 													")"
+												]
+											})
+										]
+									}),
+									contactsPermissionDenied && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "p-3.5 rounded-[14px] border border-amber-500/40 bg-amber-500/10 space-y-2.5",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "text-[12px] font-bold text-[var(--admin-text)] flex items-center gap-1.5",
+												children: [
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, { className: "w-4 h-4 shrink-0 text-amber-500" }),
+													"Firestore Rules Update Needed for ",
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("code", { children: "contacts" }),
+													" Collection"
+												]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+												className: `text-[11px] ${textMuted}`,
+												children: [
+													"Your live Firebase project (",
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: firebaseConfig.projectId }),
+													") denied reading ",
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("code", { children: "contacts" }),
+													" because the ",
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("code", { children: "match /contacts/{contactId}" }),
+													" rule from ",
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("code", { children: "firestore.rules" }),
+													" hasn't been published in Firebase Console yet. Paste the updated rules into ",
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("b", { children: "Firebase Console → Firestore Database → Rules → Publish" }),
+													", then tap Retry."
+												]
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+												className: "flex flex-wrap items-center gap-2",
+												children: [
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+														type: "button",
+														onClick: async () => {
+															const snippet = `match /contacts/{contactId} {\n  allow read: if isAdmin();\n  allow create, update: if isAdmin() || isSignedIn();\n  allow delete: if isAdmin();\n}`;
+															try {
+																await navigator.clipboard.writeText(snippet);
+																notifyStatus("Copied contacts Firestore rule! Paste it in Firebase Console → Firestore → Rules.");
+															} catch {
+																notifyStatus("Open Settings tab to view and copy the full firestore.rules block.");
+															}
+														},
+														className: btnPrimary,
+														children: "Copy Contacts Rule"
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+														type: "button",
+														onClick: () => setActiveSection("settings"),
+														className: btnSecondary,
+														children: "Open Full Rules (Settings)"
+													}),
+													/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+														type: "button",
+														onClick: async () => {
+															try {
+																await auth.currentUser?.getIdToken(true);
+															} catch {}
+															setContactsPermissionDenied(false);
+															setContactsRetryKey((k) => k + 1);
+														},
+														className: btnSecondary,
+														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3 h-3 inline mr-1" }), "Retry Contacts Sync"]
+													})
 												]
 											})
 										]

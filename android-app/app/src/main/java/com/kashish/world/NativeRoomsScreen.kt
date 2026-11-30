@@ -67,17 +67,28 @@ fun NativeRoomsScreen(
     val t = LocalKashishTheme.current
     val haptic = LocalHapticFeedback.current
 
-    val rooms = remember(site.name, site.features.games, site.customTabs) {
+    val rooms = remember(
+        site.name,
+        site.hideDefaultGallery,
+        site.features.gallery,
+        site.features.games,
+        site.features.secretLetter,
+        site.features.nameGame,
+        site.features.theme,
+        site.customTabs
+    ) {
         buildList {
-            add(
-                RoomCardEntry(
-                    id = "gallery",
-                    title = "Memories of ${site.name}",
-                    subtitle = "Cherished photos, smiles & treasured moments",
-                    icon = Icons.Rounded.Collections,
-                    gradient = listOf(Color(0xFFEC4899), Color(0xFFF43F5E))
+            if (site.features.gallery && !site.hideDefaultGallery) {
+                add(
+                    RoomCardEntry(
+                        id = "gallery",
+                        title = "Memories of ${site.name}",
+                        subtitle = "Cherished photos, smiles & treasured moments",
+                        icon = Icons.Rounded.Collections,
+                        gradient = listOf(Color(0xFFEC4899), Color(0xFFF43F5E))
+                    )
                 )
-            )
+            }
             if (site.features.games) {
                 add(
                     RoomCardEntry(
@@ -89,33 +100,39 @@ fun NativeRoomsScreen(
                     )
                 )
             }
-            add(
-                RoomCardEntry(
-                    id = "secret-letter",
-                    title = "The Secret Letter",
-                    subtitle = "Unlock a heartfelt private note with today's code",
-                    icon = Icons.Rounded.Lock,
-                    gradient = listOf(Color(0xFFF59E0B), Color(0xFFD97706))
+            if (site.features.secretLetter) {
+                add(
+                    RoomCardEntry(
+                        id = "secret-letter",
+                        title = "The Secret Letter",
+                        subtitle = "Unlock a heartfelt private note with today's code",
+                        icon = Icons.Rounded.Lock,
+                        gradient = listOf(Color(0xFFF59E0B), Color(0xFFD97706))
+                    )
                 )
-            )
-            add(
-                RoomCardEntry(
-                    id = "name-game",
-                    title = "The Name Game",
-                    subtitle = "Discover the hidden magic behind every letter of ${site.name}",
-                    icon = Icons.Rounded.AutoAwesome,
-                    gradient = listOf(Color(0xFF8B5CF6), Color(0xFF6366F1))
+            }
+            if (site.features.nameGame) {
+                add(
+                    RoomCardEntry(
+                        id = "name-game",
+                        title = "The Name Game",
+                        subtitle = "Discover the hidden magic behind every letter of ${site.name}",
+                        icon = Icons.Rounded.AutoAwesome,
+                        gradient = listOf(Color(0xFF8B5CF6), Color(0xFF6366F1))
+                    )
                 )
-            )
-            add(
-                RoomCardEntry(
-                    id = "theme",
-                    title = "Theme & Appearance",
-                    subtitle = "Switch between Default, Liquid Glass, Glass, Blush & Pastel",
-                    icon = Icons.Rounded.Palette,
-                    gradient = listOf(Color(0xFF06B6D4), Color(0xFF3B82F6))
+            }
+            if (site.features.theme) {
+                add(
+                    RoomCardEntry(
+                        id = "theme",
+                        title = "Theme & Appearance",
+                        subtitle = "Switch between Default, Liquid Glass, Glass, Blush & Pastel",
+                        icon = Icons.Rounded.Palette,
+                        gradient = listOf(Color(0xFF06B6D4), Color(0xFF3B82F6))
+                    )
                 )
-            )
+            }
             add(
                 RoomCardEntry(
                     id = "settings",

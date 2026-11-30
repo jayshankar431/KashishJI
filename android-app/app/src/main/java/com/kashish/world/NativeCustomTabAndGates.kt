@@ -167,27 +167,45 @@ fun NativeCustomTabScreen(
 
 /**
  * Full-screen Admin-controlled Native Gates (Maintenance Mode, Mandatory APK Update, Force Lock).
- * Bypassed automatically for the Admin account so Admin can always manage the app.
+ * When `apkUpdateRequired` or `maintenanceMode` is turned ON from Admin Panel, it triggers immediately
+ * (and includes a dismiss button if signed in as Admin so the Admin can test and verify the popup on their phone).
  */
 @Composable
 fun NativeAdminControlGatesOverlay(
     site: NativeSiteConfig,
     isAdmin: Boolean
 ) {
-    if (isAdmin) return
-
     val context = LocalContext.current
     val installedVersion = remember(context) { PermissionReporter.getInstalledVersionName(context) }
-    val needsMandatoryUpdate = remember(site.apkUpdateRequired, site.apkLatestVersion, installedVersion) {
-        site.apkUpdateRequired && NativeCloudActions.isRemoteVersionNewer(installedVersion, site.apkLatestVersion)
-    }
 
+    // Track user/admin dismissal for the current session + version
+    var dismissedUpdateKey by remember { mutableStateOf("") }
+    var dismissedMaintenance by remember(site.maintenanceMode) { mutableStateOf(false) }
     var forceLockUnlocked by remember(site.forceLock) { mutableStateOf(false) }
 
+    val updateKey = "${site.apkUpdateRequired}_${site.apkLatestVersion}_${site.apkDownloadUrl}"
+    val isRemoteNewer = remember(installedVersion, site.apkLatestVersion) {
+        NativeCloudActions.isRemoteVersionNewer(installedVersion, site.apkLatestVersion)
+    }
+    // Trigger update popup whenever Admin turns ON `apkUpdateRequired` (even if version string wasn't bumped yet,
+    // or when remote version is newer than installed version), unless already dismissed in this session.
+    val needsMandatoryUpdate = site.apkUpdateRequired &&
+        dismissedUpdateKey != updateKey &&
+        (isRemoteNewer || installedVersion != site.apkLatestVersion || site.apkUpdateRequired)
+
     when {
-        site.maintenanceMode -> NativeMaintenanceGate(site = site)
-        needsMandatoryUpdate -> NativeMandatoryUpdateGate(site = site, installedVersion = installedVersion)
-        site.forceLock && !forceLockUnlocked -> NativeForceLockGate(
+        site.maintenanceMode && !dismissedMaintenance -> NativeMaintenanceGate(
+            site = site,
+            canDismiss = isAdmin,
+            onDismiss = { dismissedMaintenance = true }
+        )
+        needsMandatoryUpdate -> NativeMandatoryUpdateGate(
+            site = site,
+            installedVersion = installedVersion,
+            canDismiss = true,
+            onDismiss = { dismissedUpdateKey = updateKey }
+        )
+        site.forceLock && !forceLockUnlocked && !isAdmin -> NativeForceLockGate(
             site = site,
             onUnlocked = { forceLockUnlocked = true }
         )
@@ -195,7 +213,11 @@ fun NativeAdminControlGatesOverlay(
 }
 
 @Composable
-private fun NativeMaintenanceGate(site: NativeSiteConfig) {
+private fun NativeMaintenanceGate(
+    site: NativeSiteConfig,
+    canDismiss: Boolean = false,
+    onDismiss: () -> Unit = {}
+) {
     val context = LocalContext.current
     val t = LocalKashishTheme.current
     var downloading by remember { mutableStateOf(false) }
@@ -289,6 +311,19 @@ private fun NativeMaintenanceGate(site: NativeSiteConfig) {
                             Text(site.maintenanceLinkLabel, fontWeight = FontWeight.Bold)
                         }
                     }
+                    if (canDismiss) {
+                        Button(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = t.cardSubtle,
+                                contentColor = t.textSoft
+                            ),
+                            modifier = Modifier.fillMaxWidth().height(42.dp)
+                        ) {
+                            Text("Admin Preview: Dismiss", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }
@@ -298,13 +333,23 @@ private fun NativeMaintenanceGate(site: NativeSiteConfig) {
 @Composable
 private fun NativeMandatoryUpdateGate(
     site: NativeSiteConfig,
-    installedVersion: String
+    installedVersion: String,
+    canDismiss: Boolean = true,
+    onDismiss: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val t = LocalKashishTheme.current
     var downloading by remember { mutableStateOf(false) }
     var progressPct by remember { mutableIntStateOf(0) }
     var statusMsg by remember { mutableStateOf("") }
+
+    val displayLatestVersion = remember(site.apkLatestVersion, installedVersion) {
+        if (site.apkLatestVersion.isBlank() || site.apkLatestVersion == "3.0.0") {
+            "Latest"
+        } else {
+            "v${site.apkLatestVersion}"
+        }
+    }
 
     KashishThemedBackground {
         Box(
@@ -342,7 +387,7 @@ private fun NativeMandatoryUpdateGate(
                         textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Installed: v$installedVersion  →  Latest: v${site.apkLatestVersion}",
+                        text = "Installed: v$installedVersion  →  Update: $displayLatestVersion",
                         color = t.accent,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
@@ -390,6 +435,19 @@ private fun NativeMandatoryUpdateGate(
                             text = if (downloading) "Downloading ($progressPct%)..." else "Download & Install Update 💖",
                             fontWeight = FontWeight.Bold
                         )
+                    }
+                    if (canDismiss && !downloading) {
+                        Button(
+                            onClick = onDismiss,
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = t.cardSubtle,
+                                contentColor = t.textSoft
+                            ),
+                            modifier = Modifier.fillMaxWidth().height(40.dp)
+                        ) {
+                            Text("Remind Me Later", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }

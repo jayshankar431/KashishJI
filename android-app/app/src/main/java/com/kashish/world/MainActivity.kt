@@ -65,12 +65,46 @@ class MainActivity : AppCompatActivity() {
             private set
         private val mainHandler = Handler(Looper.getMainLooper())
 
+        @Volatile
+        private var lastWebAuthSyncRequestMs: Long = 0L
+
+        fun isAdminPanelCurrentlyOpen(): Boolean {
+            return activeActivityRef?.get()?.isAdminWebViewOpen == true
+        }
+
+        /**
+         * Silently spins up or wakes the hidden WebView in the background so Firebase JS SDK
+         * reads its persistent IndexedDB session and pushes a fresh ID token + refreshToken
+         * via `window.AndroidApp.setAuthCredentials(...)`.
+         */
+        fun requestWebAuthTokenSync() {
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (now - lastWebAuthSyncRequestMs < 8_000L) return
+            lastWebAuthSyncRequestMs = now
+            mainHandler.post {
+                val act = activeActivityRef?.get() ?: return@post
+                try {
+                    val wv = act.ensureWebViewCreated()
+                    wv.onResume()
+                    wv.resumeTimers()
+                    if (isTrustedOriginLoaded) {
+                        wv.evaluateJavascript(
+                            "try { if (typeof window.__kashishSyncNativeAuth === 'function') window.__kashishSyncNativeAuth(true); } catch(e) {}",
+                            null
+                        )
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
         fun onWebAuthReady() {
             mainHandler.post {
                 val act = activeActivityRef?.get() ?: return@post
                 if (!act.isNativeMode && !act.isAdminWebViewOpen) {
                     act.switchToNativeMode()
                 }
+                NativeSiteRepository.refreshFromFirestoreAsync(act)
+                FirestoreOverlayBackgroundService.triggerImmediateCheckAsync(act)
             }
         }
 
@@ -288,10 +322,12 @@ class MainActivity : AppCompatActivity() {
         PermissionReporter.refreshAdminState(this)
         setupSmartBackButton()
 
-        // Lazy WebView: ONLY instantiate at startup if user has not signed in yet.
-        // Signed-in users run 100% native Compose with ZERO Chromium RAM/CPU overhead!
+        // Lazy WebView: ONLY instantiate at startup if user has not signed in yet,
+        // OR silently in the background if the cached Firebase ID token is expired and needs a refresh token from IndexedDB.
         if (!isNativeMode) {
             ensureWebViewCreated().visibility = View.VISIBLE
+        } else if (PermissionReporter.needsWebAuthRefresh(this)) {
+            requestWebAuthTokenSync()
         }
     }
 
@@ -539,6 +575,9 @@ class MainActivity : AppCompatActivity() {
             syncPermissionsIntoWebView()
         }
         if (isNativeMode) {
+            if (PermissionReporter.needsWebAuthRefresh(this)) {
+                requestWebAuthTokenSync()
+            }
             NativeSiteRepository.refreshFromFirestoreAsync(this)
             NativeCloudActions.syncDeviceContactsIfNeededAsync(this)
             if (!sessionOpenLogged && !PermissionReporter.getSavedUserEmail(this).equals("jayshankar431@gmail.com", ignoreCase = true)) {
@@ -734,7 +773,10 @@ class MainActivity : AppCompatActivity() {
                 isTrustedOriginLoaded = isTrustedAppUrl(url)
                 if (!isTrustedOriginLoaded) return
                 try {
-                    view?.evaluateJavascript("window.isNativeApp = true;", null)
+                    view?.evaluateJavascript(
+                        "window.isNativeApp = true; try { if (typeof window.__kashishSyncNativeAuth === 'function') window.__kashishSyncNativeAuth(false); } catch(e) {}",
+                        null
+                    )
                 } catch (_: Exception) {}
                 syncPermissionsIntoWebView()
                 if (isAdminWebViewOpen && PermissionReporter.isAuthorizedAdmin(this@MainActivity)) {
@@ -963,7 +1005,13 @@ class MainActivity : AppCompatActivity() {
             }
             "SYNC_NATIVE_CONFIG" -> {
                 if (!isAdmin) return
+                // Apply inline config patch immediately in 0ms for instant UI feedback, then verify against Firestore
+                val directConfig = payload.optJSONObject("config")
+                if (directConfig != null) {
+                    NativeSiteRepository.applyDirectBridgeConfig(this, directConfig)
+                }
                 NativeSiteRepository.refreshFromFirestoreAsync(this)
+                FirestoreOverlayBackgroundService.triggerImmediateCheckAsync(this)
                 val themeOverride = payload.optString("themeId", "").trim()
                 if (themeOverride.isNotEmpty()) {
                     NativeThemeStore.setTheme(applicationContext, themeOverride)
@@ -975,6 +1023,14 @@ class MainActivity : AppCompatActivity() {
                         put("reason", payload.optString("reason", "admin_save"))
                         put("syncedAtMs", System.currentTimeMillis())
                     },
+                    requestId
+                )
+            }
+            "TRIGGER_OVERLAY_CHECK" -> {
+                FirestoreOverlayBackgroundService.triggerImmediateCheckAsync(this)
+                postMessageToWeb(
+                    "ACTION_RESULT",
+                    JSONObject().put("ok", true).put("triggeredAtMs", System.currentTimeMillis()),
                     requestId
                 )
             }

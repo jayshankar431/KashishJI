@@ -7156,11 +7156,9 @@ html {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
-  scroll-behavior: auto;
   text-rendering: optimizespeed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  overscroll-behavior-x: none;
   max-width: 100%;
   height: auto;
   font-size: clamp(1rem, .95rem + .25vw, 1.125rem);
@@ -7168,12 +7166,17 @@ html {
   line-height: 1.6;
   overflow-x: clip;
   -webkit-tap-highlight-color: transparent !important;
+  scroll-behavior: auto !important;
+  overscroll-behavior: none !important;
+  overscroll-behavior-x: none !important;
+  overscroll-behavior-y: none !important;
 }
 
 #root {
   width: 100%;
   max-width: 100%;
   overflow-x: clip;
+  overscroll-behavior: none !important;
 }
 
 body {
@@ -7183,7 +7186,6 @@ body {
   color: var(--text);
   overflow-wrap: break-word;
   word-break: normal;
-  overscroll-behavior-x: none;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
@@ -7193,7 +7195,16 @@ body {
   font-weight: 600;
   line-height: 1.6;
   overflow-x: clip;
+  overscroll-behavior: none !important;
+  overscroll-behavior-x: none !important;
+  overscroll-behavior-y: none !important;
+  scroll-behavior: auto !important;
   -webkit-tap-highlight-color: transparent !important;
+}
+
+.overflow-y-auto, .overflow-x-auto, .overflow-auto, main, section, aside, nav, div {
+  overscroll-behavior: none;
+  scroll-behavior: auto;
 }
 
 ::view-transition-old(root) {

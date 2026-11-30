@@ -673,12 +673,16 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
   };
 
   const cards = [
-    {
-      id: 'gallery' as NavTab,
-      title: 'Memories of Kashish',
-      subtitle: 'Memories, candid moments & surprises',
-      icon: Images,
-    },
+    ...(site.features?.gallery !== false && !site.hideDefaultGallery
+      ? [
+          {
+            id: 'gallery' as NavTab,
+            title: 'Memories of Kashish',
+            subtitle: 'Memories, candid moments & surprises',
+            icon: Images,
+          },
+        ]
+      : []),
     ...(site.features?.games !== false
       ? [
           {
@@ -689,24 +693,36 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
           },
         ]
       : []),
-    {
-      id: 'secret-letter' as NavTab,
-      title: 'The Secret Letter',
-      subtitle: 'A secret letter for you',
-      icon: Lock,
-    },
-    {
-      id: 'name-game' as NavTab,
-      title: 'The Name Game',
-      subtitle: 'Meaning of your name',
-      icon: Sparkles,
-    },
-    {
-      id: 'theme' as NavTab,
-      title: 'Theme & Appearance',
-      subtitle: 'Default & Glassmorphism themes ✨',
-      icon: Palette,
-    },
+    ...(site.features?.secretLetter !== false
+      ? [
+          {
+            id: 'secret-letter' as NavTab,
+            title: 'The Secret Letter',
+            subtitle: 'A secret letter for you',
+            icon: Lock,
+          },
+        ]
+      : []),
+    ...(site.features?.nameGame !== false
+      ? [
+          {
+            id: 'name-game' as NavTab,
+            title: 'The Name Game',
+            subtitle: 'Meaning of your name',
+            icon: Sparkles,
+          },
+        ]
+      : []),
+    ...(site.features?.theme !== false
+      ? [
+          {
+            id: 'theme' as NavTab,
+            title: 'Theme & Appearance',
+            subtitle: 'Default & Glassmorphism themes ✨',
+            icon: Palette,
+          },
+        ]
+      : []),
   ];
 
   const showHomeTop = viewMode === 'home' || viewMode === 'full';
@@ -990,12 +1006,14 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
       {/* Dynamic Slot: After Hero Header */}
       <DynamicSlot slotId="home_after_hero" onNavigate={onNavigate} isDarkMode={isDarkMode} />
 
-      <BirthdayCountdownCard
-        name={name}
-        birthday={birthday}
-        isAdminUser={isAdminUser}
-        isActive={isActive}
-      />
+      {site.features?.countdown !== false && (
+        <BirthdayCountdownCard
+          name={name}
+          birthday={birthday}
+          isAdminUser={isAdminUser}
+          isActive={isActive}
+        />
+      )}
 
       {/* Dynamic Slot: Home Before Rooms */}
       <DynamicSlot slotId="home_before_rooms" onNavigate={onNavigate} isDarkMode={isDarkMode} />

@@ -1813,7 +1813,7 @@ const MemoTrackCard = memo(
         }}
         className={
           isCarousel
-            ? 'snap-start group w-[132px] min-w-[132px] max-w-[132px] sm:w-[164px] sm:min-w-[164px] sm:max-w-[164px] shrink-0 rounded-2xl p-2 sm:p-2.5 border transition-transform cursor-pointer flex flex-col justify-between overflow-hidden shadow-xs active:scale-[0.97]'
+            ? 'group w-[132px] min-w-[132px] max-w-[132px] sm:w-[164px] sm:min-w-[164px] sm:max-w-[164px] shrink-0 rounded-2xl p-2 sm:p-2.5 border transition-transform cursor-pointer flex flex-col justify-between overflow-hidden shadow-xs active:scale-[0.97]'
             : 'cv-card-auto group min-w-0 w-full rounded-xl sm:rounded-2xl border p-1.5 sm:p-2.5 transition-transform cursor-pointer flex flex-col overflow-hidden shadow-xs active:scale-[0.97]'
         }
       >
@@ -1914,7 +1914,7 @@ const MemoListenAgainRow = memo(
     onSelect,
     onToggleFavorite,
   }: MemoListenAgainRowProps) => (
-    <div className="-mx-3 px-3 sm:mx-0 sm:px-0 flex items-stretch gap-3 sm:gap-4 overflow-x-auto overflow-y-hidden pb-2 no-scrollbar touch-pan-x snap-x snap-mandatory scroll-pl-3 sm:scroll-pl-0">
+    <div className="-mx-3 px-3 sm:mx-0 sm:px-0 flex items-stretch gap-3 sm:gap-4 overflow-x-auto overflow-y-hidden pb-2 no-scrollbar touch-pan-x">
       {tracks.map((item) => {
         const isCurrent = currentTrackId === item.videoId;
         return (
@@ -6277,47 +6277,9 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
         {keepMelodiesUiMounted && (
           <main
             ref={mainScrollRef}
-            onTouchStart={handleMainTouchStart}
-            onTouchMove={handleMainTouchMove}
-            onTouchEnd={handleMainTouchEnd}
-            onTouchCancel={handleMainTouchEnd}
             style={{ backgroundColor: 'transparent', color: 'var(--ytm-text)' }}
-            className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden overscroll-contain px-3 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-4 sm:pb-6 space-y-6"
+            className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden overscroll-none px-3 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-4 sm:pb-6 space-y-6"
           >
-            {/* Pull-to-Refresh Indicator */}
-            {(pullDistance > 0 || isPullRefreshing) && (
-              <div
-                style={{
-                  height: `${isPullRefreshing ? 48 : Math.max(24, pullDistance)}px`,
-                  transition: isPullingRef.current ? 'none' : 'height 220ms cubic-bezier(0.22, 1, 0.36, 1)',
-                }}
-                className="w-full flex items-center justify-center overflow-hidden select-none pointer-events-none"
-              >
-                <div
-                  style={{
-                    backgroundColor: 'var(--ytm-surface-elevated)',
-                    borderColor: 'var(--ytm-border)',
-                    color: 'var(--ytm-text)',
-                  }}
-                  className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border text-xs font-semibold shadow-sm"
-                >
-                  <RefreshCw
-                    style={{
-                      color: 'var(--ytm-accent)',
-                      transform: isPullRefreshing ? undefined : `rotate(${Math.min(360, pullDistance * 4)}deg)`,
-                    }}
-                    className={`w-3.5 h-3.5 ${isPullRefreshing ? 'animate-spin' : ''}`}
-                  />
-                  <span>
-                    {isPullRefreshing
-                      ? 'Refreshing songs...'
-                      : pullDistance >= 50
-                        ? 'Release to refresh'
-                        : 'Pull down to refresh'}
-                  </span>
-                </div>
-              </div>
-            )}
             {/* ==================== VIEW A: HOME PAGE ==================== */}
             {ytmView !== 'search' && (
               <div className="max-w-6xl mx-auto space-y-6 pb-2">
@@ -6734,7 +6696,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             const target = e.target as HTMLElement | null;
             if (target?.closest('input[type="range"], [data-no-swipe-down]')) return;
             const scrollHost = target?.closest('.overflow-y-auto, [data-vertical-scroll]') as HTMLElement | null;
-            if (scrollHost && scrollHost.scrollTop > 4) return;
+            if (scrollHost) return;
             const t = e.touches[0];
             const now = performance.now();
             nowPlayingSwipeRef.current = {

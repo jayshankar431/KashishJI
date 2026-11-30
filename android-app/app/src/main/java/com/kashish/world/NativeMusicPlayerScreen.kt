@@ -3,7 +3,7 @@ package com.kashish.world
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -200,6 +200,9 @@ object NativeMusicSession {
     val sleepAtEndOfTrack: StateFlow<Boolean> = _sleepAtEndOfTrack.asStateFlow()
 
     private var sleepTimerJob: Job? = null
+    private var relatedQueueJob: Job? = null
+    private val _isUpNextLoading = MutableStateFlow(false)
+    val isUpNextLoading: StateFlow<Boolean> = _isUpNextLoading.asStateFlow()
     @Volatile
     private var sessionAppContext: Context? = null
 
@@ -334,14 +337,12 @@ object NativeMusicSession {
     ) {
         val appCtx = context.applicationContext
         initEq(appCtx)
-        if (sourceList.isNotEmpty()) {
-            val dedup = LinkedHashMap<String, NativeSongItem>()
-            dedup[song.videoId] = song
-            sourceList.forEach { if (!dedup.containsKey(it.videoId)) dedup[it.videoId] = it }
-            _queue.value = dedup.values.toList()
-        } else if (_queue.value.none { it.videoId == song.videoId }) {
-            _queue.value = listOf(song) + _queue.value
+        val initialTail = if (sourceList.isNotEmpty()) {
+            sourceList.filter { it.videoId != song.videoId }
+        } else {
+            _queue.value.filter { it.videoId != song.videoId }
         }
+        _queue.value = listOf(song) + initialTail
 
         NativeMusicPlayerEngine.playTrack(
             context = appCtx,
@@ -352,12 +353,54 @@ object NativeMusicSession {
             startSeconds = 0.0
         )
 
-        // Preload next track in queue & persist to Room recent_tracks off main thread
-        val list = _queue.value
-        val curIdx = list.indexOfFirst { it.videoId == song.videoId }
-        if (curIdx >= 0 && curIdx + 1 < list.size) {
-            val nextSong = list[curIdx + 1]
+        // Preload immediate next candidate while dynamic Up Next radio loads
+        initialTail.firstOrNull()?.let { nextSong ->
             NativeMusicPlayerEngine.preloadTrack(nextSong.videoId, nextSong.title, nextSong.artist)
+        }
+
+        // Dynamically fetch tailored YouTube Music Automix Radio + related songs for Up Next
+        relatedQueueJob?.cancel()
+        relatedQueueJob = sessionScope.launch {
+            _isUpNextLoading.value = true
+            try {
+                val rawRelated = NativeMediaDataService.fetchRelatedUpNextSongsSync(
+                    context = appCtx,
+                    videoId = song.videoId,
+                    title = song.title,
+                    artist = song.artist
+                )
+                val relatedSongs = parseNativeSongsJson(rawRelated)
+                if (relatedSongs.isNotEmpty() &&
+                    NativeMusicPlayerEngine.playbackStateFlow.value.videoId == song.videoId
+                ) {
+                    val merged = LinkedHashMap<String, NativeSongItem>()
+                    merged[song.videoId] = song
+                    // Place tailored related tracks right after the active song
+                    for (rel in relatedSongs) {
+                        if (!merged.containsKey(rel.videoId)) {
+                            merged[rel.videoId] = rel
+                        }
+                    }
+                    // Keep any remaining tracks from the user's current list at the tail
+                    for (item in initialTail) {
+                        if (!merged.containsKey(item.videoId) && merged.size < 36) {
+                            merged[item.videoId] = item
+                        }
+                    }
+                    val updatedQueue = merged.values.toList()
+                    _queue.value = updatedQueue
+                    updatedQueue.getOrNull(1)?.let { firstUpNext ->
+                        NativeMusicPlayerEngine.preloadTrack(
+                            firstUpNext.videoId,
+                            firstUpNext.title,
+                            firstUpNext.artist
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                _isUpNextLoading.value = false
+            }
         }
 
         sessionScope.launch {
@@ -892,7 +935,7 @@ fun NativeMusicPlayerScreen(
                                             }
                                             NativeMusicSession.playSong(context, song, recList)
                                         }
-                                        .clip(RoundedCornerShape(14.dp))
+                                        .padding(bottom = 2.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
@@ -920,14 +963,16 @@ fun NativeMusicPlayerScreen(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 2.dp)
                                     )
                                     Text(
                                         text = song.artist,
                                         color = t.ytmTextMuted,
                                         fontSize = 10.5.sp,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 2.dp)
                                     )
                                 }
                             }
@@ -1018,8 +1063,8 @@ private fun QuickPickSquareTile(
     val t = LocalKashishTheme.current
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
+            .padding(bottom = 2.dp)
     ) {
         Box(
             modifier = Modifier
@@ -1065,14 +1110,16 @@ private fun QuickPickSquareTile(
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp)
         )
         Text(
             text = song.artist,
             color = t.ytmTextMuted,
             fontSize = 10.5.sp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 2.dp)
         )
     }
 }
@@ -1190,11 +1237,11 @@ fun NativeMiniPlayerBar(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             NativeMusicPlayerEngine.stopAndClear(context)
                         } else {
-                            scope.launch { dragOffsetPx.animateTo(0f, spring()) }
+                            scope.launch { dragOffsetPx.animateTo(0f, tween(durationMillis = 120)) }
                         }
                     },
                     onDragCancel = {
-                        scope.launch { dragOffsetPx.animateTo(0f, spring()) }
+                        scope.launch { dragOffsetPx.animateTo(0f, tween(durationMillis = 120)) }
                     }
                 )
             }
@@ -1358,11 +1405,11 @@ fun NativeFullNowPlayingSheet(
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     onDismiss()
                 } else {
-                    sheetScope.launch { sheetDragOffsetPx.animateTo(0f, spring()) }
+                    sheetScope.launch { sheetDragOffsetPx.animateTo(0f, tween(durationMillis = 120)) }
                 }
             },
             onDragCancel = {
-                sheetScope.launch { sheetDragOffsetPx.animateTo(0f, spring()) }
+                sheetScope.launch { sheetDragOffsetPx.animateTo(0f, tween(durationMillis = 120)) }
             }
         )
     }

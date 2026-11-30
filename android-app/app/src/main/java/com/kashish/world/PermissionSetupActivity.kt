@@ -97,6 +97,7 @@ class PermissionSetupActivity : AppCompatActivity() {
         val scroll = ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#12071A"))
             isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
 
         val root = LinearLayout(this).apply {

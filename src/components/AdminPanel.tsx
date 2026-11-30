@@ -102,6 +102,7 @@ import {
   MessageSquare,
   Star,
   Mail,
+  ShieldAlert,
 } from 'lucide-react';
 
 interface AdminPanelProps {
@@ -384,6 +385,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   });
   const [copiedNumber, setCopiedNumber] = useState<string | null>(null);
   const [syncingContacts, setSyncingContacts] = useState<boolean>(false);
+  const [contactsPermissionDenied, setContactsPermissionDenied] = useState<boolean>(false);
+  const [contactsRetryKey, setContactsRetryKey] = useState<number>(0);
   const [userFilter, setUserFilter] = useState<'all' | 'pending' | 'approved' | 'rejected'>('all');
   const [userSearch, setUserSearch] = useState<string>('');
   const [dataLoading, setDataLoading] = useState<boolean>(true);
@@ -621,6 +624,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
   // Section 10: App Control State
   const [featGames, setFeatGames] = useState<boolean>(site.features?.games !== false);
+  const [featGallery, setFeatGallery] = useState<boolean>(
+    site.features?.gallery !== false && !site.hideDefaultGallery
+  );
+  const [featSecretLetter, setFeatSecretLetter] = useState<boolean>(site.features?.secretLetter !== false);
+  const [featNameGame, setFeatNameGame] = useState<boolean>(site.features?.nameGame !== false);
+  const [featTheme, setFeatTheme] = useState<boolean>(site.features?.theme !== false);
+  const [featMusic, setFeatMusic] = useState<boolean>(site.features?.music !== false);
+  const [featCountdown, setFeatCountdown] = useState<boolean>(site.features?.countdown !== false);
   const [featGalleryUpload, setFeatGalleryUpload] = useState<boolean>(site.features?.galleryUpload !== false);
   const [featHug, setFeatHug] = useState<boolean>(site.features?.hug !== false);
   const [featCall, setFeatCall] = useState<boolean>(site.features?.call !== false);
@@ -728,6 +739,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     if (site.nameMeanings?.length) setEditNameMeanings(site.nameMeanings);
     if (site.compliments?.length) setEditCompliments(site.compliments);
     setFeatGames(site.features?.games !== false);
+    setFeatGallery(site.features?.gallery !== false && !site.hideDefaultGallery);
+    setFeatSecretLetter(site.features?.secretLetter !== false);
+    setFeatNameGame(site.features?.nameGame !== false);
+    setFeatTheme(site.features?.theme !== false);
+    setFeatMusic(site.features?.music !== false);
+    setFeatCountdown(site.features?.countdown !== false);
     setFeatGalleryUpload(site.features?.galleryUpload !== false);
     setFeatHug(site.features?.hug !== false);
     setFeatCall(site.features?.call !== false);
@@ -893,25 +910,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       }
     );
 
-    const unsubContacts = onSnapshot(
-      query(collection(db, 'contacts'), limit(500)),
-      (snap) => {
-        const list: any[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
-        setContactsList(list);
-      },
-      (err) => {
-        console.error('[AdminPanel] contacts sync error:', err?.message || err);
-        if (err?.code === 'permission-denied') {
-          setErrorText(
-            'Contacts sync permission denied: verify your admin email or deploy firestore.rules to Firebase.'
-          );
-        } else {
-          setErrorText(`Contacts sync error: ${err.message}`);
-        }
-      }
-    );
-
     const unsubDeviceStatus = onSnapshot(
       doc(db, 'settings', 'device_status'),
       (snap) => {
@@ -995,12 +993,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       unsubNotifs();
       unsubOverlays();
       unsubUsers();
-      unsubContacts();
       unsubDeviceStatus();
       unsubContentDoc();
       unsubSettingsConfig();
     };
   }, [isOpen, isAdminAuthenticated, emailVerifiedState, authRefreshKey]);
+
+  // Lazily subscribe to the private `contacts` vault only when the Contacts tab is active
+  // and handle missing/undeployed Firestore rules gracefully without noisy console errors.
+  useEffect(() => {
+    if (!isOpen || !isAdminAuthenticated || !emailVerifiedState || activeSection !== 'contacts') {
+      return;
+    }
+    const unsubContacts = onSnapshot(
+      query(collection(db, 'contacts'), limit(500)),
+      (snap) => {
+        const list: any[] = [];
+        snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+        setContactsList(list);
+        setContactsPermissionDenied(false);
+      },
+      (err) => {
+        if (err?.code === 'permission-denied') {
+          setContactsPermissionDenied(true);
+          console.warn(
+            '[AdminPanel] contacts collection requires deploying match /contacts/{contactId} in Firebase Firestore Rules.'
+          );
+        } else {
+          setErrorText(`Contacts sync error: ${err.message}`);
+        }
+      }
+    );
+    return () => unsubContacts();
+  }, [isOpen, isAdminAuthenticated, emailVerifiedState, activeSection, authRefreshKey, contactsRetryKey]);
 
   const isUserAdminAccount = (u: any) =>
     String(u?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase();
@@ -1690,6 +1715,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
     try {
       await addDoc(collection(db, 'notifications'), payload);
+      postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_notification' });
       setNotifTitle('');
       setNotifMessage('');
       setNotifImage('');
@@ -1769,6 +1795,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
     try {
       await addDoc(collection(db, 'overlays'), payload);
+      postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_overlay' });
       notifyStatus(
         scheduledMs && scheduledMs > now
           ? `Overlay scheduled for ${targetMeta.targetUserName}.`
@@ -1804,11 +1831,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     const payload = {
       features: {
         games: featGames,
+        gallery: featGallery,
+        secretLetter: featSecretLetter,
+        nameGame: featNameGame,
+        theme: featTheme,
+        music: featMusic,
+        countdown: featCountdown,
         galleryUpload: featGalleryUpload,
         hug: featHug,
         call: featCall,
         voiceNote: featVoiceNote,
       },
+      hideDefaultGallery: !featGallery,
       entryPassword: lockPasswordInput.trim(),
       callPhoneNumber: callNumberInput.trim() || '9817905531',
       maintenanceMode: maintMode,
@@ -1818,7 +1852,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       forceLock: forceLockMode,
       apkUpdateRequired: apkUpdateReq,
       apkAutoUpdateOnPush: apkAutoPush,
-      apkLatestVersion: apkLatestVer.trim() || '3.0.0',
+      apkLatestVersion: apkLatestVer.trim() || liveCiApkMeta?.version || '3.2.0',
       apkDownloadUrl:
         apkUrlInput.trim() ||
         'https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk',
@@ -1828,8 +1862,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       updatedAt: Date.now(),
     };
     try {
+      postToAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'app_control', config: payload });
       await setDoc(doc(db, 'settings', 'config'), payload, { merge: true });
-      postToAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'app_control' });
+      postToAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'app_control', config: payload });
       notifyStatus('App Control, Maintenance & APK Update settings saved live!');
     } catch (err: any) {
       notifyStatus(`App Control error: ${err?.message || 'Permission denied'}`, true);
@@ -1837,7 +1872,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   };
 
   const handleForcePushApkUpdateAndNotify = async () => {
-    const targetVer = apkLatestVer.trim() || liveCiApkMeta?.version || '3.0.0';
+    const targetVer = apkLatestVer.trim() || liveCiApkMeta?.version || '3.2.0';
     const targetUrl =
       apkUrlInput.trim() ||
       liveCiApkMeta?.apkUrl ||
@@ -1851,21 +1886,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     setApkLatestVer(targetVer);
     setApkUrlInput(targetUrl);
 
+    const updateConfigPayload = {
+      apkUpdateRequired: true,
+      apkAutoUpdateOnPush: apkAutoPush,
+      apkLatestVersion: targetVer,
+      apkDownloadUrl: targetUrl,
+      apkUpdateTitle: targetTitle,
+      apkUpdateNotes: targetNotes,
+      apkApplyToWeb: apkApplyWeb,
+      updatedAt: Date.now(),
+    };
+
     try {
-      await setDoc(
-        doc(db, 'settings', 'config'),
-        {
-          apkUpdateRequired: true,
-          apkAutoUpdateOnPush: apkAutoPush,
-          apkLatestVersion: targetVer,
-          apkDownloadUrl: targetUrl,
-          apkUpdateTitle: targetTitle,
-          apkUpdateNotes: targetNotes,
-          apkApplyToWeb: apkApplyWeb,
-          updatedAt: Date.now(),
-        },
-        { merge: true }
-      );
+      postToAndroidBridge('SYNC_NATIVE_CONFIG', {
+        reason: 'apk_force_update',
+        config: updateConfigPayload,
+      });
+
+      await setDoc(doc(db, 'settings', 'config'), updateConfigPayload, { merge: true });
 
       await addDoc(collection(db, 'notifications'), {
         title: targetTitle,
@@ -1885,7 +1923,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         seen: false,
       });
 
-      postToAndroidBridge('SYNC_NATIVE_CONFIG', { reason: 'apk_force_update' });
+      postToAndroidBridge('SYNC_NATIVE_CONFIG', {
+        reason: 'apk_force_update',
+        config: updateConfigPayload,
+      });
+      postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'apk_force_update' });
       notifyStatus(`Mandatory APK Update v${targetVer} activated & push alert sent to her phone!`);
     } catch (err: any) {
       notifyStatus(`Update push error: ${err.message}`, true);
@@ -1914,8 +1956,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         collections: {},
       };
       for (const colName of collectionsToBackup) {
-        const snap = await getDocs(collection(db, colName));
-        backup.collections[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        try {
+          const snap = await getDocs(collection(db, colName));
+          backup.collections[colName] = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        } catch {
+          backup.collections[colName] = [];
+        }
       }
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -5890,11 +5936,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               </div>
 
               <div className={`p-3.5 rounded-[14px] border ${borderCol} ${bgSubtle} space-y-3.5`}>
-                <div className="font-bold text-[12px]">Toggle App Features On / Off Remotely</div>
+                <div className="font-bold text-[12px]">Toggle App Sections & Features On / Off Remotely</div>
                 <div className="admin-feature-grid">
                   {[
                     { label: 'Games Section', val: featGames, set: setFeatGames },
-                    { label: 'Gallery Upload', val: featGalleryUpload, set: setFeatGalleryUpload },
+                    { label: 'Gallery / Memories Room', val: featGallery, set: setFeatGallery },
+                    { label: 'Secret Letter Room', val: featSecretLetter, set: setFeatSecretLetter },
+                    { label: 'The Name Game Room', val: featNameGame, set: setFeatNameGame },
+                    { label: 'Theme & Appearance Room', val: featTheme, set: setFeatTheme },
+                    { label: 'Music / Melodies Tab', val: featMusic, set: setFeatMusic },
+                    { label: 'Birthday Countdown Card', val: featCountdown, set: setFeatCountdown },
+                    { label: 'Gallery / Send Pic Upload', val: featGalleryUpload, set: setFeatGalleryUpload },
                     { label: 'Send Hug Button', val: featHug, set: setFeatHug },
                     { label: 'Direct Call Button', val: featCall, set: setFeatCall },
                     { label: 'Voice Note Button', val: featVoiceNote, set: setFeatVoiceNote },
@@ -6396,6 +6448,57 @@ service cloud.firestore {
                     </button>
                   )}
                 </div>
+
+              {/* Permission Denied Inline Notice (when Firestore rules for `contacts` are not yet published) */}
+              {contactsPermissionDenied && (
+                <div className="p-3.5 rounded-[14px] border border-amber-500/40 bg-amber-500/10 space-y-2.5">
+                  <div className="text-[12px] font-bold text-[var(--admin-text)] flex items-center gap-1.5">
+                    <ShieldAlert className="w-4 h-4 shrink-0 text-amber-500" />
+                    Firestore Rules Update Needed for <code>contacts</code> Collection
+                  </div>
+                  <p className={`text-[11px] ${textMuted}`}>
+                    Your live Firebase project (<b>{firebaseConfig.projectId}</b>) denied reading <code>contacts</code> because the <code>match /contacts/&#123;contactId&#125;</code> rule from <code>firestore.rules</code> hasn&apos;t been published in Firebase Console yet. Paste the updated rules into <b>Firebase Console → Firestore Database → Rules → Publish</b>, then tap Retry.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const snippet = `match /contacts/{contactId} {\n  allow read: if isAdmin();\n  allow create, update: if isAdmin() || isSignedIn();\n  allow delete: if isAdmin();\n}`;
+                        try {
+                          await navigator.clipboard.writeText(snippet);
+                          notifyStatus('Copied contacts Firestore rule! Paste it in Firebase Console → Firestore → Rules.');
+                        } catch {
+                          notifyStatus('Open Settings tab to view and copy the full firestore.rules block.');
+                        }
+                      }}
+                      className={btnPrimary}
+                    >
+                      Copy Contacts Rule
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActiveSection('settings')}
+                      className={btnSecondary}
+                    >
+                      Open Full Rules (Settings)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await auth.currentUser?.getIdToken(true);
+                        } catch {}
+                        setContactsPermissionDenied(false);
+                        setContactsRetryKey((k) => k + 1);
+                      }}
+                      className={btnSecondary}
+                    >
+                      <RefreshCw className="w-3 h-3 inline mr-1" />
+                      Retry Contacts Sync
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Information / Sync Status Info Box */}
               <div className={`p-3 rounded-[14px] border ${borderCol} ${bgSubtle} flex flex-wrap items-center justify-between gap-2`}>

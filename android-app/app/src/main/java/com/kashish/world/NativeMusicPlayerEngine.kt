@@ -1003,72 +1003,59 @@ object NativeMusicPlayerEngine {
             }
         }
 
-        // Tier 1: Race Official JioSaavn Direct API in parallel with InnerTube clients!
-        // - If InnerTube returns a direct YouTube audio stream fast, use it for exact video match.
-        // - If InnerTube returns LOGIN_REQUIRED / 400 / 403 (common on mobile/cloud networks),
-        //   Official JioSaavn Direct API is already done in ~400ms with a verified 160kbps audio/mp4 stream!
-        val ytWinner = AtomicReference<CachedStream?>(null)
-        val saavnWinner = AtomicReference<CachedStream?>(null)
-        val ytRemaining = AtomicInteger(allClients.size)
-        val ytDoneLatch = CountDownLatch(1)
-        val saavnDoneLatch = CountDownLatch(1)
-        val visitorData = fetchYouTubeVisitorData()
+        // Tier 1: Zero-Delay First-Winner Race between Official JioSaavn Direct API (~300ms) and InnerTube clients!
+        // Whichever resolves a valid direct audio stream first wins immediately without waiting for the slower tier.
+        val firstWinner = AtomicReference<CachedStream?>(null)
+        val totalWorkers = AtomicInteger(allClients.size + 1)
+        val firstWinnerLatch = CountDownLatch(1)
+
+        // Start Official JioSaavn Direct API immediately (0ms wait — never blocked by visitorData)
+        playExecutor.execute {
+            try {
+                val res = querySaavnDirectStream(clean, effectiveTitle, effectiveArtist)
+                if (fastResultValid(res) && firstWinner.compareAndSet(null, res)) {
+                    firstWinnerLatch.countDown()
+                }
+            } finally {
+                if (totalWorkers.decrementAndGet() == 0) {
+                    firstWinnerLatch.countDown()
+                }
+            }
+        }
+
+        // Start InnerTube clients in parallel (refresh visitorData asynchronously in background if expired)
+        val fastVisitorData = cachedVisitorData
+        if (fastVisitorData.isBlank() || System.currentTimeMillis() >= cachedVisitorDataExpiresAtMs) {
+            playExecutor.execute {
+                try { fetchYouTubeVisitorData() } catch (_: Exception) {}
+            }
+        }
 
         for (idx in allClients.indices) {
             val (clientName, clientVersion, ua) = allClients[idx]
             playExecutor.execute {
                 try {
-                    val res = queryInnerTubePlayer(clean, clientName, clientVersion, ua, visitorData)
-                    if (fastResultValid(res) && ytWinner.compareAndSet(null, res)) {
+                    val res = queryInnerTubePlayer(clean, clientName, clientVersion, ua, fastVisitorData)
+                    if (fastResultValid(res) && firstWinner.compareAndSet(null, res)) {
                         lastWinningClientIndex = idx
-                        ytDoneLatch.countDown()
+                        firstWinnerLatch.countDown()
                     }
                 } finally {
-                    if (ytRemaining.decrementAndGet() == 0) {
-                        ytDoneLatch.countDown()
+                    if (totalWorkers.decrementAndGet() == 0) {
+                        firstWinnerLatch.countDown()
                     }
                 }
             }
         }
 
-        playExecutor.execute {
-            try {
-                val res = querySaavnDirectStream(clean, effectiveTitle, effectiveArtist)
-                if (fastResultValid(res)) {
-                    saavnWinner.compareAndSet(null, res)
-                }
-            } finally {
-                saavnDoneLatch.countDown()
-            }
-        }
-
-        // Wait up to 2.2s for InnerTube to return an exact YouTube stream (most InnerTube failures return in <400ms)
         try {
-            ytDoneLatch.await(2_200L, TimeUnit.MILLISECONDS)
+            firstWinnerLatch.await(4_500L, TimeUnit.MILLISECONDS)
         } catch (_: InterruptedException) {}
 
-        val directYt = ytWinner.get()
-        if (fastResultValid(directYt)) {
-            streamCache[clean] = directYt!!
-            return directYt
-        }
-
-        // InnerTube failed or timed out — wait briefly for the already-in-flight Official JioSaavn Direct API result!
-        try {
-            saavnDoneLatch.await(5_000L, TimeUnit.MILLISECONDS)
-        } catch (_: InterruptedException) {}
-
-        val directSaavn = saavnWinner.get()
-        if (fastResultValid(directSaavn)) {
-            streamCache[clean] = directSaavn!!
-            return directSaavn
-        }
-
-        // Check if InnerTube finished while waiting on JioSaavn
-        val lateYt = ytWinner.get()
-        if (fastResultValid(lateYt)) {
-            streamCache[clean] = lateYt!!
-            return lateYt
+        val winner = firstWinner.get()
+        if (fastResultValid(winner)) {
+            streamCache[clean] = winner!!
+            return winner
         }
 
         return null
@@ -1484,15 +1471,15 @@ object NativeMusicPlayerEngine {
                     val url160 = decryptedBase.replace("_96.mp4", "_160.mp4")
                     val url320 = decryptedBase.replace("_96.mp4", "_320.mp4")
                     when {
-                        url160 != decryptedBase && isStreamUrlReachable(url160) -> {
-                            finalUrl = url160
-                            finalBitrate = 160_000
-                        }
-                        bestIs320 && url320 != decryptedBase && isStreamUrlReachable(url320) -> {
+                        bestIs320 && url320 != decryptedBase -> {
                             finalUrl = url320
                             finalBitrate = 320_000
                         }
-                        isStreamUrlReachable(decryptedBase) -> {
+                        url160 != decryptedBase -> {
+                            finalUrl = url160
+                            finalBitrate = 160_000
+                        }
+                        else -> {
                             finalUrl = decryptedBase
                             finalBitrate = 96_000
                         }

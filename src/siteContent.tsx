@@ -39,6 +39,12 @@ export interface PopupTemplate {
 
 export interface AppFeaturesConfig {
   games: boolean;
+  gallery: boolean;
+  secretLetter: boolean;
+  nameGame: boolean;
+  theme: boolean;
+  music: boolean;
+  countdown: boolean;
   galleryUpload: boolean;
   hug: boolean;
   call: boolean;
@@ -198,6 +204,12 @@ export const SITE_DEFAULTS: SiteContent = {
   cloudinaryGalleryFolder: 'kashish-memories',
   features: {
     games: true,
+    gallery: true,
+    secretLetter: true,
+    nameGame: true,
+    theme: true,
+    music: true,
+    countdown: true,
     galleryUpload: true,
     hug: true,
     call: true,
@@ -210,7 +222,7 @@ export const SITE_DEFAULTS: SiteContent = {
   forceLock: false,
   apkUpdateRequired: false,
   apkAutoUpdateOnPush: true,
-  apkLatestVersion: '2.4.0',
+  apkLatestVersion: '3.2.0',
   apkDownloadUrl: 'https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk',
   apkUpdateTitle: 'New Update Available for Kashishhh 💖',
   apkUpdateNotes: 'A new version of your special app is ready! Please download & install the update below to continue.',

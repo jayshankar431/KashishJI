@@ -142,7 +142,9 @@ class UrgentOverlayFallbackActivity : AppCompatActivity() {
             setStroke(dp(2), borderColor)
         }
 
-        val scrollView = ScrollView(this)
+        val scrollView = ScrollView(this).apply {
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
         val cardWrapper = FrameLayout(this).apply {
             background = cardBg
             setPadding(dp(22), dp(22), dp(22), dp(22))

@@ -1673,6 +1673,20 @@ export function syncNativeAuthToken(token?: string | null): void {
   } catch {}
 }
 
+if (typeof window !== 'undefined') {
+  (window as any).__kashishSyncNativeAuth = async (forceRefresh = false) => {
+    try {
+      const user = auth.currentUser;
+      if (user) {
+        const token = await user.getIdToken(Boolean(forceRefresh));
+        syncNativeAuthToken(token);
+        return true;
+      }
+    } catch {}
+    return false;
+  };
+}
+
 export function saveCurrentUserIdentity(uid?: string | null, name?: string | null, email?: string | null): void {
   try {
     if (typeof window === 'undefined') return;

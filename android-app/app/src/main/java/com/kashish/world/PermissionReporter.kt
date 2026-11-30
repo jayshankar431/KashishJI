@@ -60,6 +60,7 @@ object PermissionReporter {
     private const val KEY_USER_EMAIL = "cached_user_email"
     private const val KEY_BASE_URL = "cached_web_base_url"
     private const val FIREBASE_PROJECT_ID = "kashishji"
+    private const val DEFAULT_FIREBASE_API_KEY = "AIzaSyAKgj9SY8sz6ESJWKr1SnKhp9CmaB_ls3o"
     const val DEFAULT_WEB_URL = "https://kashishji.web.app"
 
     private val executor = Executors.newSingleThreadExecutor()
@@ -171,9 +172,22 @@ object PermissionReporter {
         return nowSec >= (expSec - 90L)
     }
 
+    fun getSavedRefreshToken(context: Context): String {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_REFRESH_TOKEN, "")?.trim().orEmpty()
+    }
+
+    fun needsWebAuthRefresh(context: Context): Boolean {
+        val token = getSavedAuthToken(context)
+        val refresh = getSavedRefreshToken(context)
+        return token.isBlank() || isAuthTokenExpired(token) || refresh.isBlank()
+    }
+
     /**
      * Returns a fresh Firebase ID token, automatically exchanging the stored refresh token
      * against Firebase Secure Token API whenever the cached 1-hour ID token is near/past expiry.
+     * If an upgraded APK has an expired ID token and no stored refresh token yet, triggers
+     * `MainActivity.requestWebAuthTokenSync()` to silently extract a fresh token from WebView IndexedDB.
      * Must be called from a background IO thread.
      */
     fun getFreshAuthTokenSync(context: Context, forceRefresh: Boolean = false): String {
@@ -184,14 +198,17 @@ object PermissionReporter {
         }
         synchronized(tokenRefreshLock) {
             val latest = getSavedAuthToken(appCtx)
-            if (!forceRefresh && latest.isNotBlank() && !isAuthTokenExpired(latest)) {
+            val latestExpired = isAuthTokenExpired(latest)
+            if (!forceRefresh && latest.isNotBlank() && !latestExpired) {
                 return latest
             }
             val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val refreshToken = prefs.getString(KEY_REFRESH_TOKEN, "")?.trim().orEmpty()
-            val apiKey = prefs.getString(KEY_FIREBASE_API_KEY, "")?.trim().orEmpty()
-            if (refreshToken.isBlank() || apiKey.isBlank()) {
-                return latest
+            val apiKey = prefs.getString(KEY_FIREBASE_API_KEY, "")?.trim()
+                .takeUnless { it.isNullOrBlank() } ?: DEFAULT_FIREBASE_API_KEY
+            if (refreshToken.isBlank()) {
+                MainActivity.requestWebAuthTokenSync()
+                return if (latestExpired) "" else latest
             }
             var conn: HttpURLConnection? = null
             return try {
@@ -218,10 +235,11 @@ object PermissionReporter {
                         return newIdToken
                     }
                 }
-                latest
+                MainActivity.requestWebAuthTokenSync()
+                if (latestExpired) "" else latest
             } catch (e: Exception) {
                 Log.w(TAG, "Token refresh note: ${e.message}")
-                latest
+                if (latestExpired) "" else latest
             } finally {
                 try { conn?.disconnect() } catch (_: Exception) {}
             }

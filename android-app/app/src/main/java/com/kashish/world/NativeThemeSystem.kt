@@ -1,10 +1,11 @@
 package com.kashish.world
 
 import android.content.Context
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalOverscrollConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -380,10 +381,7 @@ fun Modifier.kashishTouchClickable(
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (isPressed && enabled) pressedScale else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessHigh
-        ),
+        animationSpec = tween(durationMillis = 70),
         label = "touch_press_scale"
     )
     this
@@ -399,6 +397,7 @@ fun Modifier.kashishTouchClickable(
         )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun KashishTheme(
     themeId: String,
@@ -433,7 +432,10 @@ fun KashishTheme(
         }
     }
 
-    CompositionLocalProvider(LocalKashishTheme provides palette) {
+    CompositionLocalProvider(
+        LocalKashishTheme provides palette,
+        LocalOverscrollConfiguration provides null
+    ) {
         MaterialTheme(
             colorScheme = m3Scheme,
             typography = KashishTypography,

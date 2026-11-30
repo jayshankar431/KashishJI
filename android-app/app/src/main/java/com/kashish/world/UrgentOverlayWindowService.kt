@@ -285,6 +285,7 @@ class UrgentOverlayWindowService : Service() {
 
             val scrollView = ScrollView(appCtx).apply {
                 isFillViewport = false
+                overScrollMode = View.OVER_SCROLL_NEVER
             }
 
             val cardWrapper = FrameLayout(appCtx).apply {

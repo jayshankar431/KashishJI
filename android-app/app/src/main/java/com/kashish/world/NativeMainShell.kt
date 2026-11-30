@@ -150,8 +150,32 @@ fun NativeMainShell(
         }
     }
 
+    // If Admin Panel hides the currently active section/tab, smoothly redirect to Home
+    LaunchedEffect(
+        activeTab,
+        site.features.music,
+        site.features.games,
+        site.features.gallery,
+        site.features.secretLetter,
+        site.features.nameGame,
+        site.features.theme
+    ) {
+        val disabled = when (activeTab) {
+            "music" -> !site.features.music
+            "games" -> !site.features.games
+            "gallery" -> !site.features.gallery
+            "secret-letter" -> !site.features.secretLetter
+            "name-game" -> !site.features.nameGame
+            "theme" -> !site.features.theme
+            else -> false
+        }
+        if (disabled) {
+            onSelectTab("home")
+        }
+    }
+
     val isSubRoom = activeTab in SUB_ROOM_TABS || activeTab.startsWith("custom_tab_")
-    val bottomContentInsetDp = if (hasActiveTrack) 144 else 76
+    val bottomContentInsetDp = if (hasActiveTrack) 160 else 92
 
     // Priority back stack for nested native sheets & modals
     BackHandler(
@@ -321,6 +345,7 @@ fun NativeMainShell(
 
                         NativeBottomNavBar(
                             activeTab = activeTab,
+                            showMusicTab = site.features.music,
                             onSelectTab = { target ->
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onSelectTab(target)
@@ -531,6 +556,7 @@ private fun NativeTopNavbar(
 @Composable
 private fun NativeBottomNavBar(
     activeTab: String,
+    showMusicTab: Boolean = true,
     onSelectTab: (String) -> Unit
 ) {
     val t = LocalKashishTheme.current
@@ -551,17 +577,19 @@ private fun NativeBottomNavBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp)
-                .padding(horizontal = 24.dp),
+                .height(64.dp)
+                .padding(horizontal = 24.dp, top = 4.dp, bottom = 10.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            BottomNavPillButton(
-                icon = Icons.Rounded.MusicNote,
-                contentDescription = "Melodies",
-                selected = activeTab == "music",
-                onClick = { onSelectTab("music") }
-            )
+            if (showMusicTab) {
+                BottomNavPillButton(
+                    icon = Icons.Rounded.MusicNote,
+                    contentDescription = "Melodies",
+                    selected = activeTab == "music",
+                    onClick = { onSelectTab("music") }
+                )
+            }
             BottomNavPillButton(
                 icon = Icons.Rounded.Home,
                 contentDescription = "Home",
@@ -588,8 +616,8 @@ private fun BottomNavPillButton(
     val t = LocalKashishTheme.current
     Box(
         modifier = Modifier
-            .width(64.dp)
-            .height(36.dp)
+            .width(72.dp)
+            .height(42.dp)
             .kashishTouchClickable(pressedScale = 0.92f, onClick = onClick)
             .clip(RoundedCornerShape(999.dp))
             .background(if (selected) t.ytmAccentSoft else Color.Transparent),
@@ -599,7 +627,7 @@ private fun BottomNavPillButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (selected) t.accent else t.textSoft.copy(alpha = 0.72f),
-            modifier = Modifier.size(23.dp)
+            modifier = Modifier.size(24.dp)
         )
     }
 }
