@@ -1988,7 +1988,9 @@ fun NativeMiniPlayerBar(
             .graphicsLayer {
                 val y = dragOffsetPx.value.coerceAtLeast(0f)
                 translationY = y
-                alpha = (1f - (y / maxSlidePx) * 0.72f).coerceIn(0.25f, 1f)
+                val dragProgress = (y / maxSlidePx).coerceIn(0f, 1f)
+                val easedFadeProgress = FastOutSlowInEasing.transform(dragProgress)
+                alpha = (1f - easedFadeProgress * 0.72f).coerceIn(0.25f, 1f)
             }
             .clip(RoundedCornerShape(18.dp))
             .background(t.ytmSheetBg)
@@ -2012,11 +2014,21 @@ fun NativeMiniPlayerBar(
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                             NativeMusicPlayerEngine.stopAndClear(context)
                         } else {
-                            scope.launch { dragOffsetPx.animateTo(0f, tween(durationMillis = 120)) }
+                            scope.launch {
+                                dragOffsetPx.animateTo(
+                                    0f,
+                                    spring(dampingRatio = 0.9f, stiffness = 500f)
+                                )
+                            }
                         }
                     },
                     onDragCancel = {
-                        scope.launch { dragOffsetPx.animateTo(0f, tween(durationMillis = 120)) }
+                        scope.launch {
+                                dragOffsetPx.animateTo(
+                                    0f,
+                                    spring(dampingRatio = 0.9f, stiffness = 500f)
+                                )
+                            }
                     }
                 )
             }
@@ -2196,7 +2208,7 @@ fun NativeFullNowPlayingSheet(
         sheetScope.launch {
             sheetDragOffsetPx.animateTo(
                 targetValue = sheetMaxDragPx * 1.4f,
-                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                animationSpec = spring(dampingRatio = 0.92f, stiffness = 360f)
             )
             onDismiss()
         }
