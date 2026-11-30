@@ -321,7 +321,7 @@ fun NativeHomeScreen(
                                         justHugged = true
                                         Toast.makeText(
                                             context,
-                                            "Warmest hug sent to ${site.name} 💖",
+                                            "Warmest hug sent to Jay! 💖",
                                             Toast.LENGTH_SHORT
                                         ).show()
                                         scope.launch {

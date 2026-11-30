@@ -2,6 +2,7 @@ package com.kashish.world
 
 import android.content.Context
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -40,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -100,6 +102,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
@@ -112,6 +117,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -837,7 +843,7 @@ fun NativeMusicPlayerScreen(
                         .border(1.dp, t.ytmBorder, CircleShape)
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenLibrary()
+                            showLibraryInPlayer = true
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -1830,7 +1836,7 @@ private fun QuickPickSquareTile(
     val t = LocalKashishTheme.current
     Column(
         modifier = modifier
-            .clickable(onClick = onClick)
+            .kashishLiquidPress(pressedScale = 0.94f, onClick = onClick)
             .padding(bottom = 2.dp)
     ) {
         Box(
@@ -1912,7 +1918,7 @@ private fun SongListRowCard(
                 if (isActive) t.ytmAccent else t.ytmBorder,
                 RoundedCornerShape(16.dp)
             )
-            .clickable(onClick = onPlay)
+            .kashishLiquidPress(pressedScale = 0.94f, onClick = onPlay)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -2140,6 +2146,7 @@ fun NativeFullNowPlayingSheet(
     var activeBottomTab by remember { mutableStateOf("player") } // "player" | "upnext"
     var showArtworkLyrics by remember(playback.videoId) { mutableStateOf(false) }
     var showSearchInPlayer by remember { mutableStateOf(false) }
+    var showLibraryInPlayer by remember { mutableStateOf(false) }
     var selectedArtistForProfile by remember { mutableStateOf<String?>(null) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var lyricsText by remember(playback.videoId) { mutableStateOf<String?>(null) }
@@ -2246,6 +2253,15 @@ fun NativeFullNowPlayingSheet(
         onDismissRequest = { dismissAnimated() },
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)
     ) {
+        BackHandler(enabled = true) {
+            when {
+                showLibraryInPlayer -> showLibraryInPlayer = false
+                showSearchInPlayer -> showSearchInPlayer = false
+                selectedArtistForProfile != null -> selectedArtistForProfile = null
+                activeBottomTab == "upnext" -> activeBottomTab = "player"
+                else -> dismissAnimated()
+            }
+        }
         val baseModifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -2780,8 +2796,44 @@ fun NativeFullNowPlayingSheet(
                         fontSize = 11.5.sp
                     )
                 }
+                val upNextListState = rememberLazyListState()
+                val upNextNestedScroll = remember(upNextListState) {
+                    object : NestedScrollConnection {
+                        override fun onPostScroll(
+                            consumed: Offset,
+                            available: Offset,
+                            source: NestedScrollSource
+                        ): Offset {
+                            if (source == NestedScrollSource.Drag &&
+                                available.y > 26f &&
+                                upNextListState.firstVisibleItemIndex == 0 &&
+                                upNextListState.firstVisibleItemScrollOffset == 0
+                            ) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeBottomTab = "player"
+                                return available
+                            }
+                            return Offset.Zero
+                        }
+
+                        override suspend fun onPreFling(available: Velocity): Velocity {
+                            if (available.y > 600f &&
+                                upNextListState.firstVisibleItemIndex == 0 &&
+                                upNextListState.firstVisibleItemScrollOffset == 0
+                            ) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                activeBottomTab = "player"
+                                return available
+                            }
+                            return Velocity.Zero
+                        }
+                    }
+                }
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
+                    state = upNextListState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .nestedScroll(upNextNestedScroll),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(queue, key = { "q_${it.videoId}" }) { item ->
@@ -2904,7 +2956,7 @@ fun NativeFullNowPlayingSheet(
                         .clip(RoundedCornerShape(999.dp))
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenLibrary()
+                            showLibraryInPlayer = true
                         }
                         .padding(vertical = 9.dp),
                     horizontalArrangement = Arrangement.Center,
@@ -2940,6 +2992,13 @@ fun NativeFullNowPlayingSheet(
             },
             onExpandMiniPlayer = { showSearchInPlayer = false },
             onToggleFavorite = { song -> NativeMusicSession.toggleFavorite(context, song) }
+        )
+    }
+
+    if (showLibraryInPlayer) {
+        NativeMusicLibrarySheet(
+            onDismiss = { showLibraryInPlayer = false },
+            onOpenNowPlaying = { showLibraryInPlayer = false }
         )
     }
 

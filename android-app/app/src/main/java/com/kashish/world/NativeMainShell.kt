@@ -285,10 +285,10 @@ fun NativeMainShell(
                     AnimatedContent(
                         targetState = activeTab,
                         transitionSpec = {
-                            (fadeIn(tween(190)) + scaleIn(
-                                initialScale = 0.975f,
-                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 440f)
-                            )) togetherWith fadeOut(tween(110))
+                            (fadeIn(tween(300)) + scaleIn(
+                                initialScale = 0.94f,
+                                animationSpec = spring(dampingRatio = 0.65f, stiffness = 350f)
+                            )) togetherWith fadeOut(tween(150))
                         },
                         label = "native_tab_liquid"
                     ) { tab ->
@@ -695,15 +695,15 @@ private fun BottomNavPillButton(
         label = "nav_pill_bg"
     )
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.08f else 1f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
+        targetValue = if (selected) 1.10f else 1.0f,
+        animationSpec = spring(dampingRatio = 0.65f, stiffness = 350f),
         label = "nav_icon_scale"
     )
     Box(
         modifier = Modifier
             .width(72.dp)
             .height(42.dp)
-            .kashishTouchClickable(pressedScale = 0.92f, onClick = onClick)
+            .kashishTouchClickable(pressedScale = 0.94f, onClick = onClick)
             .clip(RoundedCornerShape(999.dp))
             .background(pillBg),
         contentAlignment = Alignment.Center

@@ -46,7 +46,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.abs
 
@@ -561,16 +569,43 @@ fun coverAmbientPalette(seedKey: String): Pair<Color, Color> {
  * Interruptible spring physics with soft elastic damping and instant direction reversal.
  */
 object KashishMotion {
+    const val SCREEN_TRANSITION_MS = 300
+    const val PRESS_SCALE = 0.94f
+    const val RELEASE_SCALE = 1.0f
+
     val LiquidSpring = spring<Float>(
-        dampingRatio = 0.84f,
-        stiffness = 420f
+        dampingRatio = 0.65f,
+        stiffness = 350f
     )
     val ButterSnap = spring<Float>(
-        dampingRatio = 0.90f,
-        stiffness = 520f
+        dampingRatio = 0.65f,
+        stiffness = 350f
     )
     val IntOffsetSpring = spring<IntOffset>(
-        dampingRatio = 0.86f,
-        stiffness = 400f
+        dampingRatio = 0.65f,
+        stiffness = 350f
     )
+}
+
+fun Modifier.kashishLiquidPress(
+    pressedScale: Float = KashishMotion.PRESS_SCALE,
+    onClick: () -> Unit
+): Modifier = composed {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else KashishMotion.RELEASE_SCALE,
+        animationSpec = KashishMotion.LiquidSpring,
+        label = "kashish_liquid_press"
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            onClick = onClick
+        )
 }
