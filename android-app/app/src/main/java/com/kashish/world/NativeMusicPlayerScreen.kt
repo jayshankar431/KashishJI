@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -3430,6 +3431,37 @@ fun NativeMusicLibrarySheet(
     val favIds = remember(favorites) { favorites.map { it.videoId }.toSet() }
 
     var activeTab by remember { mutableIntStateOf(0) } // 0=Liked, 1=History, 2=Queue
+    val libraryListState = rememberLazyListState()
+    val density = LocalDensity.current
+    val dismissThresholdPx = with(density) { 112.dp.toPx() }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+    val animatedDragOffsetY by animateFloatAsState(
+        targetValue = dragOffsetY,
+        animationSpec = spring(stiffness = 500f, dampingRatio = 0.86f),
+        label = "librarySwipeDown"
+    )
+    val librarySwipeConnection = remember(libraryListState, dismissThresholdPx, onDismiss) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val listIsAtTop = libraryListState.firstVisibleItemIndex == 0 &&
+                    libraryListState.firstVisibleItemScrollOffset == 0
+                if (available.y > 0f && listIsAtTop) {
+                    dragOffsetY = (dragOffsetY + available.y).coerceAtLeast(0f)
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragOffsetY >= dismissThresholdPx || (dragOffsetY > 0f && available.y > 1_200f)) {
+                    onDismiss()
+                    return Velocity(0f, available.y)
+                }
+                dragOffsetY = 0f
+                return Velocity.Zero
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -3446,6 +3478,8 @@ fun NativeMusicLibrarySheet(
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight(0.84f)
+                    .nestedScroll(librarySwipeConnection)
+                    .graphicsLayer { translationY = animatedDragOffsetY }
                     .clickable(enabled = false) {},
                 shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
                 containerColor = t.ytmSheetBg,
@@ -3538,6 +3572,7 @@ fun NativeMusicLibrarySheet(
                         }
                     } else {
                         LazyColumn(
+                            state = libraryListState,
                             modifier = Modifier.weight(1f),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
