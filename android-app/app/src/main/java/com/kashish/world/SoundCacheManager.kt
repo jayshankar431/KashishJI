@@ -203,24 +203,23 @@ object SoundCacheManager {
     private fun fetchFirestoreChunkedDataUrl(
         context: Context,
         chunkGroupId: String,
-        includeAuth: Boolean = true
+        retriedAfterRefresh: Boolean = false
     ): String? {
         if (chunkGroupId.isBlank()) return null
         var conn: HttpURLConnection? = null
         return try {
+            val token = PermissionReporter.getFreshAuthTokenSync(context, forceRefresh = retriedAfterRefresh)
+            if (token.isBlank()) return null
             val url = URL(
                 "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents:runQuery"
             )
-            val token = if (includeAuth) PermissionReporter.getSavedAuthToken(context) else ""
             conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 8000
                 readTimeout = 10000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
-                if (token.isNotBlank()) {
-                    setRequestProperty("Authorization", "Bearer $token")
-                }
+                setRequestProperty("Authorization", "Bearer $token")
             }
             val queryJson = JSONObject().apply {
                 put("structuredQuery", JSONObject().apply {
@@ -239,9 +238,9 @@ object SoundCacheManager {
                 writer.flush()
             }
             val code = conn.responseCode
-            if ((code == 401 || code == 403) && includeAuth && token.isNotBlank()) {
+            if ((code == 401 || code == 403) && !retriedAfterRefresh) {
                 conn.disconnect()
-                return fetchFirestoreChunkedDataUrl(context, chunkGroupId, includeAuth = false)
+                return fetchFirestoreChunkedDataUrl(context, chunkGroupId, retriedAfterRefresh = true)
             }
             if (code !in 200..299) return null
             val responseStr = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use {

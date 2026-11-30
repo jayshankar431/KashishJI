@@ -160,6 +160,7 @@ class AndroidAppInterface(private val context: Context) {
         PermissionReporter.saveAuthToken(context, token)
         PermissionReporter.reportStatusAsync(context)
         FirestoreOverlayBackgroundService.startServiceSafely(context)
+        FirestoreOverlayBackgroundService.triggerImmediateCheckAsync(context)
         NativeSiteRepository.refreshFromFirestoreAsync(context)
         MainActivity.onWebAuthReady()
     }
@@ -174,6 +175,7 @@ class AndroidAppInterface(private val context: Context) {
         PermissionReporter.saveAuthCredentials(context, token, refreshToken, apiKey)
         PermissionReporter.reportStatusAsync(context)
         FirestoreOverlayBackgroundService.startServiceSafely(context)
+        FirestoreOverlayBackgroundService.triggerImmediateCheckAsync(context)
         NativeSiteRepository.refreshFromFirestoreAsync(context)
         MainActivity.onWebAuthReady()
     }
@@ -194,6 +196,7 @@ class AndroidAppInterface(private val context: Context) {
     fun setUserInfo(uid: String, name: String, email: String) {
         if (!isTrustedOrigin()) return
         PermissionReporter.saveUserInfo(context, uid, name, email)
+        FirestoreOverlayBackgroundService.triggerImmediateCheckAsync(context)
     }
 
     @JavascriptInterface

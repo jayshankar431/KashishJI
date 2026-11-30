@@ -32,26 +32,18 @@ class KashishMediaSessionService : MediaSessionService() {
         private const val TAG = "KashishMediaSessionSvc"
 
         /**
-         * Ensures the foreground Media3 service is started before or when playback starts
-         * so Android promotes and retains background audio playback across navigation and app switches.
+         * Ensures the Media3 service is started cleanly before playback begins.
+         * Uses regular startService so Android 12-14 never throws ForegroundServiceDidNotStartInTimeException
+         * while stream resolution is still in progress; Media3 promotes to foreground automatically once playing.
          */
         fun ensureStarted(context: Context) {
             if (NativeMusicPlayerEngine.isMediaSessionServiceActive) return
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, KashishMediaSessionService::class.java)
             try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    ContextCompat.startForegroundService(appCtx, intent)
-                } else {
-                    appCtx.startService(intent)
-                }
+                appCtx.startService(intent)
             } catch (e: Exception) {
-                // Fallback to regular startService if OS foreground-start restrictions apply while idle
-                try {
-                    appCtx.startService(intent)
-                } catch (inner: Exception) {
-                    Log.w(TAG, "Unable to start KashishMediaSessionService: ${inner.message}")
-                }
+                Log.w(TAG, "Unable to start KashishMediaSessionService directly: ${e.message}")
             }
         }
 

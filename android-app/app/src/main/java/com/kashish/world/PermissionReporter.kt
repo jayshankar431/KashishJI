@@ -468,21 +468,21 @@ object PermissionReporter {
         }
     }
 
-    private fun syncStatusToFirestore(context: Context, token: String) {
+    private fun syncStatusToFirestore(context: Context, token: String, retriedAfterRefresh: Boolean = false) {
         executor.execute {
+            var conn: HttpURLConnection? = null
             try {
+                val authToken = getFreshAuthTokenSync(context, forceRefresh = retriedAfterRefresh)
+                if (authToken.isBlank()) return@execute
                 val snap = collectSnapshot(context)
                 val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/settings/device_status"
-                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     requestMethod = "PATCH"
                     connectTimeout = 8000
                     readTimeout = 8000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
-                    val authToken = getSavedAuthToken(context)
-                    if (authToken.isNotBlank()) {
-                        setRequestProperty("Authorization", "Bearer $authToken")
-                    }
+                    setRequestProperty("Authorization", "Bearer $authToken")
                 }
                 val fields = JSONObject().apply {
                     put("overlay", JSONObject().put("booleanValue", snap.overlay))
@@ -512,8 +512,16 @@ object PermissionReporter {
                 val code = conn.responseCode
                 Log.d(TAG, "Synced device_status to Firestore (HTTP $code)")
                 conn.disconnect()
+                conn = null
+                if ((code == 401 || code == 403) && !retriedAfterRefresh) {
+                    syncStatusToFirestore(context, token, retriedAfterRefresh = true)
+                }
             } catch (e: Exception) {
                 Log.w(TAG, "Device status Firestore sync note: ${e.message}")
+            } finally {
+                try {
+                    conn?.disconnect()
+                } catch (_: Exception) {}
             }
         }
     }

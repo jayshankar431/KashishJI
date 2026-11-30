@@ -524,6 +524,7 @@ class MainActivity : AppCompatActivity() {
         if (!FirestoreOverlayBackgroundService.isRunning) {
             FirestoreOverlayBackgroundService.startServiceSafely(this)
         }
+        FirestoreOverlayBackgroundService.triggerImmediateCheckAsync(this)
         if (!PermissionReporter.allRequiredPermissionsGranted(this)) {
             val setupIntent = Intent(this, PermissionSetupActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)

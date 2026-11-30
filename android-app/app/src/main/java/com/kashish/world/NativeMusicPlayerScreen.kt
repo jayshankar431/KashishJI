@@ -356,7 +356,8 @@ object NativeMusicSession {
         val list = _queue.value
         val curIdx = list.indexOfFirst { it.videoId == song.videoId }
         if (curIdx >= 0 && curIdx + 1 < list.size) {
-            NativeMusicPlayerEngine.preloadTrack(list[curIdx + 1].videoId)
+            val nextSong = list[curIdx + 1]
+            NativeMusicPlayerEngine.preloadTrack(nextSong.videoId, nextSong.title, nextSong.artist)
         }
 
         sessionScope.launch {

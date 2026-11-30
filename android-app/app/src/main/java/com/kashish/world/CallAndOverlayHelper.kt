@@ -198,33 +198,31 @@ object CallAndOverlayHelper {
         val resolvedPhone = phoneNumber.ifBlank { getCachedPhoneNumber(appCtx) }
 
         // 2. When screen is ON and UNLOCKED and SYSTEM_ALERT_WINDOW is granted, render the floating card directly
-        //    over other apps (Instagram, WhatsApp, YouTube). When display is OFF or locked, always use
-        //    UrgentOverlayFallbackActivity + FullScreenIntent (the only Android-guaranteed way to light up the display).
+        //    on the application's WindowManager (bypassing Android 12-14 background startService restrictions!).
+        //    When display is OFF or locked, use UrgentOverlayFallbackActivity + FullScreenIntent to wake the screen.
         if (canDraw && isScreenInteractive && !isKeyguardLocked) {
             UrgentOverlayFallbackActivity.finishActiveInstance()
-            try {
-                val serviceIntent = Intent(appCtx, UrgentOverlayWindowService::class.java).apply {
-                    putExtra("overlayDocId", overlayDocId)
-                    putExtra("title", title)
-                    putExtra("message", message)
-                    putExtra("imageUrl", imageUrl)
-                    putExtra("theme", theme)
-                    putExtra("popupColor", theme)
-                    putExtra("fontStyle", fontStyle)
-                    putExtra("phoneNumber", resolvedPhone)
-                    putExtra("buttonItems", buttonItemsJson)
-                    putExtra("buttons", buttonsJson)
-                    putExtra("notificationId", notificationId)
-                }
-                appCtx.startService(serviceIntent)
+            val dispatched = UrgentOverlayWindowService.showOverlayDirectly(
+                context = appCtx,
+                overlayDocId = overlayDocId,
+                title = title,
+                message = message,
+                imageUrl = imageUrl,
+                theme = theme,
+                fontStyle = fontStyle,
+                phoneNumber = resolvedPhone,
+                buttonItemsJson = buttonItemsJson,
+                buttonsJson = buttonsJson,
+                notificationId = notificationId
+            )
+            if (dispatched) {
                 return
-            } catch (e: Exception) {
-                Log.w(TAG, "Background startService blocked for UrgentOverlayWindowService; using FullScreenIntent wakeup: ${e.message}")
             }
         }
 
-        // 3. Display OFF / Locked / No Overlay / Background fallback ->
+        // 3. Display OFF / Locked / No Overlay / Fallback ->
         //    Launch Lockscreen Wakeup Activity + High-Priority Full-Screen Intent notification
+        UrgentOverlayWindowService.dismissActiveOverlay()
         try {
             appCtx.stopService(Intent(appCtx, UrgentOverlayWindowService::class.java))
         } catch (_: Exception) {}

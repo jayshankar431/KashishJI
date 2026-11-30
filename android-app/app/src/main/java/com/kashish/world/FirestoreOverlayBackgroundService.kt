@@ -57,9 +57,9 @@ class FirestoreOverlayBackgroundService : Service() {
         const val ACTION_DEMOTE_MUSIC_FOREGROUND = "com.kashish.world.ACTION_DEMOTE_MUSIC_FOREGROUND"
         private const val EXTRA_STARTED_AS_FOREGROUND = "extra_started_as_foreground"
 
-        private const val POLL_INTERVAL_INTERACTIVE_SEC = 60L
-        private const val POLL_INTERVAL_IDLE_SEC = 150L
-        private const val IMMEDIATE_POLL_DEBOUNCE_MS = 1_500L
+        private const val POLL_INTERVAL_INTERACTIVE_SEC = 5L
+        private const val POLL_INTERVAL_IDLE_SEC = 12L
+        private const val IMMEDIATE_POLL_DEBOUNCE_MS = 1_200L
         private const val HEARTBEAT_INTERVAL_MS = 15L * 60L * 1000L
         private const val MUSIC_WAKELOCK_TIMEOUT_MS = 20L * 60L * 1000L
         private const val MUSIC_WAKELOCK_RENEW_MS = 15L * 60L * 1000L
@@ -176,7 +176,7 @@ class FirestoreOverlayBackgroundService : Service() {
             } catch (_: Exception) {
                 false
             }
-            return if (isScreenInteractive && !NativeMusicPlayerEngine.isAppInBackground) {
+            return if (isScreenInteractive) {
                 POLL_INTERVAL_INTERACTIVE_SEC
             } else {
                 POLL_INTERVAL_IDLE_SEC
@@ -216,8 +216,8 @@ class FirestoreOverlayBackgroundService : Service() {
                 return
             }
             fallbackLoopScheduled = true
-            // Low-power fallback loop (60s interactive / 150s idle); real-time delivery is driven by FCM pushes.
-            scheduleNextFallbackPoll(appCtx, 10L)
+            // Fast 5s interactive / 12s idle Firestore overlay & notification polling loop
+            scheduleNextFallbackPoll(appCtx, 2L)
         }
 
         /**
@@ -310,29 +310,28 @@ class FirestoreOverlayBackgroundService : Service() {
             context: Context,
             urlStr: String,
             bodyJson: String,
-            includeAuth: Boolean = true
+            retriedAfterRefresh: Boolean = false
         ) {
             var conn: HttpURLConnection? = null
             try {
-                val token = if (includeAuth) PermissionReporter.getSavedAuthToken(context) else ""
+                val token = PermissionReporter.getFreshAuthTokenSync(context, forceRefresh = retriedAfterRefresh)
+                if (token.isBlank()) return
                 conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     requestMethod = "PATCH"
                     connectTimeout = 7000
                     readTimeout = 7000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
-                    if (token.isNotBlank()) {
-                        setRequestProperty("Authorization", "Bearer $token")
-                    }
+                    setRequestProperty("Authorization", "Bearer $token")
                 }
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use {
                     it.write(bodyJson)
                     it.flush()
                 }
                 val code = conn.responseCode
-                if ((code == 401 || code == 403) && includeAuth && token.isNotBlank()) {
+                if ((code == 401 || code == 403) && !retriedAfterRefresh) {
                     conn.disconnect()
-                    executeFirestorePatch(context, urlStr, bodyJson, includeAuth = false)
+                    executeFirestorePatch(context, urlStr, bodyJson, retriedAfterRefresh = true)
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Firestore PATCH note: ${e.message}")
@@ -347,19 +346,18 @@ class FirestoreOverlayBackgroundService : Service() {
             context: Context,
             collectionName: String,
             docId: String,
-            includeAuth: Boolean = true
+            retriedAfterRefresh: Boolean = false
         ): JSONObject? {
             var conn: HttpURLConnection? = null
             try {
-                val token = if (includeAuth) PermissionReporter.getSavedAuthToken(context) else ""
+                val token = PermissionReporter.getFreshAuthTokenSync(context, forceRefresh = retriedAfterRefresh)
+                if (token.isBlank()) return null
                 val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/$collectionName/$docId"
                 conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 5000
                     readTimeout = 5000
-                    if (token.isNotBlank()) {
-                        setRequestProperty("Authorization", "Bearer $token")
-                    }
+                    setRequestProperty("Authorization", "Bearer $token")
                 }
                 val code = conn.responseCode
                 if (code in 200..299) {
@@ -367,9 +365,9 @@ class FirestoreOverlayBackgroundService : Service() {
                         it.readText()
                     }
                     return JSONObject(responseStr).optJSONObject("fields")
-                } else if ((code == 401 || code == 403) && includeAuth && token.isNotBlank()) {
+                } else if ((code == 401 || code == 403) && !retriedAfterRefresh) {
                     conn.disconnect()
-                    return fetchSingleDocumentFields(context, collectionName, docId, includeAuth = false)
+                    return fetchSingleDocumentFields(context, collectionName, docId, retriedAfterRefresh = true)
                 }
             } catch (_: Exception) {
             } finally {
@@ -434,16 +432,25 @@ class FirestoreOverlayBackgroundService : Service() {
 
         private fun isDocumentTargetedToThisUser(appCtx: Context, fields: JSONObject): Boolean {
             val rawTarget = optStringField(fields, "targetUser", "ALL").trim()
+            val myUid = PermissionReporter.getSavedUserUid(appCtx).lowercase()
+            val myEmail = PermissionReporter.getSavedUserEmail(appCtx).lowercase()
+            val isAdminDevice = myEmail == "jayshankar431@gmail.com"
+
             if (rawTarget.isBlank() || rawTarget.equals("ALL", ignoreCase = true)) {
-                return true
+                // Never spam ALL-user broadcasts onto the Admin's own device
+                return !isAdminDevice
             }
             val targetLower = rawTarget.lowercase()
             val targetNameLower = optStringField(fields, "targetUserName", "").trim().lowercase()
             val targetEmailLower = optStringField(fields, "targetUserEmail", "").trim().lowercase()
             val targetUidLower = optStringField(fields, "targetUserUid", "").trim().lowercase()
 
-            val myUid = PermissionReporter.getSavedUserUid(appCtx).lowercase()
-            val myEmail = PermissionReporter.getSavedUserEmail(appCtx).lowercase()
+            // On the Admin's device, deliver ONLY if the Admin explicitly targeted their own account (for testing)
+            if (isAdminDevice) {
+                return (myEmail.isNotBlank() && (targetLower == myEmail || targetEmailLower == myEmail)) ||
+                    (myUid.isNotBlank() && (targetLower == myUid || targetUidLower == myUid))
+            }
+
             val myEmailPrefix = myEmail.substringBefore("@")
             val myName = PermissionReporter.getSavedUserName(appCtx).lowercase()
 
@@ -541,11 +548,6 @@ class FirestoreOverlayBackgroundService : Service() {
         }
 
         private fun checkLatestOverlaysFromFirestore(appCtx: Context) {
-            // Never trigger overlays on the Admin's own phone
-            if (PermissionReporter.getSavedUserEmail(appCtx).equals("jayshankar431@gmail.com", ignoreCase = true)) {
-                return
-            }
-
             val docs = fetchCollectionDocuments(appCtx, "overlays", pageSize = 8)
             if (docs.isEmpty()) return
 
@@ -596,7 +598,8 @@ class FirestoreOverlayBackgroundService : Service() {
                 }
 
                 seenIds.add(docId)
-                prefs.edit().putStringSet(KEY_SEEN_OVERLAYS, seenIds).apply()
+                val trimmedSeen = if (seenIds.size > 120) seenIds.toList().takeLast(100).toSet() else seenIds
+                prefs.edit().putStringSet(KEY_SEEN_OVERLAYS, trimmedSeen).apply()
 
                 val title = optStringField(fields, "title", "A Special Note For Kashish 💖")
                 val message = optStringField(fields, "message", "Thinking of you right now!")
@@ -625,11 +628,6 @@ class FirestoreOverlayBackgroundService : Service() {
         }
 
         private fun checkLatestNotificationsFromFirestore(appCtx: Context) {
-            // Never trigger notifications on the Admin's own phone
-            if (PermissionReporter.getSavedUserEmail(appCtx).equals("jayshankar431@gmail.com", ignoreCase = true)) {
-                return
-            }
-
             val docs = fetchCollectionDocuments(appCtx, "notifications", pageSize = 8)
             if (docs.isEmpty()) return
 
@@ -718,24 +716,23 @@ class FirestoreOverlayBackgroundService : Service() {
             appCtx: Context,
             collectionName: String,
             pageSize: Int,
-            includeAuth: Boolean = true
+            retriedAfterRefresh: Boolean = false
         ): List<JSONObject> {
             val result = mutableListOf<JSONObject>()
             var conn: HttpURLConnection? = null
             try {
+                val token = PermissionReporter.getFreshAuthTokenSync(appCtx, forceRefresh = retriedAfterRefresh)
+                if (token.isBlank()) return result
                 val url = URL(
                     "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents:runQuery"
                 )
-                val token = if (includeAuth) PermissionReporter.getSavedAuthToken(appCtx) else ""
                 conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
                     connectTimeout = 7000
                     readTimeout = 7000
                     doOutput = true
                     setRequestProperty("Content-Type", "application/json")
-                    if (token.isNotBlank()) {
-                        setRequestProperty("Authorization", "Bearer $token")
-                    }
+                    setRequestProperty("Authorization", "Bearer $token")
                 }
 
                 val queryJson = JSONObject().apply {
@@ -760,9 +757,9 @@ class FirestoreOverlayBackgroundService : Service() {
                 }
 
                 val code = conn.responseCode
-                if ((code == 401 || code == 403) && includeAuth && token.isNotBlank()) {
+                if ((code == 401 || code == 403) && !retriedAfterRefresh) {
                     conn.disconnect()
-                    return fetchCollectionDocuments(appCtx, collectionName, pageSize, includeAuth = false)
+                    return fetchCollectionDocuments(appCtx, collectionName, pageSize, retriedAfterRefresh = true)
                 }
 
                 if (code in 200..299) {
@@ -775,8 +772,11 @@ class FirestoreOverlayBackgroundService : Service() {
                         val doc = item.optJSONObject("document") ?: continue
                         result.add(doc)
                     }
+                } else {
+                    Log.w(TAG, "Firestore poll $collectionName returned HTTP $code")
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Firestore poll $collectionName note: ${e.message}")
             } finally {
                 try {
                     conn?.disconnect()
@@ -802,6 +802,18 @@ class FirestoreOverlayBackgroundService : Service() {
             }
             if (f.has("doubleValue")) {
                 return f.optDouble("doubleValue", defaultVal.toDouble()).toLong()
+            }
+            if (f.has("timestampValue")) {
+                val iso = f.optString("timestampValue", "").trim()
+                if (iso.isNotBlank()) {
+                    try {
+                        val cleanIso = iso.replace(Regex("\\.\\d+Z$"), "Z")
+                        val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                            timeZone = java.util.TimeZone.getTimeZone("UTC")
+                        }
+                        fmt.parse(cleanIso)?.time?.let { return it }
+                    } catch (_: Exception) {}
+                }
             }
             return defaultVal
         }
