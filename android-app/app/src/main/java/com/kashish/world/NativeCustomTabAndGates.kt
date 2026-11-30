@@ -178,18 +178,13 @@ fun NativeAdminControlGatesOverlay(
     val context = LocalContext.current
     val installedVersion = remember(context) { PermissionReporter.getInstalledVersionName(context) }
 
-    // Track user/admin dismissal for the current session + version
-    var dismissedUpdateKey by remember { mutableStateOf("") }
     var dismissedMaintenance by remember(site.maintenanceMode) { mutableStateOf(false) }
     var forceLockUnlocked by remember(site.forceLock) { mutableStateOf(false) }
 
-    val updateKey = "${site.apkUpdateRequired}_${site.apkLatestVersion}_${site.apkDownloadUrl}"
     val isRemoteNewer = remember(installedVersion, site.apkLatestVersion) {
         NativeCloudActions.isRemoteVersionNewer(installedVersion, site.apkLatestVersion)
     }
-    val needsMandatoryUpdate = site.apkUpdateRequired &&
-        dismissedUpdateKey != updateKey &&
-        isRemoteNewer
+    val needsMandatoryUpdate = isRemoteNewer
 
     when {
         site.maintenanceMode && !dismissedMaintenance -> NativeMaintenanceGate(
@@ -199,9 +194,7 @@ fun NativeAdminControlGatesOverlay(
         )
         needsMandatoryUpdate -> NativeMandatoryUpdateGate(
             site = site,
-            installedVersion = installedVersion,
-            canDismiss = true,
-            onDismiss = { dismissedUpdateKey = updateKey }
+            installedVersion = installedVersion
         )
         site.forceLock && !forceLockUnlocked && !isAdmin -> NativeForceLockGate(
             site = site,
@@ -331,9 +324,7 @@ private fun NativeMaintenanceGate(
 @Composable
 private fun NativeMandatoryUpdateGate(
     site: NativeSiteConfig,
-    installedVersion: String,
-    canDismiss: Boolean = true,
-    onDismiss: () -> Unit = {}
+    installedVersion: String
 ) {
     val context = LocalContext.current
     val t = LocalKashishTheme.current
@@ -433,19 +424,6 @@ private fun NativeMandatoryUpdateGate(
                             text = if (downloading) "Downloading ($progressPct%)..." else "Download & Install Update 💖",
                             fontWeight = FontWeight.Bold
                         )
-                    }
-                    if (canDismiss && !downloading) {
-                        Button(
-                            onClick = onDismiss,
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = t.cardSubtle,
-                                contentColor = t.textSoft
-                            ),
-                            modifier = Modifier.fillMaxWidth().height(40.dp)
-                        ) {
-                            Text("Remind Me Later", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
                     }
                 }
             }

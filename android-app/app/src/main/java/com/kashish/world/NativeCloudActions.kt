@@ -672,8 +672,9 @@ object NativeCloudActions {
             mainHandler.post { onProgress(percent, statusText, finished, error) }
         }
         val appCtx = context.applicationContext
-        val cleanUrl = downloadUrl.trim()
-            .ifBlank { "https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk" }
+        val permanentFallbackUrl =
+            "https://github.com/jayshankar431/KashishJI/releases/download/latest-apk/Kashishhh.apk"
+        val cleanUrl = downloadUrl.trim().ifBlank { permanentFallbackUrl }
         val parsed = try { Uri.parse(cleanUrl) } catch (_: Exception) { null }
         val scheme = parsed?.scheme?.lowercase(Locale.US) ?: ""
         val host = parsed?.host?.lowercase(Locale.US) ?: ""
@@ -688,30 +689,42 @@ object NativeCloudActions {
             return
         }
 
+        fun openFollowingRedirects(startUrl: String): HttpURLConnection? {
+            var currentUrl = startUrl
+            var redirects = 0
+            while (redirects < 6) {
+                val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 15_000
+                    readTimeout = 60_000
+                    setRequestProperty("User-Agent", "KashishApp-AndroidUpdater/2.0")
+                }
+                val code = c.responseCode
+                if (code in 300..399) {
+                    val loc = c.getHeaderField("Location")?.trim()
+                    c.disconnect()
+                    if (loc.isNullOrEmpty()) break
+                    currentUrl = URL(URL(currentUrl), loc).toString()
+                    redirects++
+                    continue
+                }
+                return c
+            }
+            return null
+        }
+
         cloudExecutor.execute {
             var conn: HttpURLConnection? = null
             try {
                 emitProgress(2, "Connecting to release server...", false, null)
-                var currentUrl = cleanUrl
-                var redirects = 0
-                while (redirects < 6) {
-                    val c = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                        instanceFollowRedirects = false
-                        connectTimeout = 15_000
-                        readTimeout = 60_000
-                        setRequestProperty("User-Agent", "KashishApp-AndroidUpdater/2.0")
-                    }
-                    val code = c.responseCode
-                    if (code in 300..399) {
-                        val loc = c.getHeaderField("Location")?.trim()
-                        c.disconnect()
-                        if (loc.isNullOrEmpty()) break
-                        currentUrl = URL(URL(currentUrl), loc).toString()
-                        redirects++
-                        continue
-                    }
-                    conn = c
-                    break
+                conn = openFollowingRedirects(cleanUrl)
+
+                if ((conn == null || conn.responseCode !in 200..299) &&
+                    !cleanUrl.equals(permanentFallbackUrl, ignoreCase = true)
+                ) {
+                    try { conn?.disconnect() } catch (_: Exception) {}
+                    emitProgress(3, "Fetching latest release...", false, null)
+                    conn = openFollowingRedirects(permanentFallbackUrl)
                 }
 
                 val activeConn = conn ?: throw IllegalStateException("Unable to reach update server")
