@@ -11,8 +11,10 @@ import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.CacheWriter
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
@@ -37,10 +39,63 @@ object Media3CacheManager {
     private const val TAG = "Media3CacheManager"
     private const val CACHE_DIR_NAME = "kashish_audio_cache"
     private const val PREFS_KEY_MAP = "kashish_cache_variant_keys"
-    private const val HARD_MAX_CACHE_BYTES = 300L * 1024L * 1024L // 300 MB upper bound
-    private const val PRELOAD_WARM_BYTES = 768L * 1024L // 768 KB initial chunk (~35-45s of AAC audio)
+    private const val HARD_MAX_CACHE_BYTES = 350L * 1024L * 1024L // 350 MB persistent cache ceiling
+    private const val CACHE_FRAGMENT_SIZE_BYTES = 1L * 1024L * 1024L // 1 MB aligned spans for smooth progressive reads
+    private const val PRELOAD_WARM_BYTES = 1024L * 1024L // 1 MB initial chunk (~50-65s of AAC audio, well past 15-20s mark)
     private const val MIN_OFFLINE_PLAYABLE_BYTES = 64L * 1024L
     private const val EVICTION_INTERVAL_MS = 3L * 60L * 1000L
+
+    private val VOLATILE_QUERY_PARAMS = setOf(
+        "expire", "lmt", "rn", "rbuf", "ip", "sig", "s", "n", "token", "auth", "cver", "ei", "mh", "mm", "mn", "ms", "mv", "mvi", "pl"
+    )
+
+    /**
+     * Persistent cache key factory for all streaming assets:
+     * honors explicit `dataSpec.key` first, and otherwise strips ephemeral/signed URL query parameters
+     * so refreshed URLs for the same streaming asset reuse persistent cached bytes seamlessly.
+     */
+    private val persistentCacheKeyFactory = CacheKeyFactory { dataSpec: DataSpec ->
+        val explicitKey = dataSpec.key
+        if (!explicitKey.isNullOrBlank()) {
+            explicitKey
+        } else {
+            buildStableAssetCacheKey(dataSpec.uri)
+        }
+    }
+
+    private fun buildStableAssetCacheKey(uri: Uri): String {
+        val raw = uri.toString()
+        return try {
+            val host = uri.host.orEmpty().lowercase()
+            val path = uri.encodedPath.orEmpty()
+            val stableParams = uri.queryParameterNames
+                .filterNot { it.lowercase() in VOLATILE_QUERY_PARAMS }
+                .sorted()
+                .mapNotNull { name ->
+                    val value = uri.getQueryParameter(name)
+                    if (value != null) "$name=$value" else null
+                }
+                .joinToString("&")
+            val canonical = if (stableParams.isNotEmpty()) "$host$path?$stableParams" else "$host$path"
+            "asset_${Integer.toHexString(canonical.hashCode())}"
+        } catch (_: Exception) {
+            "asset_${Integer.toHexString(raw.substringBefore("?").hashCode())}"
+        }
+    }
+
+    /**
+     * Resolves a persistent cache directory (`noBackupFilesDir`, falling back to `filesDir` / `cacheDir`)
+     * so cached streaming assets survive app restarts and OS temporary cache sweeps.
+     */
+    private fun resolveCacheDir(context: Context): File {
+        val appCtx = context.applicationContext
+        val baseDir = try {
+            appCtx.noBackupFilesDir
+        } catch (_: Exception) {
+            appCtx.filesDir ?: appCtx.cacheDir
+        }
+        return File(baseDir, CACHE_DIR_NAME).apply { mkdirs() }
+    }
 
     @Volatile
     private var simpleCache: SimpleCache? = null
@@ -155,7 +210,14 @@ object Media3CacheManager {
         simpleCache?.let { return it }
         return try {
             val appCtx = context.applicationContext
-            val cacheDir = File(appCtx.cacheDir, CACHE_DIR_NAME).apply { mkdirs() }
+            val cacheDir = resolveCacheDir(appCtx)
+            // Clean up legacy volatile cacheDir copy if present so storage isn't double-counted
+            try {
+                val legacyDir = File(appCtx.cacheDir, CACHE_DIR_NAME)
+                if (legacyDir.exists() && legacyDir.absolutePath != cacheDir.absolutePath) {
+                    legacyDir.deleteRecursively()
+                }
+            } catch (_: Exception) {}
             val evictor = LeastRecentlyUsedCacheEvictor(HARD_MAX_CACHE_BYTES)
             val dbProvider = StandaloneDatabaseProvider(appCtx)
             SimpleCache(cacheDir, evictor, dbProvider).also {
@@ -181,14 +243,14 @@ object Media3CacheManager {
         }
         lastEvictionElapsedMs = now
         try {
-            val cacheDir = File(context.applicationContext.cacheDir, CACHE_DIR_NAME)
+            val cacheDir = resolveCacheDir(context)
             val stat = StatFs(cacheDir.absolutePath)
             val freeBytes = stat.availableBytes
             val targetCeilingBytes = when {
-                freeBytes >= 2L * 1024L * 1024L * 1024L -> 200L * 1024L * 1024L // >= 2 GB free -> 200 MB
-                freeBytes >= 800L * 1024L * 1024L -> 120L * 1024L * 1024L       // >= 800 MB free -> 120 MB
-                freeBytes >= 300L * 1024L * 1024L -> 60L * 1024L * 1024L        // >= 300 MB free -> 60 MB
-                else -> 25L * 1024L * 1024L                                     // Low storage -> 25 MB
+                freeBytes >= 2L * 1024L * 1024L * 1024L -> 250L * 1024L * 1024L // >= 2 GB free -> 250 MB
+                freeBytes >= 800L * 1024L * 1024L -> 150L * 1024L * 1024L       // >= 800 MB free -> 150 MB
+                freeBytes >= 300L * 1024L * 1024L -> 75L * 1024L * 1024L        // >= 300 MB free -> 75 MB
+                else -> 30L * 1024L * 1024L                                     // Low storage -> 30 MB
             }
             if (cache.cacheSpace <= targetCeilingBytes) return
 
@@ -211,7 +273,8 @@ object Media3CacheManager {
 
     /**
      * Builds a persistent `CacheDataSource.Factory` backed by the singleton `SimpleCache`
-     * with cache-first reads and resilient error fallback (`FLAG_IGNORE_CACHE_ON_ERROR`).
+     * with direct `FileDataSource` cache reads, deterministic asset cache keys, 1 MB aligned
+     * write fragments, and resilient error fallback (`FLAG_IGNORE_CACHE_ON_ERROR`).
      */
     fun buildCacheDataSourceFactory(
         context: Context,
@@ -220,11 +283,13 @@ object Media3CacheManager {
         val cache = getOrCreateCache(context) ?: return upstreamFactory
         val writeSinkFactory = CacheDataSink.Factory()
             .setCache(cache)
-            .setFragmentSize(2L * 1024L * 1024L)
+            .setFragmentSize(CACHE_FRAGMENT_SIZE_BYTES)
         return CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstreamFactory)
+            .setCacheReadDataSourceFactory(FileDataSource.Factory())
             .setCacheWriteDataSinkFactory(writeSinkFactory)
+            .setCacheKeyFactory(persistentCacheKeyFactory)
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
@@ -310,11 +375,13 @@ object Media3CacheManager {
                 }
             val writeSinkFactory = CacheDataSink.Factory()
                 .setCache(cache)
-                .setFragmentSize(2L * 1024L * 1024L)
+                .setFragmentSize(CACHE_FRAGMENT_SIZE_BYTES)
             val cacheDataSource = CacheDataSource.Factory()
                 .setCache(cache)
                 .setUpstreamDataSourceFactory(httpFactory)
+                .setCacheReadDataSourceFactory(FileDataSource.Factory())
                 .setCacheWriteDataSinkFactory(writeSinkFactory)
+                .setCacheKeyFactory(persistentCacheKeyFactory)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 .createDataSource()
             val dataSpec = DataSpec.Builder()
@@ -380,7 +447,7 @@ object Media3CacheManager {
         if (activeSpace != null && activeSpace >= 0L) {
             return activeSpace.toDouble() / (1024.0 * 1024.0)
         }
-        val dir = File(context.applicationContext.cacheDir, CACHE_DIR_NAME)
+        val dir = resolveCacheDir(context)
         if (!dir.exists()) return 0.0
         var total = 0L
         dir.walkTopDown().forEach { if (it.isFile) total += it.length() }
@@ -389,6 +456,7 @@ object Media3CacheManager {
 
     @Synchronized
     fun evictAll(context: Context) {
+        cancelAllPrewarms()
         activeKeyByVideoId.clear()
         val cache = simpleCache
         if (cache != null) {
@@ -402,9 +470,12 @@ object Media3CacheManager {
             } catch (_: Exception) {}
         } else {
             try {
-                File(context.applicationContext.cacheDir, CACHE_DIR_NAME).deleteRecursively()
+                resolveCacheDir(context).deleteRecursively()
             } catch (_: Exception) {}
         }
+        try {
+            File(context.applicationContext.cacheDir, CACHE_DIR_NAME).deleteRecursively()
+        } catch (_: Exception) {}
     }
 
     /**

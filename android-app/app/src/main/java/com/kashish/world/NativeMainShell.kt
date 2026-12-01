@@ -19,6 +19,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,7 +62,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -71,6 +74,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import kotlin.math.abs
 
 private const val NAVBAR_LOGO_URL =
     "https://res.cloudinary.com/dsfcu9y1h/image/upload/f_auto,q_auto,w_128/v1790940725/Golden_Gaze_in_a_Neon_Circle_hztvx3.png"
@@ -316,7 +323,80 @@ fun NativeMainShell(
 
                 // Main Content Viewport + Floating Sticky Mini-Player + Fixed Bottom Nav Bar
                 val reducedMotion = LocalReducedMotion.current
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                val viewConfig = LocalViewConfiguration.current
+                val density = LocalDensity.current
+                val swipeThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
+                val touchSlopPx = remember(viewConfig) { viewConfig.touchSlop.coerceAtLeast(8f) }
+                val mainTabs = remember(site.features.music) {
+                    if (site.features.music) listOf("music", "home", "rooms") else listOf("home", "rooms")
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .pointerInput(activeTab, mainTabs) {
+                            val velocityTracker = VelocityTracker()
+                            var gestureAxis = 0 // 0 = undecided, 1 = horizontal tab switch, 2 = vertical scroll
+                            var totalDx = 0f
+                            var totalDy = 0f
+                            detectDragGestures(
+                                onDragStart = {
+                                    velocityTracker.resetTracking()
+                                    gestureAxis = 0
+                                    totalDx = 0f
+                                    totalDy = 0f
+                                },
+                                onDrag = { change, dragAmount ->
+                                    totalDx += dragAmount.x
+                                    totalDy += dragAmount.y
+                                    velocityTracker.addPosition(change.uptimeMillis, Offset(totalDx, totalDy))
+                                    if (gestureAxis == 0) {
+                                        if (abs(totalDx) >= touchSlopPx || abs(totalDy) >= touchSlopPx) {
+                                            gestureAxis = if (abs(totalDx) >= abs(totalDy) * 1.25f) 1 else 2
+                                        }
+                                    }
+                                    if (gestureAxis == 1) {
+                                        change.consume()
+                                    }
+                                },
+                                onDragEnd = {
+                                    if (gestureAxis == 1) {
+                                        val vx = velocityTracker.calculateVelocity().x
+                                        val currentIdx = mainTabs.indexOf(activeTab)
+                                        if (currentIdx >= 0) {
+                                            when {
+                                                totalDx <= -swipeThresholdPx || vx <= -350f -> {
+                                                    if (currentIdx < mainTabs.lastIndex) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onSelectTab(mainTabs[currentIdx + 1])
+                                                    }
+                                                }
+                                                totalDx >= swipeThresholdPx || vx >= 350f -> {
+                                                    if (currentIdx > 0) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        onSelectTab(mainTabs[currentIdx - 1])
+                                                    }
+                                                }
+                                            }
+                                        } else if (activeTab in SUB_ROOM_TABS || activeTab.startsWith("custom_tab_")) {
+                                            if (totalDx >= swipeThresholdPx || vx >= 350f) {
+                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onSelectTab("rooms")
+                                            }
+                                        }
+                                    }
+                                    gestureAxis = 0
+                                    totalDx = 0f
+                                    totalDy = 0f
+                                },
+                                onDragCancel = {
+                                    gestureAxis = 0
+                                    totalDx = 0f
+                                    totalDy = 0f
+                                }
+                            )
+                        }
+                ) {
                     AnimatedContent(
                         targetState = activeTab,
                         transitionSpec = {

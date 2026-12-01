@@ -26,7 +26,6 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -355,20 +354,17 @@ object NativeMusicPlayerEngine {
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
             .setLoadErrorHandlingPolicy(smartErrorPolicy)
 
-        // Balanced mobile-optimized audio buffer:
-        // - 1.5s initial playback buffer & 3.5s rebuffer margin eliminate post-start micro-stutters
-        // - 25s..55s ahead window + 10s back-buffer with 8MB RAM cap prevents excessive memory pressure
-        val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                25_000, // minBufferMs
-                55_000, // maxBufferMs
-                1_500,  // bufferForPlaybackMs
-                3_500   // bufferForPlaybackAfterRebufferMs
-            )
-            .setBackBuffer(10_000, false)
-            .setTargetBufferBytes(8 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(true)
-            .build()
+        // Custom Media3 LoadControl tuned to eliminate 15–20s progressive-stream stutters:
+        // - 35s minBufferMs / 90s maxBufferMs keeps ahead buffer well past cache-span & CDN burst boundaries
+        // - 1.5s initial playback / 3.0s post-rebuffer thresholds + 15s back-buffer & 12MB target RAM budget
+        val loadControl = KashishAudioLoadControl.create(
+            minBufferMs = KashishAudioLoadControl.DEFAULT_MIN_BUFFER_MS,
+            maxBufferMs = KashishAudioLoadControl.DEFAULT_MAX_BUFFER_MS,
+            bufferForPlaybackMs = KashishAudioLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+            bufferForPlaybackAfterRebufferMs = KashishAudioLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+            backBufferDurationMs = KashishAudioLoadControl.DEFAULT_BACK_BUFFER_DURATION_MS,
+            targetBufferBytes = KashishAudioLoadControl.DEFAULT_TARGET_BUFFER_BYTES
+        )
 
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
