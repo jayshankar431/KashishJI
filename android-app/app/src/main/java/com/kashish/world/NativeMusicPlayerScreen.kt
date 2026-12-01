@@ -110,7 +110,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -120,7 +119,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -3039,34 +3037,14 @@ fun NativeUnifiedMusicPlayerSheet(
                 )
 
                 // Full-Player Content Layer: stays permanently composed & pre-measured at fillMaxSize,
-                // dynamically clipped in Draw phase during morphs and parked offscreen via GPU when collapsed.
+                // smoothly fades/scales via RenderThread graphicsLayer during morphs and parks offscreen via GPU when collapsed.
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .drawWithContent {
-                            val p = expandFraction.value.coerceIn(0f, 1f)
-                            if (p >= 0.995f) {
-                                drawContent()
-                            } else if (p > 0.01f) {
-                                val dismissY = miniDismissOffsetPx.value.coerceAtLeast(0f) * (1f - p)
-                                val top = (miniTopPx * (1f - p) + dismissY).coerceIn(0f, size.height)
-                                val bottomPad = (miniBottomOffsetPx * (1f - p) - dismissY).coerceIn(0f, size.height)
-                                val bottom = (size.height - bottomPad).coerceAtLeast(top + miniHeightPx)
-                                val side = miniSidePadPx * (1f - p)
-                                clipRect(
-                                    left = side,
-                                    top = top,
-                                    right = (size.width - side).coerceAtLeast(side + 1f),
-                                    bottom = bottom
-                                ) {
-                                    drawContent()
-                                }
-                            }
-                        }
                         .graphicsLayer {
                             val p = expandFraction.value.coerceIn(0f, 1f)
                             val visible = p > 0.01f
-                            alpha = if (visible) ((p - 0.08f) / 0.92f).coerceIn(0f, 1f) else 0f
+                            alpha = if (visible) ((p - 0.14f) / 0.86f).coerceIn(0f, 1f) else 0f
                             translationY = if (visible) (1f - p) * (miniTopPx * 0.28f) else fullHeightPx * 2f
                             val s = 0.95f + 0.05f * p
                             scaleX = s
