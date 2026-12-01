@@ -163,6 +163,7 @@ fun NativeSendPicSheet(
                 .clickable(enabled = !isUploading, onClick = onDismiss),
             contentAlignment = Alignment.BottomCenter
         ) {
+            KashishRubberDialogSurface(modifier = Modifier.fillMaxWidth()) {
             KashishSurfaceCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -405,6 +406,7 @@ fun NativeSendPicSheet(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -551,6 +553,7 @@ fun NativeRecordVoiceSheet(
                 .clickable(enabled = !isUploading && !isRecording, onClick = onDismiss),
             contentAlignment = Alignment.BottomCenter
         ) {
+            KashishRubberDialogSurface(modifier = Modifier.fillMaxWidth()) {
             KashishSurfaceCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -839,6 +842,7 @@ fun NativeRecordVoiceSheet(
                         )
                     }
                 }
+            }
             }
         }
     }

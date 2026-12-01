@@ -38,13 +38,42 @@ object Media3CacheManager {
     private const val CACHE_DIR_NAME = "kashish_audio_cache"
     private const val PREFS_KEY_MAP = "kashish_cache_variant_keys"
     private const val HARD_MAX_CACHE_BYTES = 300L * 1024L * 1024L // 300 MB upper bound
-    private const val PRELOAD_WARM_BYTES = 512L * 1024L // 512 KB initial chunk
+    private const val PRELOAD_WARM_BYTES = 768L * 1024L // 768 KB initial chunk (~35-45s of AAC audio)
     private const val MIN_OFFLINE_PLAYABLE_BYTES = 64L * 1024L
+    private const val EVICTION_INTERVAL_MS = 3L * 60L * 1000L
 
     @Volatile
     private var simpleCache: SimpleCache? = null
 
+    @Volatile
+    private var lastEvictionElapsedMs: Long = 0L
+
     private val activeKeyByVideoId = ConcurrentHashMap<String, String>()
+    private val activePrewarmWriters = ConcurrentHashMap<String, CacheWriter>()
+
+    /**
+     * Cancels any in-flight background prewarm for [videoId] so ExoPlayer acquires the
+     * SimpleCache span immediately without blocking on a CacheWriter lock.
+     */
+    fun cancelPrewarm(videoId: String) {
+        val cleanId = videoId.trim()
+        if (cleanId.isEmpty()) return
+        activePrewarmWriters.remove(cleanId)?.let { writer ->
+            try {
+                writer.cancel()
+            } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * Cancels all active background prewarms (e.g. when active track is buffering and needs full bandwidth).
+     */
+    fun cancelAllPrewarms() {
+        val keys = activePrewarmWriters.keys.toList()
+        for (k in keys) {
+            cancelPrewarm(k)
+        }
+    }
 
     fun cacheKeyFor(videoId: String): String {
         val cleanId = videoId.trim()
@@ -144,8 +173,13 @@ object Media3CacheManager {
      * whenever disk usage exceeds the storage-proportional target ceiling.
      */
     @Synchronized
-    fun coordinateStorageEviction(context: Context) {
+    fun coordinateStorageEviction(context: Context, force: Boolean = false) {
         val cache = simpleCache ?: return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && lastEvictionElapsedMs > 0L && (now - lastEvictionElapsedMs) < EVICTION_INTERVAL_MS) {
+            return
+        }
+        lastEvictionElapsedMs = now
         try {
             val cacheDir = File(context.applicationContext.cacheDir, CACHE_DIR_NAME)
             val stat = StatFs(cacheDir.absolutePath)
@@ -295,9 +329,14 @@ object Media3CacheManager {
                 }
                 .build()
             val writer = CacheWriter(cacheDataSource, dataSpec, ByteArray(16 * 1024), null)
-            writer.cache()
+            activePrewarmWriters[cleanId] = writer
+            try {
+                writer.cache()
+            } finally {
+                activePrewarmWriters.remove(cleanId, writer)
+            }
         } catch (_: Exception) {
-            // If prewarm aborted midway, purge potentially partial/broken fragment cleanly
+            // If prewarm aborted or was cancelled cleanly, only remove truly tiny broken fragments
             try {
                 if (cache.getCachedBytes(key, 0L, MIN_OFFLINE_PLAYABLE_BYTES) < MIN_OFFLINE_PLAYABLE_BYTES) {
                     cache.removeResource(key)

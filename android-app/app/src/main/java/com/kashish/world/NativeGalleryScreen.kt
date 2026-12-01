@@ -373,46 +373,48 @@ fun NativeGalleryScreen(
 
                     if (showUploadPicker) {
                         Dialog(onDismissRequest = { showUploadPicker = false }) {
-                            KashishSurfaceCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(24.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(20.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                            KashishRubberDialogSurface(modifier = Modifier.fillMaxWidth()) {
+                                KashishSurfaceCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(24.dp)
                                 ) {
-                                    Text(
-                                        text = "Upload to Precious Frames 📸",
-                                        color = t.text,
-                                        fontSize = 17.sp,
-                                        fontFamily = FontFamily.Serif,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Button(
-                                        onClick = {
-                                            showUploadPicker = false
-                                            multiMediaLauncher.launch("*/*")
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = t.accentText),
-                                        modifier = Modifier.fillMaxWidth()
+                                    Column(
+                                        modifier = Modifier.padding(20.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Pick Photos / Videos (1 or More)", fontWeight = FontWeight.SemiBold)
-                                    }
-                                    Button(
-                                        onClick = {
-                                            showUploadPicker = false
-                                            folderTreeLauncher.launch(null)
-                                        },
-                                        shape = RoundedCornerShape(14.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = t.cardSubtle, contentColor = t.text),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Upload Entire Folder", fontWeight = FontWeight.SemiBold)
+                                        Text(
+                                            text = "Upload to Precious Frames 📸",
+                                            color = t.text,
+                                            fontSize = 17.sp,
+                                            fontFamily = FontFamily.Serif,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Button(
+                                            onClick = {
+                                                showUploadPicker = false
+                                                multiMediaLauncher.launch("*/*")
+                                            },
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = t.accent, contentColor = t.accentText),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("Pick Photos / Videos (1 or More)", fontWeight = FontWeight.SemiBold)
+                                        }
+                                        Button(
+                                            onClick = {
+                                                showUploadPicker = false
+                                                folderTreeLauncher.launch(null)
+                                            },
+                                            shape = RoundedCornerShape(14.dp),
+                                            colors = ButtonDefaults.buttonColors(containerColor = t.cardSubtle, contentColor = t.text),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("Upload Entire Folder", fontWeight = FontWeight.SemiBold)
+                                        }
                                     }
                                 }
                             }

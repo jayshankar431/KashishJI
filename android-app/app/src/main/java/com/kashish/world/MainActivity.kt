@@ -529,6 +529,10 @@ class MainActivity : AppCompatActivity() {
                 mediaControllerFuture = KashishMediaSessionService.connectControllerAsync(applicationContext)
             }
         } catch (_: Exception) {}
+        // Reconnect UI state & position ticker to any existing background playback session
+        // without recreating, stopping, or resetting ExoPlayer.
+        NativeMusicPlayerEngine.onActivityForegrounded(applicationContext)
+        NativeMusicSession.syncFromEngine(applicationContext)
     }
 
     override fun onPause() {
@@ -557,6 +561,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         keepWebViewRendererHighPriority(isBackgrounded = false)
+        NativeMusicPlayerEngine.onActivityForegrounded(applicationContext)
         if (!FirestoreOverlayBackgroundService.isRunning) {
             FirestoreOverlayBackgroundService.startServiceSafely(this)
         }

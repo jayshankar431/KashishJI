@@ -1,8 +1,14 @@
 package com.kashish.world
 
 import android.content.Context
+import android.provider.Settings
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalOverscrollConfiguration
@@ -11,20 +17,33 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
@@ -35,19 +54,24 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
@@ -369,28 +393,52 @@ val KashishTypography = Typography(
 )
 
 val LocalKashishTheme = compositionLocalOf { KashishThemes.Default }
+val LocalReducedMotion = compositionLocalOf { false }
 
 /**
- * High-responsiveness tactile touch modifier:
- * Applies an instant GPU-only (`graphicsLayer`) micro-spring scale on frame 0 of touch-down
- * without triggering layout passes or sibling recompositions.
+ * Checks Android's system-wide reduced-motion setting (`ANIMATOR_DURATION_SCALE == 0f`)
+ * so users who disable animations get crisp, instant transitions automatically.
+ */
+fun isSystemReducedMotionEnabled(context: Context): Boolean {
+    return try {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f
+        ) == 0f
+    } catch (_: Exception) {
+        false
+    }
+}
+
+/**
+ * High-responsiveness tactile rubber touch modifier:
+ * Applies instant GPU-only (`graphicsLayer`) subtle squash-and-stretch compression on touch-down
+ * and smooth organic spring rebound on release — zero layout passes, zero scroll blocking,
+ * and automatic reduced-motion compliance.
  */
 fun Modifier.kashishTouchClickable(
     enabled: Boolean = true,
-    pressedScale: Float = 0.955f,
+    pressedScale: Float = 0.95f,
     onClick: () -> Unit
 ): Modifier = composed {
+    val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed && enabled) pressedScale else 1f,
-        animationSpec = KashishMotion.LivingFlowTouchSpring,
-        label = "touch_press_scale"
+    val scaleXAnim by animateFloatAsState(
+        targetValue = if (isPressed && enabled && !reducedMotion) (pressedScale * 1.016f).coerceAtMost(0.992f) else 1f,
+        animationSpec = if (reducedMotion) tween(1) else KashishMotion.RubberPressSpring,
+        label = "rubber_press_scale_x"
+    )
+    val scaleYAnim by animateFloatAsState(
+        targetValue = if (isPressed && enabled && !reducedMotion) (pressedScale * 0.986f).coerceAtLeast(0.88f) else 1f,
+        animationSpec = if (reducedMotion) tween(1) else KashishMotion.RubberPressSpring,
+        label = "rubber_press_scale_y"
     )
     this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            scaleX = scaleXAnim
+            scaleY = scaleYAnim
         }
         .clickable(
             interactionSource = interactionSource,
@@ -406,6 +454,8 @@ fun KashishTheme(
     themeId: String,
     content: @Composable () -> Unit
 ) {
+    val context = LocalContext.current
+    val reducedMotion = remember(context) { isSystemReducedMotionEnabled(context) }
     val palette = remember(themeId) { KashishThemes.byId(themeId) }
     val m3Scheme = remember(palette) {
         if (palette.isDark) {
@@ -437,6 +487,7 @@ fun KashishTheme(
 
     CompositionLocalProvider(
         LocalKashishTheme provides palette,
+        LocalReducedMotion provides reducedMotion,
         LocalOverscrollConfiguration provides null
     ) {
         MaterialTheme(
@@ -557,53 +608,73 @@ fun coverAmbientPalette(seedKey: String): Pair<Color, Color> {
 }
 
 /**
- * Centralized 60/90/120fps ColorOS 17 Living Flow Motion System:
- * Velocity-aware, interruptible spring physics with natural damping and instant direction reversal.
+ * Centralized 60/90/120fps Buttery-Smooth Rubber Motion System:
+ * Velocity-aware, interruptible spring physics with subtle rubber compression,
+ * controlled organic rebound, and zero excessive wobble.
  */
 object KashishMotion {
     const val SCREEN_TRANSITION_MS = 175
     const val PRESS_SCALE = 0.945f
     const val RELEASE_SCALE = 1.0f
 
-    // Instant tactile button/card feedback with subtle physical rebound
-    val LivingFlowTouchSpring = spring<Float>(
-        dampingRatio = 0.76f,
-        stiffness = 900f
+    // Tactile rubber press & controlled elastic rebound for buttons, capsules, chips
+    val RubberPressSpring = spring<Float>(
+        dampingRatio = 0.62f,
+        stiffness = 620f
     )
+
+    // Subtle organic bounce for cards, thumbnails, and interactive badges
+    val RubberCardSpring = spring<Float>(
+        dampingRatio = 0.66f,
+        stiffness = 500f
+    )
+
+    // Smooth, interruptible navigation tab scale spring
+    val RubberTabSpring = spring<Float>(
+        dampingRatio = 0.78f,
+        stiffness = 520f,
+        visibilityThreshold = 0.001f
+    )
+
+    // Elastic modal/dialog entrance & exit spring
+    val RubberDialogSpring = spring<Float>(
+        dampingRatio = 0.74f,
+        stiffness = 440f,
+        visibilityThreshold = 0.001f
+    )
+
+    // Instant tactile button/card feedback with subtle physical rebound
+    val LivingFlowTouchSpring = RubberPressSpring
 
     // Fluid pixel-based sheet expansion/contraction with sub-pixel settle (0.5px threshold eliminates end-of-travel snap)
     val LivingFlowSheetSpring = spring<Float>(
-        dampingRatio = 0.92f,
-        stiffness = 480f,
+        dampingRatio = 0.88f,
+        stiffness = 460f,
         visibilityThreshold = 0.5f
     )
 
     // Ultra-smooth normalized (0f..1f) morph spring for Full Player <-> Mini Player & Bottom Nav transitions
     val LivingFlowMorphSpring = spring<Float>(
-        dampingRatio = 0.92f,
-        stiffness = 460f,
+        dampingRatio = 0.86f,
+        stiffness = 440f,
         visibilityThreshold = 0.0005f
     )
 
     // Fast, interruptible tab and screen transitions
-    val LivingFlowTabSpring = spring<Float>(
-        dampingRatio = 0.88f,
-        stiffness = 580f,
-        visibilityThreshold = 0.001f
-    )
+    val LivingFlowTabSpring = RubberTabSpring
 
-    // Subtle elastic deformation & snap-back for swipeable cards/artwork
+    // Subtle elastic deformation & snap-back for swipeable cards/artwork/mini-player
     val LivingFlowElasticSpring = spring<Float>(
-        dampingRatio = 0.80f,
-        stiffness = 500f,
+        dampingRatio = 0.64f,
+        stiffness = 460f,
         visibilityThreshold = 0.5f
     )
 
-    val LiquidSpring = LivingFlowTouchSpring
+    val LiquidSpring = RubberPressSpring
     val ButterSnap = LivingFlowSheetSpring
     val IntOffsetSpring = spring<IntOffset>(
-        dampingRatio = 0.88f,
-        stiffness = 560f
+        dampingRatio = 0.82f,
+        stiffness = 520f
     )
 }
 
@@ -611,21 +682,185 @@ fun Modifier.kashishLiquidPress(
     pressedScale: Float = KashishMotion.PRESS_SCALE,
     onClick: () -> Unit
 ): Modifier = composed {
+    val reducedMotion = LocalReducedMotion.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (isPressed) pressedScale else KashishMotion.RELEASE_SCALE,
-        animationSpec = KashishMotion.LivingFlowTouchSpring,
-        label = "kashish_liquid_press"
+    val scaleXAnim by animateFloatAsState(
+        targetValue = if (isPressed && !reducedMotion) (pressedScale * 1.018f).coerceAtMost(0.992f) else KashishMotion.RELEASE_SCALE,
+        animationSpec = if (reducedMotion) tween(1) else KashishMotion.RubberCardSpring,
+        label = "kashish_rubber_liquid_x"
+    )
+    val scaleYAnim by animateFloatAsState(
+        targetValue = if (isPressed && !reducedMotion) (pressedScale * 0.985f).coerceAtLeast(0.88f) else KashishMotion.RELEASE_SCALE,
+        animationSpec = if (reducedMotion) tween(1) else KashishMotion.RubberCardSpring,
+        label = "kashish_rubber_liquid_y"
     )
     this
         .graphicsLayer {
-            scaleX = scale
-            scaleY = scale
+            scaleX = scaleXAnim
+            scaleY = scaleYAnim
         }
         .clickable(
             interactionSource = interactionSource,
             indication = null,
             onClick = onClick
         )
+}
+
+/**
+ * Elastic GPU-only rubber entrance wrapper for Dialogs, Bottom Sheets, and Popups.
+ */
+@Composable
+fun KashishRubberDialogSurface(
+    modifier: Modifier = Modifier,
+    slideUpPx: Float = 42f,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val reducedMotion = LocalReducedMotion.current
+    val scale = remember { Animatable(if (reducedMotion) 1f else 0.92f) }
+    val offsetY = remember { Animatable(if (reducedMotion) 0f else slideUpPx) }
+    val alpha = remember { Animatable(if (reducedMotion) 1f else 0f) }
+
+    LaunchedEffect(reducedMotion) {
+        if (reducedMotion) {
+            scale.snapTo(1f)
+            offsetY.snapTo(0f)
+            alpha.snapTo(1f)
+        } else {
+            launch { scale.animateTo(1f, KashishMotion.RubberDialogSpring) }
+            launch { offsetY.animateTo(0f, KashishMotion.LivingFlowSheetSpring) }
+            launch { alpha.animateTo(1f, tween(150)) }
+        }
+    }
+
+    Box(
+        modifier = modifier.graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+            translationY = offsetY.value
+            this.alpha = alpha.value
+        },
+        content = content
+    )
+}
+
+/**
+ * Smooth, subtle rubber-animated Play/Pause badge overlay for music thumbnails.
+ * Uses `updateTransition` + spring physics on GPU `graphicsLayer` with reduced-motion support.
+ */
+@Composable
+fun KashishThumbnailPlayPauseBadge(
+    isActive: Boolean,
+    isPlaying: Boolean,
+    isBuffering: Boolean,
+    badgeSize: Dp = 26.dp,
+    modifier: Modifier = Modifier
+) {
+    val t = LocalKashishTheme.current
+    val reducedMotion = LocalReducedMotion.current
+    val stateKey = when {
+        !isActive -> 0
+        isBuffering -> 1
+        isPlaying -> 2
+        else -> 3
+    }
+    val transition = updateTransition(targetState = stateKey, label = "thumb_play_pause_transition")
+    val badgeScale by transition.animateFloat(
+        transitionSpec = {
+            if (reducedMotion) tween(1) else KashishMotion.RubberCardSpring
+        },
+        label = "thumb_badge_scale"
+    ) { key ->
+        when (key) {
+            0 -> 0f
+            1 -> 0.96f
+            2 -> 1.04f
+            else -> 0.94f
+        }
+    }
+    val badgeAlpha by transition.animateFloat(
+        transitionSpec = {
+            if (reducedMotion) tween(1) else tween(140)
+        },
+        label = "thumb_badge_alpha"
+    ) { key -> if (key == 0) 0f else 1f }
+
+    if (badgeAlpha <= 0.01f && !isActive) return
+
+    Box(
+        modifier = modifier
+            .size(badgeSize)
+            .graphicsLayer {
+                scaleX = badgeScale
+                scaleY = badgeScale
+                alpha = badgeAlpha
+            }
+            .clip(CircleShape)
+            .background(t.ytmAccent.copy(alpha = 0.94f)),
+        contentAlignment = Alignment.Center
+    ) {
+        when {
+            isBuffering -> {
+                CircularProgressIndicator(
+                    color = t.ytmChipActiveText,
+                    strokeWidth = 1.8.dp,
+                    modifier = Modifier.size(badgeSize * 0.54f)
+                )
+            }
+            else -> {
+                Icon(
+                    imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    contentDescription = if (isPlaying) "Playing" else "Paused",
+                    tint = t.ytmChipActiveText,
+                    modifier = Modifier.size(badgeSize * 0.62f)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Minimal, elegant single-line developer credit (`Crafted with ♥ by Jay`) with a subtle
+ * theme-matched pink accent and zero extra card, border, background, or container.
+ */
+@Composable
+fun KashishDeveloperCredit(modifier: Modifier = Modifier) {
+    val t = LocalKashishTheme.current
+    val textColor = remember(t.id, t.isDark) {
+        when (t.id) {
+            "light" -> Color(0xFFB82E62).copy(alpha = 0.84f)
+            "pastel" -> Color(0xFF9F3E86).copy(alpha = 0.84f)
+            "liquid-glass" -> Color(0xFFF472B6).copy(alpha = 0.82f)
+            else -> Color(0xFFF9A8D4).copy(alpha = 0.78f)
+        }
+    }
+    val heartColor = remember(t.id, t.isDark) {
+        if (t.isDark) Color(0xFFF43F5E).copy(alpha = 0.92f) else Color(0xFFD6336C).copy(alpha = 0.94f)
+    }
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = buildAnnotatedString {
+                withStyle(SpanStyle(color = textColor, fontWeight = FontWeight.Medium)) {
+                    append("Crafted with ")
+                }
+                withStyle(SpanStyle(color = heartColor, fontWeight = FontWeight.SemiBold)) {
+                    append("♥")
+                }
+                withStyle(SpanStyle(color = textColor, fontWeight = FontWeight.Medium)) {
+                    append(" by Jay")
+                }
+            },
+            fontSize = 11.5.sp,
+            fontFamily = KashishFonts.Body,
+            letterSpacing = 0.4.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Clip,
+            textAlign = TextAlign.Center
+        )
+    }
 }

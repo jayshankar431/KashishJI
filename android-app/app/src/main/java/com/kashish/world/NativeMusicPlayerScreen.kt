@@ -98,6 +98,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -311,6 +312,40 @@ object NativeMusicSession {
             treble,
             resolvedPreset
         )
+    }
+
+    /**
+     * Reconnects the UI session state and media callbacks to an already-running
+     * playback service after Recent Apps dismissal / Activity recreation without
+     * ever resetting or interrupting ExoPlayer.
+     */
+    fun syncFromEngine(context: Context) {
+        val appCtx = context.applicationContext
+        initEq(appCtx)
+        val st = NativeMusicPlayerEngine.playbackStateFlow.value
+        if (st.videoId.isBlank()) return
+        synchronized(queueLock) {
+            val activeQueue = _queue.value
+            val existingIdx = activeQueue.indexOfFirst { it.videoId == st.videoId }
+            val resolvedSong = if (existingIdx >= 0) {
+                activeQueue[existingIdx]
+            } else {
+                _quickPicks.value.firstOrNull { it.videoId == st.videoId }
+                    ?: NativeSongItem(
+                        videoId = st.videoId,
+                        title = st.title.ifBlank { "Untitled Song" },
+                        artist = st.artist.ifBlank { "Music Artist" },
+                        thumbnail = st.thumbnail
+                    )
+            }
+            currentActiveSong = resolvedSong
+            if (existingIdx >= 0) {
+                currentQueueIndex = existingIdx
+            } else if (activeQueue.isEmpty()) {
+                _queue.value = listOf(resolvedSong)
+                currentQueueIndex = 0
+            }
+        }
     }
 
     fun toggleShuffle() {
@@ -942,6 +977,31 @@ private fun formatDurationMmSs(seconds: Double): String {
     return "$m:${s.toString().padStart(2, '0')}"
 }
 
+/**
+ * Strictly keys Coil image requests by both videoId and exact thumbnail URL hash
+ * and clears stale placeholders so rapid track changes never display a previous song's cover art.
+ */
+@Composable
+private fun rememberStrictArtworkRequest(
+    context: Context,
+    videoId: String,
+    thumbnail: String,
+    crossfadeMs: Int = 0
+): ImageRequest = remember(videoId, thumbnail, crossfadeMs) {
+    val cacheKey = "art_${videoId}_${thumbnail.hashCode()}"
+    ImageRequest.Builder(context)
+        .data(thumbnail)
+        .memoryCacheKey(cacheKey)
+        .diskCacheKey(cacheKey)
+        .placeholder(null)
+        .error(null)
+        .allowHardware(true)
+        .apply {
+            if (crossfadeMs > 0) crossfade(crossfadeMs)
+        }
+        .build()
+}
+
 @Composable
 fun NativeMusicPlayerScreen(
     initialSearchQuery: String,
@@ -962,12 +1022,17 @@ fun NativeMusicPlayerScreen(
     val favorites by dao.observeFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
     val favoriteIds = remember(favorites) { favorites.map { it.videoId }.toSet() }
 
-    // Observe ONLY activeVideoId (not 1s position ticks) so LazyColumn scrolling stays locked at 120fps during playback!
-    val activeVideoId by remember {
+    // Observe ONLY (videoId, isPlaying, isBuffering) — never 1s position ticks — so LazyColumn stays locked at 120fps!
+    val activeTrackVisual by remember {
         NativeMusicPlayerEngine.playbackStateFlow
-            .map { it.videoId }
+            .map { Triple(it.videoId, it.isPlaying, it.isBuffering) }
             .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = NativeMusicPlayerEngine.playbackStateFlow.value.videoId)
+    }.collectAsStateWithLifecycle(
+        initialValue = NativeMusicPlayerEngine.playbackStateFlow.value.let {
+            Triple(it.videoId, it.isPlaying, it.isBuffering)
+        }
+    )
+    val (activeVideoId, isActiveTrackPlaying, isActiveTrackBuffering) = activeTrackVisual
     val quickPicks by NativeMusicSession.quickPicks.collectAsStateWithLifecycle()
     val seedLabel by NativeMusicSession.quickPicksSeedLabel.collectAsStateWithLifecycle()
     val isQuickPicksLoading by NativeMusicSession.isQuickPicksLoading.collectAsStateWithLifecycle()
@@ -1041,13 +1106,13 @@ fun NativeMusicPlayerScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(44.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(t.inputBg)
-                        .border(1.dp, t.ytmBorder, RoundedCornerShape(999.dp))
-                        .clickable {
+                        .kashishTouchClickable(pressedScale = 0.97f) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             isFullSearchOpen = true
                         }
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(t.inputBg)
+                        .border(1.dp, t.ytmBorder, RoundedCornerShape(999.dp))
                         .padding(start = 14.dp, end = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1090,17 +1155,17 @@ fun NativeMusicPlayerScreen(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
+                        .kashishTouchClickable(pressedScale = 0.91f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenEqualizer()
+                        }
                         .clip(CircleShape)
                         .background(if (isEqActive) t.ytmAccentSoft else t.ytmSurface)
                         .border(
                             1.dp,
                             if (isEqActive) t.ytmAccent else t.ytmBorder,
                             CircleShape
-                        )
-                        .clickable {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onOpenEqualizer()
-                        },
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1125,13 +1190,13 @@ fun NativeMusicPlayerScreen(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
-                        .clip(CircleShape)
-                        .background(t.ytmSurface)
-                        .border(1.dp, t.ytmBorder, CircleShape)
-                        .clickable {
+                        .kashishTouchClickable(pressedScale = 0.91f) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onOpenLibrary()
-                        },
+                        }
+                        .clip(CircleShape)
+                        .background(t.ytmSurface)
+                        .border(1.dp, t.ytmBorder, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1154,6 +1219,12 @@ fun NativeMusicPlayerScreen(
                     val active = selectedMood == mood && searchResults.isEmpty()
                     Box(
                         modifier = Modifier
+                            .kashishTouchClickable(pressedScale = 0.93f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                searchQuery = ""
+                                searchResults = emptyList()
+                                selectedMood = mood
+                            }
                             .clip(RoundedCornerShape(999.dp))
                             .background(if (active) t.ytmChipActiveBg else t.ytmChipBg)
                             .border(
@@ -1161,12 +1232,6 @@ fun NativeMusicPlayerScreen(
                                 if (active) t.ytmChipActiveBg else t.ytmBorder,
                                 RoundedCornerShape(999.dp)
                             )
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                searchQuery = ""
-                                searchResults = emptyList()
-                                selectedMood = mood
-                            }
                             .padding(horizontal = 14.dp, vertical = 7.dp)
                     ) {
                         Text(
@@ -1203,14 +1268,21 @@ fun NativeMusicPlayerScreen(
                 )
             }
             items(searchResults, key = { "sr_${it.videoId}" }, contentType = { "song_row" }) { song ->
+                val isCurrent = activeVideoId == song.videoId
                 SongListRowCard(
                     song = song,
-                    isActive = activeVideoId == song.videoId,
+                    isActive = isCurrent,
+                    isPlaying = isCurrent && isActiveTrackPlaying,
+                    isBuffering = isCurrent && isActiveTrackBuffering,
                     isFavorite = favoriteIds.contains(song.videoId),
                     onPlay = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        NativeMusicSession.playSong(context, song, searchResults)
-                        onOpenNowPlaying()
+                        if (isCurrent) {
+                            NativeMusicSession.togglePlayPause()
+                        } else {
+                            NativeMusicSession.playSong(context, song, searchResults)
+                            onOpenNowPlaying()
+                        }
                     },
                     onToggleFavorite = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1252,15 +1324,20 @@ fun NativeMusicPlayerScreen(
                                     durationText = rec.durationText
                                 )
                                 val isCurrent = activeVideoId == song.videoId
+                                val recArtReq = rememberStrictArtworkRequest(context, song.videoId, song.thumbnail)
                                 Column(
                                     modifier = Modifier
                                         .width(108.dp)
-                                        .kashishTouchClickable(pressedScale = 0.95f) {
+                                        .kashishTouchClickable(pressedScale = 0.94f) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            val recList = recentTracks.map {
-                                                NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText)
+                                            if (isCurrent) {
+                                                NativeMusicSession.togglePlayPause()
+                                            } else {
+                                                val recList = recentTracks.map {
+                                                    NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText)
+                                                }
+                                                NativeMusicSession.playSong(context, song, recList)
                                             }
-                                            NativeMusicSession.playSong(context, song, recList)
                                         }
                                         .padding(bottom = 2.dp)
                                 ) {
@@ -1277,10 +1354,19 @@ fun NativeMusicPlayerScreen(
                                             )
                                     ) {
                                         AsyncImage(
-                                            model = song.thumbnail,
+                                            model = recArtReq,
                                             contentDescription = song.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
+                                        )
+                                        KashishThumbnailPlayPauseBadge(
+                                            isActive = isCurrent,
+                                            isPlaying = isActiveTrackPlaying,
+                                            isBuffering = isActiveTrackBuffering,
+                                            badgeSize = 24.dp,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(6.dp)
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -1388,10 +1474,16 @@ fun NativeMusicPlayerScreen(
                             QuickPickSquareTile(
                                 song = song,
                                 isActive = isCurrent,
+                                isPlaying = isCurrent && isActiveTrackPlaying,
+                                isBuffering = isCurrent && isActiveTrackBuffering,
                                 modifier = Modifier.weight(1f),
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    NativeMusicSession.playSong(context, song, quickPicks)
+                                    if (isCurrent) {
+                                        NativeMusicSession.togglePlayPause()
+                                    } else {
+                                        NativeMusicSession.playSong(context, song, quickPicks)
+                                    }
                                 }
                             )
                         }
@@ -2140,10 +2232,14 @@ private fun NativeMusicSearchOverlay(
 private fun QuickPickSquareTile(
     song: NativeSongItem,
     isActive: Boolean,
+    isPlaying: Boolean = false,
+    isBuffering: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val t = LocalKashishTheme.current
+    val artReq = rememberStrictArtworkRequest(context, song.videoId, song.thumbnail)
     Column(
         modifier = modifier
             .kashishLiquidPress(pressedScale = 0.94f, onClick = onClick)
@@ -2162,29 +2258,20 @@ private fun QuickPickSquareTile(
                 )
         ) {
             AsyncImage(
-                model = song.thumbnail,
+                model = artReq,
                 contentDescription = song.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            if (isActive) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp)
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(t.ytmAccent),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MusicNote,
-                        contentDescription = "Playing",
-                        tint = t.ytmChipActiveText,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            }
+            KashishThumbnailPlayPauseBadge(
+                isActive = isActive,
+                isPlaying = isPlaying,
+                isBuffering = isBuffering,
+                badgeSize = 26.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+            )
         }
         Spacer(modifier = Modifier.height(6.dp))
         Text(
@@ -2215,12 +2302,17 @@ private fun SongListRowCard(
     isActive: Boolean,
     isFavorite: Boolean,
     onPlay: () -> Unit,
-    onToggleFavorite: () -> Unit
+    onToggleFavorite: () -> Unit,
+    isPlaying: Boolean = false,
+    isBuffering: Boolean = false
 ) {
+    val context = LocalContext.current
     val t = LocalKashishTheme.current
+    val artReq = rememberStrictArtworkRequest(context, song.videoId, song.thumbnail)
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .kashishLiquidPress(pressedScale = 0.96f, onClick = onPlay)
             .clip(RoundedCornerShape(16.dp))
             .background(if (isActive) t.ytmAccentSoft else t.ytmSurface)
             .border(
@@ -2228,19 +2320,36 @@ private fun SongListRowCard(
                 if (isActive) t.ytmAccent else t.ytmBorder,
                 RoundedCornerShape(16.dp)
             )
-            .kashishLiquidPress(pressedScale = 0.94f, onClick = onPlay)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AsyncImage(
-            model = song.thumbnail,
-            contentDescription = song.title,
-            contentScale = ContentScale.Crop,
+        Box(
             modifier = Modifier
                 .size(52.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(t.ytmSurfaceElevated)
-        )
+        ) {
+            AsyncImage(
+                model = artReq,
+                contentDescription = song.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            if (isActive) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.28f))
+                )
+            }
+            KashishThumbnailPlayPauseBadge(
+                isActive = isActive,
+                isPlaying = isPlaying,
+                isBuffering = isBuffering,
+                badgeSize = 24.dp,
+                modifier = Modifier.align(Alignment.Center)
+            )
+        }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -2259,7 +2368,12 @@ private fun SongListRowCard(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onToggleFavorite) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .kashishTouchClickable(pressedScale = 0.85f, onClick = onToggleFavorite),
+            contentAlignment = Alignment.Center
+        ) {
             Icon(
                 imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
                 contentDescription = "Favorite",
@@ -2369,19 +2483,19 @@ fun NativeMiniPlayerBar(
                             }
                         }
                         scope.launch {
-                            dragOffsetY.animateTo(0f, tween(durationMillis = 110))
+                            dragOffsetY.animateTo(0f, KashishMotion.LivingFlowElasticSpring)
                         }
                         scope.launch {
-                            dragOffsetX.animateTo(0f, tween(durationMillis = 110))
+                            dragOffsetX.animateTo(0f, KashishMotion.LivingFlowElasticSpring)
                         }
                         gestureAxis = 0
                     },
                     onDragCancel = {
                         scope.launch {
-                            dragOffsetY.animateTo(0f, tween(durationMillis = 110))
+                            dragOffsetY.animateTo(0f, KashishMotion.LivingFlowElasticSpring)
                         }
                         scope.launch {
-                            dragOffsetX.animateTo(0f, tween(durationMillis = 110))
+                            dragOffsetX.animateTo(0f, KashishMotion.LivingFlowElasticSpring)
                         }
                         gestureAxis = 0
                     }
@@ -2389,6 +2503,7 @@ fun NativeMiniPlayerBar(
             }
             .clickable(onClick = onExpand)
     ) {
+        val miniBarArtReq = rememberStrictArtworkRequest(context, playback.videoId, playback.thumbnail)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2396,7 +2511,7 @@ fun NativeMiniPlayerBar(
             verticalAlignment = Alignment.CenterVertically
         ) {
             AsyncImage(
-                model = playback.thumbnail,
+                model = miniBarArtReq,
                 contentDescription = playback.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -2422,9 +2537,11 @@ fun NativeMiniPlayerBar(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            IconButton(
-                onClick = { NativeMusicSession.togglePlayPause() },
-                modifier = Modifier.size(38.dp)
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .kashishTouchClickable(pressedScale = 0.88f) { NativeMusicSession.togglePlayPause() },
+                contentAlignment = Alignment.Center
             ) {
                 if (playback.isBuffering) {
                     CircularProgressIndicator(
@@ -2441,9 +2558,11 @@ fun NativeMiniPlayerBar(
                     )
                 }
             }
-            IconButton(
-                onClick = { NativeMusicSession.skipNext(context) },
-                modifier = Modifier.size(38.dp)
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .kashishTouchClickable(pressedScale = 0.88f) { NativeMusicSession.skipNext(context) },
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SkipNext,
@@ -2638,10 +2757,11 @@ fun NativeUnifiedMusicPlayerSheet(
         val loader = Coil.imageLoader(context)
         candidates.forEach { song ->
             if (song.thumbnail.startsWith("http", ignoreCase = true)) {
+                val cacheKey = "art_${song.videoId}_${song.thumbnail.hashCode()}"
                 val req = ImageRequest.Builder(context)
                     .data(song.thumbnail)
-                    .memoryCacheKey("art_${song.videoId}")
-                    .diskCacheKey("art_${song.videoId}")
+                    .memoryCacheKey(cacheKey)
+                    .diskCacheKey(cacheKey)
                     .build()
                 loader.enqueue(req)
             }
@@ -2674,6 +2794,7 @@ fun NativeUnifiedMusicPlayerSheet(
         coverAmbientPalette(playback.videoId)
     }
 
+    val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
     val viewConfig = androidx.compose.ui.platform.LocalViewConfiguration.current
     val sheetScope = rememberCoroutineScope()
@@ -2701,10 +2822,15 @@ fun NativeUnifiedMusicPlayerSheet(
             return@LaunchedEffect
         }
         internalDrivenTarget = null
-        expandFraction.animateTo(
-            targetValue = if (isExpanded) 1f else 0f,
-            animationSpec = KashishMotion.LivingFlowMorphSpring
-        )
+        val target = if (isExpanded) 1f else 0f
+        if (reducedMotion) {
+            expandFraction.snapTo(target)
+        } else {
+            expandFraction.animateTo(
+                targetValue = target,
+                animationSpec = KashishMotion.LivingFlowMorphSpring
+            )
+        }
     }
 
     fun collapseToMiniPlayer(initialVelocity: Float = 0f) {
@@ -2714,11 +2840,15 @@ fun NativeUnifiedMusicPlayerSheet(
             onExpandChange(false)
         }
         sheetScope.launch {
-            expandFraction.animateTo(
-                targetValue = 0f,
-                animationSpec = KashishMotion.LivingFlowMorphSpring,
-                initialVelocity = initialVelocity
-            )
+            if (reducedMotion) {
+                expandFraction.snapTo(0f)
+            } else {
+                expandFraction.animateTo(
+                    targetValue = 0f,
+                    animationSpec = KashishMotion.LivingFlowMorphSpring,
+                    initialVelocity = initialVelocity
+                )
+            }
         }
     }
 
@@ -2729,11 +2859,15 @@ fun NativeUnifiedMusicPlayerSheet(
         }
         sheetScope.launch {
             miniDismissOffsetPx.snapTo(0f)
-            expandFraction.animateTo(
-                targetValue = 1f,
-                animationSpec = KashishMotion.LivingFlowMorphSpring,
-                initialVelocity = initialVelocity
-            )
+            if (reducedMotion) {
+                expandFraction.snapTo(1f)
+            } else {
+                expandFraction.animateTo(
+                    targetValue = 1f,
+                    animationSpec = KashishMotion.LivingFlowMorphSpring,
+                    initialVelocity = initialVelocity
+                )
+            }
         }
     }
 
@@ -3127,24 +3261,26 @@ fun NativeUnifiedMusicPlayerSheet(
             AnimatedContent(
                 targetState = activeBottomTab,
                 transitionSpec = {
-                    if (targetState == "upnext") {
+                    if (reducedMotion) {
+                        fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                    } else if (targetState == "upnext") {
                         (slideInVertically(
                             initialOffsetY = { it / 4 },
-                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
-                        ) + fadeIn(tween(180))) togetherWith
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 440f)
+                        ) + fadeIn(tween(170))) togetherWith
                             (slideOutVertically(
                                 targetOffsetY = { -it / 6 },
-                                animationSpec = tween(140)
-                            ) + fadeOut(tween(120)))
+                                animationSpec = tween(135)
+                            ) + fadeOut(tween(115)))
                     } else {
                         (slideInVertically(
                             initialOffsetY = { -it / 6 },
-                            animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f)
-                        ) + fadeIn(tween(180))) togetherWith
+                            animationSpec = spring(dampingRatio = 0.78f, stiffness = 440f)
+                        ) + fadeIn(tween(170))) togetherWith
                             (slideOutVertically(
                                 targetOffsetY = { it / 4 },
-                                animationSpec = tween(140)
-                            ) + fadeOut(tween(120)))
+                                animationSpec = tween(135)
+                            ) + fadeOut(tween(115)))
                     }
                 },
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -3243,34 +3379,37 @@ fun NativeUnifiedMusicPlayerSheet(
                     AnimatedContent(
                         targetState = Triple(playback.videoId, playback.thumbnail, playback.title),
                         transitionSpec = {
-                            val dir = if (lastSkipDirection < 0) -1 else 1
-                            (slideInHorizontally(
-                                initialOffsetX = { w -> dir * (w / 3) },
-                                animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f)
-                            ) + fadeIn(tween(150))) togetherWith
-                                (slideOutHorizontally(
-                                    targetOffsetX = { w -> -dir * (w / 4) },
-                                    animationSpec = tween(130)
-                                ) + fadeOut(tween(110)))
+                            if (reducedMotion) {
+                                fadeIn(tween(1)) togetherWith fadeOut(tween(1))
+                            } else {
+                                val dir = if (lastSkipDirection < 0) -1 else 1
+                                (slideInHorizontally(
+                                    initialOffsetX = { w -> dir * (w / 3) },
+                                    animationSpec = spring(dampingRatio = 0.78f, stiffness = 460f)
+                                ) + fadeIn(tween(150))) togetherWith
+                                    (slideOutHorizontally(
+                                        targetOffsetX = { w -> -dir * (w / 4) },
+                                        animationSpec = tween(130)
+                                    ) + fadeOut(tween(110)))
+                            }
                         },
                         label = "artwork_swipe_transition",
                         modifier = Modifier.fillMaxSize()
                     ) { (vid, thumb, title) ->
-                        val artworkRequest = remember(vid, thumb) {
-                            ImageRequest.Builder(context)
-                                .data(thumb)
-                                .memoryCacheKey("art_$vid")
-                                .diskCacheKey("art_$vid")
-                                .allowHardware(true)
-                                .crossfade(120)
-                                .build()
+                        key(vid, thumb) {
+                            val artworkRequest = rememberStrictArtworkRequest(
+                                context = context,
+                                videoId = vid,
+                                thumbnail = thumb,
+                                crossfadeMs = if (reducedMotion) 0 else 110
+                            )
+                            AsyncImage(
+                                model = artworkRequest,
+                                contentDescription = title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
                         }
-                        AsyncImage(
-                            model = artworkRequest,
-                            contentDescription = title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
                     }
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showArtworkLyrics,
@@ -3505,12 +3644,14 @@ fun NativeUnifiedMusicPlayerSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            NativeMusicSession.toggleShuffle()
-                        },
-                        modifier = Modifier.size(48.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .kashishTouchClickable(pressedScale = 0.86f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                NativeMusicSession.toggleShuffle()
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Shuffle,
@@ -3520,12 +3661,14 @@ fun NativeUnifiedMusicPlayerSheet(
                         )
                     }
 
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            NativeMusicSession.skipPrevious(context)
-                        },
-                        modifier = Modifier.size(52.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .kashishTouchClickable(pressedScale = 0.86f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                NativeMusicSession.skipPrevious(context)
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipPrevious,
@@ -3538,7 +3681,7 @@ fun NativeUnifiedMusicPlayerSheet(
                     Box(
                         modifier = Modifier
                             .size(68.dp)
-                            .kashishTouchClickable(pressedScale = 0.92f) {
+                            .kashishTouchClickable(pressedScale = 0.90f) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 NativeMusicSession.togglePlayPause()
                             }
@@ -3562,12 +3705,14 @@ fun NativeUnifiedMusicPlayerSheet(
                         }
                     }
 
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            NativeMusicSession.skipNext(context)
-                        },
-                        modifier = Modifier.size(52.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .kashishTouchClickable(pressedScale = 0.86f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                NativeMusicSession.skipNext(context)
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.SkipNext,
@@ -3577,12 +3722,14 @@ fun NativeUnifiedMusicPlayerSheet(
                         )
                     }
 
-                    IconButton(
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            NativeMusicSession.cycleRepeatMode()
-                        },
-                        modifier = Modifier.size(48.dp)
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .kashishTouchClickable(pressedScale = 0.86f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                NativeMusicSession.cycleRepeatMode()
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (repeatMode == NativeRepeatMode.ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
@@ -3943,12 +4090,12 @@ fun NativeUnifiedMusicPlayerSheet(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(if (upNextSelected) t.ytmSurfaceElevated else Color.Transparent)
-                        .clickable {
+                        .kashishTouchClickable(pressedScale = 0.93f) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             activeBottomTab = if (upNextSelected) "player" else "upnext"
                         }
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (upNextSelected) t.ytmSurfaceElevated else Color.Transparent)
                         .padding(vertical = 9.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
@@ -3971,12 +4118,12 @@ fun NativeUnifiedMusicPlayerSheet(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(t.ytmAccentSoft)
-                        .clickable {
+                        .kashishTouchClickable(pressedScale = 0.93f) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             showSearchInPlayer = true
                         }
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(t.ytmAccentSoft)
                         .padding(vertical = 9.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
@@ -3999,11 +4146,11 @@ fun NativeUnifiedMusicPlayerSheet(
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable {
+                        .kashishTouchClickable(pressedScale = 0.93f) {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             showLibraryInPlayer = true
                         }
+                        .clip(RoundedCornerShape(999.dp))
                         .padding(vertical = 9.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
@@ -4099,14 +4246,11 @@ fun NativeUnifiedMusicPlayerSheet(
                                     .clickable { expandToFullPlayer() },
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val miniArtReq = remember(playback.videoId, playback.thumbnail) {
-                                    ImageRequest.Builder(context)
-                                        .data(playback.thumbnail)
-                                        .memoryCacheKey("art_${playback.videoId}")
-                                        .diskCacheKey("art_${playback.videoId}")
-                                        .allowHardware(true)
-                                        .build()
-                                }
+                                val miniArtReq = rememberStrictArtworkRequest(
+                                    context = context,
+                                    videoId = playback.videoId,
+                                    thumbnail = playback.thumbnail
+                                )
                                 AsyncImage(
                                     model = miniArtReq,
                                     contentDescription = playback.title,
@@ -4135,9 +4279,11 @@ fun NativeUnifiedMusicPlayerSheet(
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = { NativeMusicSession.togglePlayPause() },
-                                modifier = Modifier.size(44.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .kashishTouchClickable(pressedScale = 0.88f) { NativeMusicSession.togglePlayPause() },
+                                contentAlignment = Alignment.Center
                             ) {
                                 if (playback.isBuffering) {
                                     CircularProgressIndicator(
@@ -4154,9 +4300,11 @@ fun NativeUnifiedMusicPlayerSheet(
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = { NativeMusicSession.skipNext(context) },
-                                modifier = Modifier.size(44.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .kashishTouchClickable(pressedScale = 0.88f) { NativeMusicSession.skipNext(context) },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.SkipNext,
@@ -4225,64 +4373,66 @@ fun NativeUnifiedMusicPlayerSheet(
                     .clickable { showSleepTimerSheet = false },
                 contentAlignment = Alignment.BottomCenter
             ) {
-                KashishSurfaceCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(enabled = false) {},
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    containerColor = t.ytmSheetBg,
-                    borderColor = t.ytmBorder
-                ) {
-                    Column(
+                KashishRubberDialogSurface(modifier = Modifier.fillMaxWidth()) {
+                    KashishSurfaceCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(horizontal = 20.dp, vertical = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                            .clickable(enabled = false) {},
+                        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                        containerColor = t.ytmSheetBg,
+                        borderColor = t.ytmBorder
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .navigationBarsPadding()
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Sleep Timer",
-                                color = t.ytmText,
-                                fontSize = 19.sp,
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Bold
-                            )
-                            IconButton(onClick = { showSleepTimerSheet = false }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmText)
-                            }
-                        }
-                        listOf(
-                            0 to "Off (Cancel Timer)",
-                            -1 to "End of current track",
-                            10 to "10 minutes",
-                            15 to "15 minutes",
-                            30 to "30 minutes",
-                            45 to "45 minutes",
-                            60 to "60 minutes"
-                        ).forEach { (mins, label) ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(t.ytmSurface)
-                                    .border(1.dp, t.ytmBorder, RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        when (mins) {
-                                            0 -> NativeMusicSession.cancelSleepTimer()
-                                            -1 -> NativeMusicSession.setSleepAtEndOfTrack()
-                                            else -> NativeMusicSession.setSleepTimerMinutes(mins)
-                                        }
-                                        Toast.makeText(context, "Sleep timer: $label", Toast.LENGTH_SHORT).show()
-                                        showSleepTimerSheet = false
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 13.dp)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(label, color = t.ytmText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                Text(
+                                    text = "Sleep Timer",
+                                    color = t.ytmText,
+                                    fontSize = 19.sp,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                IconButton(onClick = { showSleepTimerSheet = false }) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmText)
+                                }
+                            }
+                            listOf(
+                                0 to "Off (Cancel Timer)",
+                                -1 to "End of current track",
+                                10 to "10 minutes",
+                                15 to "15 minutes",
+                                30 to "30 minutes",
+                                45 to "45 minutes",
+                                60 to "60 minutes"
+                            ).forEach { (mins, label) ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .kashishTouchClickable(pressedScale = 0.96f) {
+                                            when (mins) {
+                                                0 -> NativeMusicSession.cancelSleepTimer()
+                                                -1 -> NativeMusicSession.setSleepAtEndOfTrack()
+                                                else -> NativeMusicSession.setSleepTimerMinutes(mins)
+                                            }
+                                            Toast.makeText(context, "Sleep timer: $label", Toast.LENGTH_SHORT).show()
+                                            showSleepTimerSheet = false
+                                        }
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(t.ytmSurface)
+                                        .border(1.dp, t.ytmBorder, RoundedCornerShape(14.dp))
+                                        .padding(horizontal = 16.dp, vertical = 13.dp)
+                                ) {
+                                    Text(label, color = t.ytmText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                }
                             }
                         }
                     }
@@ -4397,130 +4547,132 @@ fun NativeEqualizerModal(onDismiss: () -> Unit) {
                 .clickable(onClick = onDismiss),
             contentAlignment = Alignment.BottomCenter
         ) {
-            KashishSurfaceCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = false) {},
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                containerColor = t.ytmSheetBg,
-                borderColor = t.ytmBorder
-            ) {
-                Column(
+            KashishRubberDialogSurface(modifier = Modifier.fillMaxWidth()) {
+                KashishSurfaceCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .clickable(enabled = false) {},
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    containerColor = t.ytmSheetBg,
+                    borderColor = t.ytmBorder
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 20.dp, vertical = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Column {
-                            Text(
-                                text = "Studio Equalizer",
-                                color = t.ytmText,
-                                fontSize = 19.sp,
-                                fontFamily = FontFamily.Serif,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "Active preset: ${eq.preset}",
-                                color = t.ytmAccent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmText)
-                        }
-                    }
-
-                    // Preset Pills
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(EQ_PRESETS, key = { it.name }) { preset ->
-                            val selected = eq.preset.equals(preset.name, ignoreCase = true)
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (selected) t.ytmChipActiveBg else t.ytmChipBg)
-                                    .border(
-                                        1.dp,
-                                        if (selected) t.ytmChipActiveBg else t.ytmBorder,
-                                        RoundedCornerShape(999.dp)
-                                    )
-                                    .clickable {
-                                        NativeMusicSession.updateEq(
-                                            context,
-                                            preset.bass,
-                                            preset.mid,
-                                            preset.treble,
-                                            preset.name
-                                        )
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
-                            ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
                                 Text(
-                                    text = preset.name,
-                                    color = if (selected) t.ytmChipActiveText else t.ytmChipText,
+                                    text = "Studio Equalizer",
+                                    color = t.ytmText,
+                                    fontSize = 19.sp,
+                                    fontFamily = FontFamily.Serif,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Active preset: ${eq.preset}",
+                                    color = t.ytmAccent,
                                     fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
+                            IconButton(onClick = onDismiss) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmText)
+                            }
                         }
-                    }
 
-                    EqBandSlider(
-                        label = "Bass (60Hz – 250Hz)",
-                        valueDb = eq.bassDb,
-                        onValueChange = { next ->
-                            NativeMusicSession.updateEq(context, next, eq.midDb, eq.trebleDb, "Custom")
+                        // Preset Pills
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(EQ_PRESETS, key = { it.name }) { preset ->
+                                val selected = eq.preset.equals(preset.name, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .kashishTouchClickable(pressedScale = 0.93f) {
+                                            NativeMusicSession.updateEq(
+                                                context,
+                                                preset.bass,
+                                                preset.mid,
+                                                preset.treble,
+                                                preset.name
+                                            )
+                                        }
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (selected) t.ytmChipActiveBg else t.ytmChipBg)
+                                        .border(
+                                            1.dp,
+                                            if (selected) t.ytmChipActiveBg else t.ytmBorder,
+                                            RoundedCornerShape(999.dp)
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = preset.name,
+                                        color = if (selected) t.ytmChipActiveText else t.ytmChipText,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
                         }
-                    )
-                    EqBandSlider(
-                        label = "Mid (500Hz – 2kHz)",
-                        valueDb = eq.midDb,
-                        onValueChange = { next ->
-                            NativeMusicSession.updateEq(context, eq.bassDb, next, eq.trebleDb, "Custom")
-                        }
-                    )
-                    EqBandSlider(
-                        label = "Treble (4kHz – 16kHz)",
-                        valueDb = eq.trebleDb,
-                        onValueChange = { next ->
-                            NativeMusicSession.updateEq(context, eq.bassDb, eq.midDb, next, "Custom")
-                        }
-                    )
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Button(
-                            onClick = {
-                                NativeMusicSession.updateEq(context, 0, 0, 0, "Flat")
-                            },
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = t.ytmChipBg,
-                                contentColor = t.ytmText
-                            ),
-                            border = BorderStroke(1.dp, t.ytmBorder),
-                            modifier = Modifier.weight(1f)
+                        EqBandSlider(
+                            label = "Bass (60Hz – 250Hz)",
+                            valueDb = eq.bassDb,
+                            onValueChange = { next ->
+                                NativeMusicSession.updateEq(context, next, eq.midDb, eq.trebleDb, "Custom")
+                            }
+                        )
+                        EqBandSlider(
+                            label = "Mid (500Hz – 2kHz)",
+                            valueDb = eq.midDb,
+                            onValueChange = { next ->
+                                NativeMusicSession.updateEq(context, eq.bassDb, next, eq.trebleDb, "Custom")
+                            }
+                        )
+                        EqBandSlider(
+                            label = "Treble (4kHz – 16kHz)",
+                            valueDb = eq.trebleDb,
+                            onValueChange = { next ->
+                                NativeMusicSession.updateEq(context, eq.bassDb, eq.midDb, next, "Custom")
+                            }
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text("Reset Flat", fontWeight = FontWeight.SemiBold)
-                        }
-                        Button(
-                            onClick = onDismiss,
-                            shape = RoundedCornerShape(999.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = t.ytmAccent,
-                                contentColor = t.ytmChipActiveText
-                            ),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("Done", fontWeight = FontWeight.Bold)
+                            Button(
+                                onClick = {
+                                    NativeMusicSession.updateEq(context, 0, 0, 0, "Flat")
+                                },
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = t.ytmChipBg,
+                                    contentColor = t.ytmText
+                                ),
+                                border = BorderStroke(1.dp, t.ytmBorder),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Reset Flat", fontWeight = FontWeight.SemiBold)
+                            }
+                            Button(
+                                onClick = onDismiss,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = t.ytmAccent,
+                                    contentColor = t.ytmChipActiveText
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("Done", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -4578,10 +4730,18 @@ fun NativeMusicLibrarySheet(
     val dao = remember(context) { NativeAppDatabase.getInstance(context).dao() }
     val favorites by dao.observeFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
     val recent by dao.observeRecentTracks().collectAsStateWithLifecycle(initialValue = emptyList())
-    val activeVideoIdFlow = remember {
-        NativeMusicPlayerEngine.playbackStateFlow.map { it.videoId }.distinctUntilChanged()
+    val activeVisualFlow = remember {
+        NativeMusicPlayerEngine.playbackStateFlow
+            .map { Triple(it.videoId, it.isPlaying, it.isBuffering) }
+            .distinctUntilChanged()
     }
-    val activeVideoId by activeVideoIdFlow.collectAsStateWithLifecycle(initialValue = "")
+    val activeVisual by activeVisualFlow.collectAsStateWithLifecycle(
+        initialValue = NativeMusicPlayerEngine.playbackStateFlow.value.let {
+            Triple(it.videoId, it.isPlaying, it.isBuffering)
+        }
+    )
+    val (activeVideoId, isActivePlaying, isActiveBuffering) = activeVisual
+    val reducedMotion = LocalReducedMotion.current
     val favIds = remember(favorites) { favorites.map { it.videoId }.toSet() }
 
     var activeTab by remember { mutableIntStateOf(0) } // 0=Liked, 1=History
@@ -4606,25 +4766,31 @@ fun NativeMusicLibrarySheet(
             val dismissThresholdPx = remember(density, sheetMaxHeightPx) {
                 with(density) { 56.dp.toPx() }.coerceAtMost(sheetMaxHeightPx * 0.28f)
             }
-            val sheetDragOffsetY = remember { Animatable(sheetMaxHeightPx) }
+            val sheetDragOffsetY = remember { Animatable(if (reducedMotion) 0f else sheetMaxHeightPx) }
             var isDismissing by remember { mutableStateOf(false) }
 
             LaunchedEffect(Unit) {
-                sheetDragOffsetY.animateTo(
-                    targetValue = 0f,
-                    animationSpec = KashishMotion.LivingFlowSheetSpring
-                )
+                if (reducedMotion) {
+                    sheetDragOffsetY.snapTo(0f)
+                } else {
+                    sheetDragOffsetY.animateTo(
+                        targetValue = 0f,
+                        animationSpec = KashishMotion.LivingFlowSheetSpring
+                    )
+                }
             }
 
             fun dismissSheet(initialVelocityY: Float = 0f) {
                 if (isDismissing) return
                 isDismissing = true
                 scope.launch {
-                    sheetDragOffsetY.animateTo(
-                        targetValue = sheetMaxHeightPx,
-                        animationSpec = KashishMotion.LivingFlowSheetSpring,
-                        initialVelocity = initialVelocityY.coerceAtLeast(0f)
-                    )
+                    if (!reducedMotion) {
+                        sheetDragOffsetY.animateTo(
+                            targetValue = sheetMaxHeightPx,
+                            animationSpec = KashishMotion.LivingFlowSheetSpring,
+                            initialVelocity = initialVelocityY.coerceAtLeast(0f)
+                        )
+                    }
                     onDismiss()
                 }
             }
@@ -4900,14 +5066,21 @@ fun NativeMusicLibrarySheet(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 items(displayedSongs, key = { "lib_${activeTab}_${it.videoId}" }) { song ->
+                                    val isCurrent = activeVideoId == song.videoId
                                     SongListRowCard(
                                         song = song,
-                                        isActive = activeVideoId == song.videoId,
+                                        isActive = isCurrent,
+                                        isPlaying = isCurrent && isActivePlaying,
+                                        isBuffering = isCurrent && isActiveBuffering,
                                         isFavorite = favIds.contains(song.videoId),
                                         onPlay = {
-                                            NativeMusicSession.playSong(context, song, displayedSongs)
-                                            onOpenNowPlaying()
-                                            dismissSheet()
+                                            if (isCurrent) {
+                                                NativeMusicSession.togglePlayPause()
+                                            } else {
+                                                NativeMusicSession.playSong(context, song, displayedSongs)
+                                                onOpenNowPlaying()
+                                                dismissSheet()
+                                            }
                                         },
                                         onToggleFavorite = {
                                             NativeMusicSession.toggleFavorite(context, song)
