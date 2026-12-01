@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
@@ -117,7 +116,6 @@ fun NativeMainShell(
     pendingNativeAction: String,
     onConsumeNativeAction: () -> Unit,
     onSelectTab: (String) -> Unit,
-    onOpenAdmin: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -298,7 +296,6 @@ fun NativeMainShell(
                 NativeTopNavbar(
                     siteName = site.name,
                     isSubRoom = isSubRoom,
-                    isAdmin = isAdmin,
                     onBrandClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab("home")
@@ -314,10 +311,6 @@ fun NativeMainShell(
                     onOpenSettings = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelectTab("settings")
-                    },
-                    onOpenAdmin = {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        onOpenAdmin()
                     }
                 )
 
@@ -481,7 +474,6 @@ fun NativeMainShell(
                                 isAdmin = isAdmin,
                                 bottomInsetDp = bottomContentInsetDp,
                                 onNavigateTab = onSelectTab,
-                                onOpenAdmin = onOpenAdmin,
                                 onSignOut = onSignOut
                             )
 
@@ -581,12 +573,10 @@ fun NativeMainShell(
 private fun NativeTopNavbar(
     siteName: String,
     isSubRoom: Boolean,
-    isAdmin: Boolean,
     onBrandClick: () -> Unit,
     onBackToRooms: () -> Unit,
     onCycleTheme: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenAdmin: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
     val t = LocalKashishTheme.current
     Column(
@@ -701,25 +691,6 @@ private fun NativeTopNavbar(
                         tint = if (t.isDark) Color(0xFFFBBF24) else t.accent,
                         modifier = Modifier.size(18.dp)
                     )
-                }
-
-                if (isAdmin) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .kashishTouchClickable(pressedScale = 0.92f, onClick = onOpenAdmin)
-                            .clip(CircleShape)
-                            .background(t.accent.copy(alpha = 0.16f))
-                            .border(1.dp, t.accent.copy(alpha = 0.45f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AdminPanelSettings,
-                            contentDescription = "Admin Panel",
-                            tint = t.accent,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
                 }
             }
         }

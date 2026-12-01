@@ -15,5 +15,6 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "KashishWorld"
-include(":app")
+include(":app", ":admin-app")
 project(":app").projectDir = file("android-app/app")
+project(":admin-app").projectDir = file("android-app/admin-app")

@@ -177,17 +177,24 @@ object PermissionReporter {
             .getString(KEY_REFRESH_TOKEN, "")?.trim().orEmpty()
     }
 
-    fun needsWebAuthRefresh(context: Context): Boolean {
+    fun getFirebaseApiKey(context: Context): String {
+        return context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_FIREBASE_API_KEY, "")
+            ?.trim()
+            .takeUnless { it.isNullOrBlank() } ?: DEFAULT_FIREBASE_API_KEY
+    }
+
+    fun hasValidOrRefreshableSession(context: Context): Boolean {
         val token = getSavedAuthToken(context)
-        val refresh = getSavedRefreshToken(context)
-        return token.isBlank() || isAuthTokenExpired(token) || refresh.isBlank()
+        if (token.isBlank()) return false
+        if (!isAuthTokenExpired(token)) return true
+        return getSavedRefreshToken(context).isNotBlank()
     }
 
     /**
      * Returns a fresh Firebase ID token, automatically exchanging the stored refresh token
      * against Firebase Secure Token API whenever the cached 1-hour ID token is near/past expiry.
-     * If an upgraded APK has an expired ID token and no stored refresh token yet, triggers
-     * `MainActivity.requestWebAuthTokenSync()` to silently extract a fresh token from WebView IndexedDB.
      * Must be called from a background IO thread.
      */
     fun getFreshAuthTokenSync(context: Context, forceRefresh: Boolean = false): String {
@@ -204,10 +211,8 @@ object PermissionReporter {
             }
             val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val refreshToken = prefs.getString(KEY_REFRESH_TOKEN, "")?.trim().orEmpty()
-            val apiKey = prefs.getString(KEY_FIREBASE_API_KEY, "")?.trim()
-                .takeUnless { it.isNullOrBlank() } ?: DEFAULT_FIREBASE_API_KEY
+            val apiKey = getFirebaseApiKey(appCtx)
             if (refreshToken.isBlank()) {
-                MainActivity.requestWebAuthTokenSync()
                 return if (latestExpired) "" else latest
             }
             var conn: HttpURLConnection? = null
@@ -235,7 +240,6 @@ object PermissionReporter {
                         return newIdToken
                     }
                 }
-                MainActivity.requestWebAuthTokenSync()
                 if (latestExpired) "" else latest
             } catch (e: Exception) {
                 Log.w(TAG, "Token refresh note: ${e.message}")

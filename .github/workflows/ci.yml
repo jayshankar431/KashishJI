@@ -31,7 +31,7 @@ jobs:
         run: npm run build
 
   android:
-    name: Build Android APK Artifact
+    name: Build Pure-Native User & K Admin APKs
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -52,7 +52,7 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Prepare google-services.json from GOOGLE_SERVICES_JSON secret
+      - name: Prepare google-services.json for User & K Admin APKs
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
@@ -75,7 +75,7 @@ jobs:
             try {
               const parsed = JSON.parse(raw);
               if (Array.isArray(parsed.client) && parsed.client.length > 0) {
-                for (const targetPkg of ["com.kashishhh.app", "com.kashish.world"]) {
+                for (const targetPkg of ["com.kashishhh.app", "com.kashish.world", "com.kashishhh.admin", "com.kashish.admin"]) {
                   const hasPkg = parsed.client.some(
                     (c) => c?.client_info?.android_client_info?.package_name === targetPkg
                   );
@@ -87,32 +87,16 @@ jobs:
                   }
                 }
               }
-              fs.writeFileSync("android-app/app/google-services.json", JSON.stringify(parsed, null, 2));
-              console.log("Successfully wrote android-app/app/google-services.json");
+              const serialized = JSON.stringify(parsed, null, 2);
+              fs.writeFileSync("android-app/app/google-services.json", serialized);
+              fs.writeFileSync("android-app/admin-app/google-services.json", serialized);
+              console.log("Successfully wrote google-services.json for :app and :admin-app");
             } catch (e) {
               console.warn("GOOGLE_SERVICES_JSON is not valid JSON; skipping file write:", e.message);
             }
           '
 
-      - name: Set up Node.js (for bundling Web App inside APK)
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: "npm"
-
-      - name: Build Production Web Bundle into APK assets/www
-        run: |
-          npm ci || npm install
-          npm run build
-          rm -rf android-app/app/src/main/assets/www
-          mkdir -p android-app/app/src/main/assets/www
-          cp -r dist/* android-app/app/src/main/assets/www/
-          rm -rf android-app/app/src/main/assets/www/assets/aistudio
-          test -f android-app/app/src/main/assets/www/index.html
-          ls android-app/app/src/main/assets/www/assets/AdminPanel*.js
-          echo "Bundled $(find android-app/app/src/main/assets/www -type f | wc -l) web files (including AdminPanel chunk) into APK assets/www"
-
-      - name: Build Signed Release APK (Consistent Certificate)
+      - name: Build Signed Release APKs (Kashishhh User + K Admin)
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -121,54 +105,74 @@ jobs:
           set -euo pipefail
           COMMIT_COUNT=$(git rev-list --count HEAD)
           VERSION_CODE=$((2000 + COMMIT_COUNT))
-          VERSION_NAME="3.2.${COMMIT_COUNT}"
-          APK_FILE="Kashishhh-v${VERSION_NAME}.apk"
+          VERSION_NAME="3.3.${COMMIT_COUNT}"
+          USER_APK_FILE="Kashishhh-v${VERSION_NAME}.apk"
+          ADMIN_APK_FILE="K-Admin-v${VERSION_NAME}.apk"
 
-          gradle :app:assembleRelease -PversionCodeProp="$VERSION_CODE" -PversionNameProp="$VERSION_NAME" --no-daemon --stacktrace
+          gradle :app:assembleRelease :admin-app:assembleRelease -PversionCodeProp="$VERSION_CODE" -PversionNameProp="$VERSION_NAME" --no-daemon --stacktrace
 
-          RELEASE_APK="android-app/app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$RELEASE_APK" ]; then
-            echo "ERROR: Expected signed release APK not found at $RELEASE_APK"
-            exit 1
-          fi
+          USER_RELEASE_APK="android-app/app/build/outputs/apk/release/app-release.apk"
+          ADMIN_RELEASE_APK="android-app/admin-app/build/outputs/apk/release/admin-app-release.apk"
 
-          # Verify APK signature and confirm certificate SHA-256 matches the production certificate
-          APKSIGNER=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$APKSIGNER" ]; then
-            VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$RELEASE_APK")
-            echo "$VERIFY_OUT"
-            EXPECTED_SHA256=$(openssl x509 -in android-app/app/kashish-signing-cert.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')
-            if ! echo "$VERIFY_OUT" | tr '[:upper:]' '[:lower:]' | grep -q "$EXPECTED_SHA256"; then
-              echo "ERROR: APK signing certificate SHA-256 does not match expected production certificate ($EXPECTED_SHA256)"
+          for APK_PATH in "$USER_RELEASE_APK" "$ADMIN_RELEASE_APK"; do
+            if [ ! -f "$APK_PATH" ]; then
+              echo "ERROR: Expected signed release APK not found at $APK_PATH"
               exit 1
             fi
-            echo "Verified APK signing certificate matches expected SHA-256: $EXPECTED_SHA256"
+          done
+
+          # Verify APK signatures and confirm certificate SHA-256 matches the production certificate
+          APKSIGNER=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            EXPECTED_SHA256=$(openssl x509 -in android-app/app/kashish-signing-cert.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+            for APK_PATH in "$USER_RELEASE_APK" "$ADMIN_RELEASE_APK"; do
+              VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$APK_PATH")
+              echo "$VERIFY_OUT"
+              if ! echo "$VERIFY_OUT" | tr '[:upper:]' '[:lower:]' | grep -q "$EXPECTED_SHA256"; then
+                echo "ERROR: Signing certificate SHA-256 mismatch on $APK_PATH (expected $EXPECTED_SHA256)"
+                exit 1
+              fi
+              echo "Verified $APK_PATH matches production SHA-256: $EXPECTED_SHA256"
+            done
           fi
 
-          cp "$RELEASE_APK" "$APK_FILE"
-          cp "$RELEASE_APK" "Kashishhh.apk"
-          echo "APK_FILE=$APK_FILE" >> $GITHUB_ENV
+          cp "$USER_RELEASE_APK" "$USER_APK_FILE"
+          cp "$USER_RELEASE_APK" "Kashishhh.apk"
+          cp "$ADMIN_RELEASE_APK" "$ADMIN_APK_FILE"
+          cp "$ADMIN_RELEASE_APK" "K-Admin.apk"
+
+          echo "USER_APK_FILE=$USER_APK_FILE" >> $GITHUB_ENV
+          echo "ADMIN_APK_FILE=$ADMIN_APK_FILE" >> $GITHUB_ENV
           echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_ENV
           echo "VERSION_CODE=$VERSION_CODE" >> $GITHUB_ENV
 
-      - name: Upload Versioned APK Artifact (.zip)
+      - name: Upload User APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Kashishhh-v${{ env.VERSION_NAME }}-apk
-          path: ${{ env.APK_FILE }}
+          path: ${{ env.USER_APK_FILE }}
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish Versioned APK to GitHub Releases
+      - name: Upload K Admin APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: K-Admin-v${{ env.VERSION_NAME }}-apk
+          path: ${{ env.ADMIN_APK_FILE }}
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish User & K Admin APKs to GitHub Releases
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG_NAME="latest-apk"
-          RELEASE_TITLE="Kashishhh APK v${VERSION_NAME} (versionCode: ${VERSION_CODE})"
-          RELEASE_NOTES="Automatic Android APK build **v${VERSION_NAME}** (versionCode: ${VERSION_CODE}) from commit ${{ github.sha }}.
+          RELEASE_TITLE="Kashishhh & K Admin APKs v${VERSION_NAME} (versionCode: ${VERSION_CODE})"
+          RELEASE_NOTES="Automatic 100% Pure-Native Android builds **v${VERSION_NAME}** (versionCode: ${VERSION_CODE}) from commit ${{ github.sha }}.
 
-          📱 **Direct 1-Click APK Download:** Tap **${APK_FILE}** under **Assets** below to download and install directly on your phone."
+          💖 **Kashishhh User APK (0% WebView):** Download **${USER_APK_FILE}** (or **Kashishhh.apk**)
+          🛡️ **K Admin APK (Private Control Panel):** Download **${ADMIN_APK_FILE}** (or **K-Admin.apk**)"
 
           # Delete any previous 'latest-apk' release so old APKs are completely removed
           gh release delete "$TAG_NAME" --yes --cleanup-tag >/dev/null 2>&1 || true
@@ -178,11 +182,13 @@ jobs:
           git tag -f "$TAG_NAME" "${{ github.sha }}"
           git push origin "$TAG_NAME" --force
 
-          gh release create "$TAG_NAME" "$APK_FILE" "Kashishhh.apk" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest
+          gh release create "$TAG_NAME" "$USER_APK_FILE" "Kashishhh.apk" "$ADMIN_APK_FILE" "K-Admin.apk" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest
 
-          echo "### 📱 Direct Android APK Download — v${VERSION_NAME} (versionCode: ${VERSION_CODE})" >> $GITHUB_STEP_SUMMARY
+          echo "### 📱 Pure-Native Android APKs — v${VERSION_NAME} (versionCode: ${VERSION_CODE})" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
-          echo "👉 **[Click Here to Download ${APK_FILE} Directly](https://github.com/${{ github.repository }}/releases/download/latest-apk/${APK_FILE})**" >> $GITHUB_STEP_SUMMARY
+          echo "💖 **[Download Kashishhh User APK (${USER_APK_FILE})](https://github.com/${{ github.repository }}/releases/download/latest-apk/${USER_APK_FILE})**" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "🛡️ **[Download K Admin APK (${ADMIN_APK_FILE})](https://github.com/${{ github.repository }}/releases/download/latest-apk/${ADMIN_APK_FILE})**" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
           echo "🔗 Or open the **[GitHub Releases Page](https://github.com/${{ github.repository }}/releases/tag/latest-apk)**" >> $GITHUB_STEP_SUMMARY
 
