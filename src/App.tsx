@@ -297,7 +297,16 @@ export default function App() {
       );
     });
 
+    // Safety timeout: never stay stuck on 'loading' in cross-origin preview iframes
+    const authFallbackTimer = window.setTimeout(() => {
+      setApprovalStatus((prev) => {
+        if (prev !== 'loading') return prev;
+        return auth.currentUser ? 'pending' : 'unauthenticated';
+      });
+    }, 2500);
+
     return () => {
+      window.clearTimeout(authFallbackTimer);
       unsubscribeAuth();
       if (unsubUserDoc) unsubUserDoc();
     };

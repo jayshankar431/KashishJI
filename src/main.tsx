@@ -15,7 +15,7 @@ const isInsideAndroidWebView =
   typeof window !== 'undefined' &&
   ((window as any).isNativeApp === true || !!(window as any).AndroidApp);
 
-if (isInsideAndroidWebView) {
+if (isInsideAndroidWebView || import.meta.env.DEV) {
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker
       .getRegistrations()
