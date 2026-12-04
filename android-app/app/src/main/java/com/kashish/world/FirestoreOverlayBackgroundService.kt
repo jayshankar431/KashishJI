@@ -700,7 +700,7 @@ class FirestoreOverlayBackgroundService : Service() {
                 try {
                     val appCtx = context.applicationContext
                     val token = PermissionReporter.getFreshAuthTokenSync(appCtx)
-                    if (token.isBlank()) return
+                    if (token.isBlank()) return@execute
 
                     val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/overlays/$docId"
                     val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
@@ -743,7 +743,7 @@ class FirestoreOverlayBackgroundService : Service() {
                 try {
                     val appCtx = context.applicationContext
                     val token = PermissionReporter.getFreshAuthTokenSync(appCtx)
-                    if (token.isBlank()) return
+                    if (token.isBlank()) return@execute
 
                     val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/notifications/$docId"
                     val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
