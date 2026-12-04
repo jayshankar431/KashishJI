@@ -105,6 +105,15 @@ jobs:
           VERSION_NAME="3.3.${COMMIT_COUNT}"
           USER_APK_FILE="Kashishhh-v${VERSION_NAME}.apk"
 
+          # Decode SIGNING_KEY to a keystore file and pass via ANDROID_KEYSTORE_PATH
+          # This ensures the base64 JKS is available as a file for Gradle (priority in build.gradle.kts)
+          if [ -n "${SIGNING_KEY}" ]; then
+            KEYSTORE_FILE=$(mktemp --suffix=.jks)
+            echo "${SIGNING_KEY}" | base64 -d > "${KEYSTORE_FILE}"
+            export ANDROID_KEYSTORE_PATH="${KEYSTORE_FILE}"
+            echo "Decoded SIGNING_KEY to ${KEYSTORE_FILE}"
+          fi
+
           gradle :app:assembleRelease -PversionCodeProp="$VERSION_CODE" -PversionNameProp="$VERSION_NAME" --no-daemon --stacktrace
 
           USER_RELEASE_APK="android-app/app/build/outputs/apk/release/app-release.apk"
