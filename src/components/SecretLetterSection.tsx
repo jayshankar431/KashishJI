@@ -214,13 +214,15 @@ export const SecretLetterSection: React.FC<SecretLetterSectionProps> = ({
     const timer1 = setTimeout(updateLineTransitions, 30);
     const timer2 = setTimeout(updateLineTransitions, 180);
 
-    window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('scroll', handleScroll, { passive: true, capture: true });
+    window.addEventListener('wheel', handleScroll, { passive: true });
     window.addEventListener('resize', handleScroll, { passive: true });
 
     return () => {
       clearTimeout(timer1);
       clearTimeout(timer2);
-      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('scroll', handleScroll, true);
+      window.removeEventListener('wheel', handleScroll);
       window.removeEventListener('resize', handleScroll);
     };
   }, [isUnlocked, lines]);

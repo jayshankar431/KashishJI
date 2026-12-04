@@ -61,6 +61,7 @@ export const NostalgicLockScreen: React.FC<NostalgicLockScreenProps> = ({
   currentUserEmail,
   currentUserName,
   onSignOutUser,
+  onShowAdmin,
   isForceLocked = false,
   onForceLockPasscodeUnlock,
 }) => {
@@ -419,27 +420,47 @@ export const NostalgicLockScreen: React.FC<NostalgicLockScreenProps> = ({
         </div>
       </div>
 
-      {/* Top Bar with Brand Title & Dark/Light Toggle */}
+      {/* Top Bar with Brand Title, Admin Button & Dark/Light Toggle */}
       <header className="relative z-10 w-full max-w-md flex items-center justify-between pt-2">
         <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--accent)]">
           <Sparkles className="w-3.5 h-3.5 text-amber-500 animate-sparkle" />
           <span>A Secret Haven</span>
         </div>
 
-        <button
-          id="kashish-theme-toggle-btn"
-          onClick={(e) => onToggleDarkMode(e)}
-          title={isDarkMode ? 'Switch Theme' : 'Switch Theme'}
-          aria-label={isDarkMode ? 'Switch Theme' : 'Switch Theme'}
-          style={{
-            backgroundColor: 'var(--card-subtle)',
-            color: 'var(--text)',
-            borderColor: 'var(--card-border)',
-          }}
-          className="min-h-[44px] min-w-[44px] p-2.5 rounded-full border transition-colors duration-300 flex items-center justify-center cursor-pointer shadow-xs active:scale-95"
-        >
-          {isDarkMode ? <Sun className="w-5 h-5 text-amber-300" /> : <Moon className="w-5 h-5 text-[var(--accent)]" />}
-        </button>
+        <div className="flex items-center gap-2">
+          {onShowAdmin && (
+            <button
+              type="button"
+              onClick={onShowAdmin}
+              title="Admin Control Center"
+              aria-label="Admin Control Center"
+              style={{
+                backgroundColor: 'var(--card-subtle)',
+                color: 'var(--text)',
+                borderColor: 'var(--card-border)',
+              }}
+              className="min-h-[40px] px-3 py-2 rounded-full border border-amber-400/50 transition-colors duration-300 flex items-center justify-center gap-1.5 cursor-pointer shadow-xs active:scale-95 text-xs font-semibold"
+            >
+              <Settings className="w-4 h-4 text-amber-500" />
+              <span className="text-amber-600 dark:text-amber-400">Admin</span>
+            </button>
+          )}
+
+          <button
+            id="kashish-theme-toggle-btn"
+            onClick={(e) => onToggleDarkMode(e)}
+            title={isDarkMode ? 'Switch Theme' : 'Switch Theme'}
+            aria-label={isDarkMode ? 'Switch Theme' : 'Switch Theme'}
+            style={{
+              backgroundColor: 'var(--card-subtle)',
+              color: 'var(--text)',
+              borderColor: 'var(--card-border)',
+            }}
+            className="min-h-[44px] min-w-[44px] p-2.5 rounded-full border transition-colors duration-300 flex items-center justify-center cursor-pointer shadow-xs active:scale-95"
+          >
+            {isDarkMode ? <Sun className="w-5 h-5 text-amber-300" /> : <Moon className="w-5 h-5 text-[var(--accent)]" />}
+          </button>
+        </div>
       </header>
 
       {/* Main Content Area */}

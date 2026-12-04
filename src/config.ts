@@ -76,15 +76,6 @@ export const CONFIG = {
   // 3) Set this same admin email here and in firestore.rules
   adminEmail: "jayshankar431@gmail.com",
 
-  // 🤖 Telegram Bot Activity Tracking
-  // Create a bot via @BotFather and get your Chat ID via @userinfobot
-  // ⚠️ Do not store raw bot tokens in a public repo; all activity is tracked in the Admin Panel.
-  telegramBot: {
-    enabled: true,
-    token: "USED_SERVER_SIDE",
-    chatId: "USED_SERVER_SIDE",
-  },
-
   // 📜 Personal Message displayed in the Secret Letter
   personalMessage: `I don't know how to explain what you mean to me,
 

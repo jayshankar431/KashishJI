@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo, memo } from 'react';
-import { createPortal } from 'react-dom';
+import { SyncedLyricsView } from './ui/SyncedLyricsView';
 import {
   Music,
   Search,
@@ -15,36 +15,26 @@ import {
   Clock,
   ChevronDown,
   ChevronUp,
-  Tv,
   Film,
   Heart,
   Disc3,
   Repeat,
   Shuffle,
   Sliders,
-  Timer,
   ArrowLeft,
-  ArrowUpLeft,
   Maximize2,
   Minimize2,
-  Check,
-  Settings2,
   Compass,
   Sparkles,
   ListMusic,
-  Zap,
-  Menu,
   Home,
   Library,
   Plus,
   Trash2,
-  FileText,
-  User,
   FolderPlus,
   Moon,
   RotateCcw,
   Repeat1,
-  RefreshCw,
 } from 'lucide-react';
 import { MusicSearchOverlay } from './MusicSearchOverlay';
 import {
@@ -4530,8 +4520,12 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     }
   };
 
-  // ==================== YOUTUBE MUSIC NAVIGATION, PLAYLISTS, MOODS & NOW PLAYING STATE ====================
+  // ==================== YOUTUBE MUSIC & DESKTOP SPOTIFY NAVIGATION, PLAYLISTS, MOODS & NOW PLAYING STATE ====================
   const [ytmView, setYtmView] = useState<'home' | 'explore' | 'library' | 'liked' | 'playlist' | 'search'>('home');
+  const [desktopCenterView, setDesktopCenterView] = useState<'home' | 'liked' | 'history' | 'playlist'>('home');
+  const [desktopLibraryFilter, setDesktopLibraryFilter] = useState<'all' | 'playlists' | 'liked' | 'history'>('all');
+  const [isDesktopRightPaneOpen, setIsDesktopRightPaneOpen] = useState<boolean>(true);
+  const [desktopRightTab, setDesktopRightTab] = useState<'nowplaying' | 'queue' | 'lyrics' | 'related'>('nowplaying');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isNowPlayingOpen, setIsNowPlayingOpen] = useState<boolean>(false);
   const [nowPlayingTab, setNowPlayingTab] = useState<'upnext' | 'lyrics' | 'related'>('upnext');
@@ -6141,7 +6135,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
           : 'fixed -top-[9999px] -left-[9999px] w-px h-px overflow-hidden opacity-0 pointer-events-none'
       }
     >
-      {/* ==================== 1. YOUTUBE MUSIC TOP BAR (OPENS FULL-SCREEN 3-STAGE SEARCH) ==================== */}
+      {/* ==================== 1. MOBILE YOUTUBE MUSIC TOP BAR (HIDDEN ON DESKTOP SPOTIFY VIEW) ==================== */}
       {keepMelodiesUiMounted && (
         <div
           ref={searchContainerRef}
@@ -6150,7 +6144,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             backgroundImage: dynamicTopBarDarkGradient,
             borderColor: 'var(--ytm-border)',
           }}
-          className="shrink-0 z-40 border-b"
+          className="lg:hidden shrink-0 z-40 border-b"
         >
           <header className="ytm-header-bare h-14 sm:h-16 px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
             {/* Full-Width Search Trigger Bar -> Opens Full-Screen 3-Stage Search Overlay */}
@@ -6344,426 +6338,1503 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
         </div>
       )}
 
-      {/* ==================== 2. MIDDLE WORKSPACE: MAIN PAGE CONTENT ==================== */}
-      <div className="relative flex-1 min-h-0 flex overflow-hidden">
-        {/* MAIN SCROLLABLE CONTENT AREA */}
+      {/* ==================== 2. MIDDLE WORKSPACE: DESKTOP SPOTIFY 3-PANE + MOBILE VIEWPORT ==================== */}
+      <div className="relative flex-1 min-h-0 flex lg:gap-2 lg:p-2 lg:bg-[#040407] overflow-hidden">
+        {/* ==================== PANE 1 (DESKTOP LEFT): SPOTIFY NAVIGATION & YOUR LIBRARY SIDEBAR ==================== */}
         {keepMelodiesUiMounted && (
-          <main
-            ref={mainScrollRef}
-            style={{ backgroundColor: 'transparent', color: 'var(--ytm-text)' }}
-            className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden overscroll-none px-3 sm:px-6 lg:px-8 pt-3 sm:pt-5 pb-4 sm:pb-6 space-y-6"
-          >
-            {/* ==================== VIEW A: HOME PAGE ==================== */}
-            {ytmView !== 'search' && (
-              <div className="max-w-6xl mx-auto space-y-6 pb-2">
-                {/* 1. Mood Chips Row + Kashish Library Hub Quick Chip */}
-                <div className="flex items-center gap-2 overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x pb-1">
+          <aside className="hidden lg:flex lg:w-[270px] xl:w-[300px] shrink-0 flex-col gap-2 h-full select-none">
+            {/* Top Card: Home & Search Navigation */}
+            <div className="bg-[#121217]/95 border border-white/[0.07] rounded-xl p-2.5 space-y-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setYtmView('home');
+                  setDesktopCenterView('home');
+                }}
+                className={`w-full flex items-center gap-3.5 px-3 py-2.5 rounded-lg text-sm font-bold transition-colors cursor-pointer ${
+                  ytmView !== 'search' && desktopCenterView === 'home'
+                    ? 'bg-white/[0.1] text-white'
+                    : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
+                }`}
+              >
+                <Home
+                  className="w-5 h-5 shrink-0"
+                  style={{
+                    color:
+                      ytmView !== 'search' && desktopCenterView === 'home'
+                        ? 'var(--ytm-accent)'
+                        : undefined,
+                  }}
+                />
+                <span>Home</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsFullSearchOpen(true);
+                }}
+                className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm font-bold transition-colors cursor-pointer ${
+                  ytmView === 'search' || isFullSearchOpen
+                    ? 'bg-white/[0.1] text-white'
+                    : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
+                }`}
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <Search
+                    className="w-5 h-5 shrink-0"
+                    style={{
+                      color:
+                        ytmView === 'search' || isFullSearchOpen
+                          ? 'var(--ytm-accent)'
+                          : undefined,
+                    }}
+                  />
+                  <span className="truncate">Search</span>
+                </div>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-400">
+                  ⌘K
+                </span>
+              </button>
+            </div>
+
+            {/* Bottom Card: Spotify "Your Library" Panel */}
+            <div className="bg-[#121217]/95 border border-white/[0.07] rounded-xl flex-1 min-h-0 flex flex-col overflow-hidden">
+              {/* Your Library Header */}
+              <div className="px-3.5 pt-3 pb-2 flex items-center justify-between gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDesktopCenterView('home');
+                    setDesktopLibraryFilter('all');
+                  }}
+                  className="flex items-center gap-2.5 text-slate-300 hover:text-white font-bold text-sm transition-colors cursor-pointer"
+                  title="Your Library"
+                >
+                  <Library className="w-5 h-5 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
+                  <span>Your Library</span>
+                </button>
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => {
-                      triggerHaptic(16);
-                      setIsKashishHubOpen(true);
-                    }}
-                    style={{
-                      whiteSpace: 'nowrap',
-                      backgroundColor: 'var(--ytm-surface)',
-                      borderColor: 'var(--ytm-accent)',
-                      color: 'var(--ytm-text)',
-                    }}
-                    className="pl-1.5 pr-3 py-1 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 flex items-center gap-2 border shadow-xs"
+                    onClick={() => setIsCreatePlaylistOpen(true)}
+                    className="w-7 h-7 rounded-full hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    title="Create new playlist"
+                    aria-label="Create new playlist"
                   >
-                    <span
-                      style={{ width: '22px', height: '22px', minWidth: '22px', minHeight: '22px' }}
-                      className="relative rounded-full overflow-hidden border border-amber-300/80 bg-[#1a0812] flex items-center justify-center shrink-0"
-                    >
-                      <Library className="w-3 h-3 text-amber-300" />
-                      <img
-                        src="/apple-touch-icon.png"
-                        alt="Library"
-                        width={22}
-                        height={22}
-                        style={{
-                          width: '100%',
-                          height: '100%',
-                          objectFit: 'cover',
-                          display: 'block',
-                          position: 'absolute',
-                          inset: 0,
-                        }}
-                        onError={(e) => {
-                          const target = e.currentTarget;
-                          if (!target.dataset.step) {
-                            target.dataset.step = '1';
-                            target.src = '/pwa-192x192.png';
-                          } else if (target.dataset.step === '1') {
-                            target.dataset.step = '2';
-                            target.src = '/assets/golden_gaze_logo.svg';
-                          } else {
-                            target.style.display = 'none';
-                          }
-                        }}
-                      />
-                    </span>
-                    <span>Library</span>
+                    <Plus className="w-4 h-4" />
                   </button>
-                  {HOME_MOOD_CHIPS.map((chip) => {
-                    const isActive = homeMood === chip.id;
-                    return (
-                      <button
-                        key={chip.id}
-                        type="button"
-                        onClick={() => {
-                          triggerHaptic(12);
-                          setHomeMood(chip.id);
-                        }}
-                        style={{
-                          whiteSpace: 'nowrap',
-                          backgroundColor: isActive
-                            ? 'var(--ytm-chip-active-bg)'
-                            : 'var(--ytm-chip-bg)',
-                          color: isActive
-                            ? 'var(--ytm-chip-active-text)'
-                            : 'var(--ytm-chip-text)',
-                          borderColor: isActive ? 'var(--ytm-chip-active-bg)' : 'var(--ytm-border)',
-                        }}
-                        className="px-3.5 py-1.5 rounded-xl border text-xs sm:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0"
-                      >
-                        {chip.label}
-                      </button>
-                    );
-                  })}
-                  {isLoadingMood && (
-                    <div
-                      style={{ color: 'var(--ytm-text-muted)' }}
-                      className="flex items-center gap-1.5 text-xs pl-2 shrink-0 whitespace-nowrap"
-                    >
-                      <Loader2
-                        className="w-3.5 h-3.5 animate-spin shrink-0"
-                        style={{ color: 'var(--ytm-accent)' }}
-                      />
-                      <span className="whitespace-nowrap">Updating...</span>
-                    </div>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsKashishHubOpen(true)}
+                    className="w-7 h-7 rounded-full hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    title="Open full-screen Library view"
+                    aria-label="Open full-screen Library view"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-
-                {/* 2. "Listen again" Horizontal Scroll Row */}
-                <section className="space-y-3">
-                  <div className="flex items-end justify-between gap-2">
-                    <div className="min-w-0">
-                      <p
-                        style={{ color: 'var(--ytm-text-muted)' }}
-                        className="text-[11px] font-semibold uppercase tracking-wider truncate"
-                      >
-                        {homeMood === 'All' ? 'Jump back in' : `${homeMood} mix`}
-                      </p>
-                      <h2
-                        style={{ color: 'var(--ytm-text)' }}
-                        className="text-lg sm:text-2xl font-extrabold tracking-tight truncate"
-                      >
-                        Listen again
-                      </h2>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (homeListenAgain.length > 0) {
-                          handleSelectTrack(
-                            homeListenAgain[0],
-                            homeListenAgain,
-                            `LISTEN_AGAIN_${homeMood.toUpperCase()}`,
-                            true
-                          );
-                        }
-                      }}
-                      style={{
-                        borderColor: 'var(--ytm-border)',
-                        color: 'var(--ytm-text)',
-                        backgroundColor: 'var(--ytm-surface)',
-                      }}
-                      className="px-3 py-1 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                    >
-                      Play all
-                    </button>
-                  </div>
-
-                  <MemoListenAgainRow
-                    tracks={homeListenAgain}
-                    currentTrackId={displayTrack.videoId}
-                    isPlaying={isPlaying}
-                    favoriteIds={favoriteIds}
-                    queueLabel={`LISTEN_AGAIN_${homeMood.toUpperCase()}`}
-                    onPreCue={handlePreCueTrack}
-                    onSelect={handleSelectTrack}
-                    onToggleFavorite={handleToggleFavorite}
-                  />
-                </section>
-
-                {/* 3. "Quick picks" Dynamic History-Based 3-Column Horizontal Grid (1:1 Thumbnails Always) */}
-                <section className="space-y-3">
-                  <div className="flex items-end justify-between gap-2">
-                    <div className="min-w-0">
-                      <p
-                        style={{ color: 'var(--ytm-text-muted)' }}
-                        className="text-[11px] font-semibold uppercase tracking-wider truncate"
-                      >
-                        {homeMood === 'All' && recentHistorySeeds.length > 0
-                          ? recentHistorySeeds.length > 1
-                            ? `Based on your last ${recentHistorySeeds.length} played songs`
-                            : `Based on "${recentHistorySeeds[0].title}" & recent plays`
-                          : 'Start radio from a song'}
-                      </p>
-                      <h2
-                        style={{ color: 'var(--ytm-text)' }}
-                        className="text-lg sm:text-2xl font-extrabold tracking-tight truncate"
-                      >
-                        Quick picks
-                      </h2>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (homeQuickPicks.length > 0) {
-                          handleSelectTrack(
-                            homeQuickPicks[0],
-                            homeQuickPicks,
-                            `QUICK_PICKS_${homeMood.toUpperCase()}`,
-                            true
-                          );
-                        }
-                      }}
-                      style={{
-                        borderColor: 'var(--ytm-border)',
-                        color: 'var(--ytm-text)',
-                        backgroundColor: 'var(--ytm-surface)',
-                      }}
-                      className="px-3 py-1 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                    >
-                      Play all
-                    </button>
-                  </div>
-
-                  <MemoQuickPicksGrid
-                    tracks={homeQuickPicks}
-                    currentTrackId={displayTrack.videoId}
-                    isPlaying={isPlaying}
-                    favoriteIds={favoriteIds}
-                    queueLabel={`QUICK_PICKS_${homeMood.toUpperCase()}`}
-                    isLoadingSkeleton={
-                      isLoadingMood &&
-                      !(moodTracksCache[homeMood === 'All' ? recentHistoryCacheKey : homeMood]?.length) &&
-                      homeQuickPicks.length === 0
-                    }
-                    onPreCue={handlePreCueTrack}
-                    onSelect={handleSelectTrack}
-                    onToggleFavorite={handleToggleFavorite}
-                  />
-                </section>
               </div>
-            )}
 
-            {/* ==================== VIEW D: FALLBACK SEARCH RESULTS ==================== */}
-            {ytmView === 'search' && (
-              <div className="max-w-6xl mx-auto space-y-5 pb-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2.5">
+              {/* Filter Chips: All | Playlists | Liked | History */}
+              <div className="px-3 pb-2.5 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+                {(
+                  [
+                    { id: 'all', label: 'All' },
+                    { id: 'playlists', label: 'Playlists' },
+                    { id: 'liked', label: 'Liked' },
+                    { id: 'history', label: 'Recent' },
+                  ] as const
+                ).map((tab) => {
+                  const active = desktopLibraryFilter === tab.id;
+                  return (
                     <button
+                      key={tab.id}
                       type="button"
-                      onClick={() => setYtmView('home')}
-                      style={{
-                        backgroundColor: 'var(--ytm-surface)',
-                        borderColor: 'var(--ytm-border)',
-                        color: 'var(--ytm-text)',
-                      }}
-                      className="px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer transition-colors"
+                      onClick={() => setDesktopLibraryFilter(tab.id)}
+                      className={`px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
+                        active
+                          ? 'bg-white text-black font-bold'
+                          : 'bg-white/[0.07] text-slate-300 hover:bg-white/[0.12]'
+                      }`}
                     >
-                      ← Back
+                      {tab.label}
                     </button>
-                    <div>
-                      <p
-                        style={{ color: 'var(--ytm-text-muted)' }}
-                        className="text-[11px] font-semibold uppercase tracking-wider"
-                      >
-                        Music Catalog
-                      </p>
-                      <h2
-                        style={{ color: 'var(--ytm-text)' }}
-                        className="text-lg sm:text-xl font-extrabold"
-                      >
-                        {searchQuery.trim()
-                          ? `Results for "${searchQuery.trim()}"`
-                          : 'Featured Search Results'}
-                      </h2>
+                  );
+                })}
+              </div>
+
+              {/* Scrollable Library Items List */}
+              <div className="flex-1 min-h-0 overflow-y-auto px-2 pb-3 space-y-1">
+                {/* Pinned Item 1: Liked Songs */}
+                {(desktopLibraryFilter === 'all' || desktopLibraryFilter === 'liked') && (
+                  <div
+                    onClick={() => {
+                      setYtmView('home');
+                      setDesktopCenterView('liked');
+                    }}
+                    className={`group flex items-center gap-3 p-2 rounded-lg transition-colors cursor-pointer ${
+                      ytmView !== 'search' && desktopCenterView === 'liked'
+                        ? 'bg-white/[0.12]'
+                        : 'hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <div className="relative w-12 h-12 rounded-md bg-gradient-to-br from-indigo-600 via-purple-600 to-pink-500 flex items-center justify-center shrink-0 shadow-md">
+                      <Heart className="w-5 h-5 text-white fill-white" />
+                      {favoriteTracks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectTrack(favoriteTracks[0], favoriteTracks, 'LIKED_SONGS');
+                          }}
+                          style={{ backgroundColor: 'var(--ytm-accent)' }}
+                          className="absolute inset-0 rounded-md bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity cursor-pointer"
+                          title="Play Liked Songs"
+                        >
+                          <Play className="w-5 h-5 text-white fill-white ml-0.5" />
+                        </button>
+                      )}
                     </div>
-                  </div>
-
-                  {/* Songs vs Videos Tab Switcher */}
-                  <div
-                    style={{
-                      backgroundColor: 'var(--ytm-surface)',
-                      borderColor: 'var(--ytm-border)',
-                    }}
-                    className="flex items-center gap-2 p-1 rounded-full border"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveResultSection('songs');
-                        activeResultSectionRef.current = 'songs';
-                      }}
-                      style={{
-                        backgroundColor:
-                          activeResultSection !== 'videos' ? 'var(--ytm-accent)' : 'transparent',
-                        color:
-                          activeResultSection !== 'videos'
-                            ? 'var(--ytm-accent-text)'
-                            : 'var(--ytm-text-muted)',
-                      }}
-                      className="px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
-                    >
-                      <Music className="w-3.5 h-3.5" />
-                      <span>Songs ({tracks.length})</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setActiveResultSection('videos');
-                        activeResultSectionRef.current = 'videos';
-                      }}
-                      style={{
-                        backgroundColor:
-                          activeResultSection === 'videos' ? 'var(--ytm-accent)' : 'transparent',
-                        color:
-                          activeResultSection === 'videos'
-                            ? 'var(--ytm-accent-text)'
-                            : 'var(--ytm-text-muted)',
-                      }}
-                      className="px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
-                    >
-                      <Film className="w-3.5 h-3.5" />
-                      <span>Videos ({videoTracks.length})</span>
-                    </button>
-                  </div>
-                </div>
-
-                {searchError && (
-                  <div
-                    style={{
-                      backgroundColor: 'var(--ytm-surface)',
-                      borderColor: 'var(--ytm-accent)',
-                      color: 'var(--ytm-text)',
-                    }}
-                    className="p-4 rounded-2xl border flex items-center justify-between gap-3 text-xs"
-                  >
-                    <span>{searchError}</span>
-                    <button
-                      type="button"
-                      onClick={() => void runSearch(searchQuery || 'Bollywood hits', false)}
-                      style={{
-                        backgroundColor: 'var(--ytm-accent)',
-                        color: 'var(--ytm-accent-text)',
-                      }}
-                      className="px-3 py-1.5 rounded-full font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      <span>Retry</span>
-                    </button>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-white truncate">Liked Songs</p>
+                      <p className="text-xs text-slate-400 truncate">
+                        Playlist • {favoriteTracks.length}{' '}
+                        {favoriteTracks.length === 1 ? 'song' : 'songs'}
+                      </p>
+                    </div>
                   </div>
                 )}
 
-                {activeResultSection === 'videos' ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {videoTracks.map((vid) => {
-                      const isCurrent = displayTrack.videoId === vid.videoId;
-                      return (
-                        <div
-                          key={`vid-${vid.videoId}`}
-                          onClick={() => {
-                            setShowVideoViewport(true);
-                            showVideoViewportRef.current = true;
-                            setIsNowPlayingOpen(true);
+                {/* Pinned Item 2: Recently Played History */}
+                {(desktopLibraryFilter === 'all' || desktopLibraryFilter === 'history') && (
+                  <div
+                    onClick={() => {
+                      setYtmView('home');
+                      setDesktopCenterView('history');
+                    }}
+                    className={`group flex items-center gap-3 p-2 rounded-lg transition-colors cursor-pointer ${
+                      ytmView !== 'search' && desktopCenterView === 'history'
+                        ? 'bg-white/[0.12]'
+                        : 'hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <div className="relative w-12 h-12 rounded-md bg-gradient-to-br from-emerald-600 via-teal-600 to-cyan-700 flex items-center justify-center shrink-0 shadow-md">
+                      <Clock className="w-5 h-5 text-white" />
+                      {recentPlayedTracks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
                             handleSelectTrack(
-                              { ...vid, mediaType: 'video', catalogSource: 'youtube_video' },
-                              videoTracks,
-                              'VIDEOS'
+                              recentPlayedTracks[0],
+                              recentPlayedTracks,
+                              'HISTORY'
                             );
                           }}
-                          style={{
-                            backgroundColor: 'var(--ytm-surface)',
-                            borderColor: isCurrent ? 'var(--ytm-accent)' : 'var(--ytm-border)',
-                          }}
-                          className="group rounded-2xl border p-2.5 transition-all cursor-pointer"
+                          className="absolute inset-0 rounded-md bg-black/40 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity cursor-pointer"
+                          title="Play Recently Played"
                         >
-                          <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-[#120f1c] mb-2.5">
+                          <Play className="w-5 h-5 text-white fill-white ml-0.5" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-bold text-white truncate">Recently Played</p>
+                      <p className="text-xs text-slate-400 truncate">
+                        History • {recentPlayedTracks.length} tracks
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {/* Custom User Playlists */}
+                {(desktopLibraryFilter === 'all' || desktopLibraryFilter === 'playlists') &&
+                  playlists.map((pl) => {
+                    const isSelected =
+                      ytmView !== 'search' &&
+                      desktopCenterView === 'playlist' &&
+                      selectedPlaylistId === pl.id;
+                    const firstTrack = pl.tracks[0];
+                    return (
+                      <div
+                        key={pl.id}
+                        onClick={() => {
+                          setSelectedPlaylistId(pl.id);
+                          setYtmView('home');
+                          setDesktopCenterView('playlist');
+                        }}
+                        className={`group flex items-center gap-3 p-2 rounded-lg transition-colors cursor-pointer ${
+                          isSelected ? 'bg-white/[0.12]' : 'hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <div className="relative w-12 h-12 rounded-md overflow-hidden bg-[#1e1b2e] flex items-center justify-center shrink-0 shadow-md">
+                          {firstTrack ? (
                             <HighResThumbnail
-                              videoId={vid.videoId}
-                              rawThumbnail={vid.thumbnail}
-                              alt={vid.title}
+                              videoId={firstTrack.videoId}
+                              rawThumbnail={firstTrack.thumbnail}
+                              alt={pl.name}
                               aspect="square"
-                              size="md"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                              size="sm"
+                              className="w-full h-full object-cover"
                             />
-                            <div className="absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                              <div
-                                style={{ backgroundColor: 'var(--ytm-accent)' }}
-                                className="w-10 h-10 rounded-full text-white flex items-center justify-center shadow-lg"
-                              >
-                                <Play className="w-5 h-5 fill-white ml-0.5" />
-                              </div>
+                          ) : (
+                            <ListMusic
+                              className="w-5 h-5"
+                              style={{ color: 'var(--ytm-accent)' }}
+                            />
+                          )}
+                          {pl.tracks.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleSelectTrack(
+                                  pl.tracks[0],
+                                  pl.tracks,
+                                  `PLAYLIST_${pl.name}`
+                                );
+                              }}
+                              className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity cursor-pointer"
+                              title={`Play ${pl.name}`}
+                            >
+                              <Play className="w-5 h-5 text-white fill-white ml-0.5" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-bold text-white truncate">{pl.name}</p>
+                          <p className="text-xs text-slate-400 truncate">
+                            Playlist • {pl.tracks.length}{' '}
+                            {pl.tracks.length === 1 ? 'song' : 'songs'}
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })}
+
+                {/* Individual Liked / Recent Tracks Quick List in Sidebar */}
+                {(desktopLibraryFilter === 'liked' ? favoriteTracks : recentPlayedTracks)
+                  .slice(0, 12)
+                  .map((track, idx) => {
+                    const isCurrent = displayTrack.videoId === track.videoId;
+                    const contextList =
+                      desktopLibraryFilter === 'liked' ? favoriteTracks : recentPlayedTracks;
+                    return (
+                      <div
+                        key={`sidebar-track-${track.videoId}-${idx}`}
+                        onMouseEnter={() => handlePreCueTrack(track)}
+                        onClick={() =>
+                          handleSelectTrack(
+                            track,
+                            contextList,
+                            desktopLibraryFilter === 'liked' ? 'LIKED_SONGS' : 'HISTORY'
+                          )
+                        }
+                        className={`group flex items-center gap-3 p-2 rounded-lg transition-colors cursor-pointer ${
+                          isCurrent ? 'bg-white/[0.1]' : 'hover:bg-white/[0.05]'
+                        }`}
+                      >
+                        <div className="relative w-10 h-10 rounded-md overflow-hidden bg-[#1e1b2e] shrink-0">
+                          <HighResThumbnail
+                            videoId={track.videoId}
+                            rawThumbnail={track.thumbnail}
+                            alt={track.title}
+                            aspect="square"
+                            size="sm"
+                            className="w-full h-full object-cover"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p
+                            style={{
+                              color: isCurrent ? 'var(--ytm-accent)' : '#f8fafc',
+                            }}
+                            className="text-xs font-bold truncate"
+                          >
+                            {track.title}
+                          </p>
+                          <p className="text-[11px] text-slate-400 truncate">{track.artist}</p>
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            </div>
+          </aside>
+        )}
+
+        {/* ==================== PANE 2 (CENTER STAGE): SPOTIFY MAIN VIEWPORT ==================== */}
+        {keepMelodiesUiMounted && (
+          <div
+            style={{
+              backgroundImage: dynamicShellDarkGradient,
+            }}
+            className="flex-1 min-w-0 h-full flex flex-col overflow-hidden lg:bg-[#121217] lg:border lg:border-white/[0.07] lg:rounded-xl"
+          >
+            {/* DESKTOP SPOTIFY STICKY TOP HEADER BAR (VISIBLE ON lg:) */}
+            <header className="hidden lg:flex items-center justify-between gap-4 px-6 py-3 bg-black/25 backdrop-blur-md border-b border-white/[0.06] shrink-0 z-20">
+              {/* Left: Back/Home Navigation + Inline Spotify Search Input Pill */}
+              <div className="flex items-center gap-3 flex-1 max-w-xl min-w-0">
+                {(ytmView === 'search' || desktopCenterView !== 'home') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setYtmView('home');
+                      setDesktopCenterView('home');
+                    }}
+                    className="w-8 h-8 rounded-full bg-black/50 hover:bg-black/80 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                    title="Back to Home"
+                  >
+                    <ArrowLeft className="w-4 h-4" />
+                  </button>
+                )}
+
+                {/* Desktop Spotify Search Bar (Supports Direct Typing + Full Search Modal Button) */}
+                <form
+                  onSubmit={handleSearchSubmit}
+                  className="flex-1 min-w-0 h-10 px-3.5 rounded-full bg-[#24242d]/90 hover:bg-[#2a2a35] focus-within:bg-[#2a2a35] focus-within:ring-2 focus-within:ring-white/25 border border-white/[0.07] flex items-center gap-2.5 transition-all"
+                >
+                  <Search className="w-4 h-4 text-slate-300 shrink-0" />
+                  <input
+                    ref={searchInputRef}
+                    type="text"
+                    value={searchQuery}
+                    onChange={handleSearchInputChange}
+                    placeholder="What do you want to play?"
+                    className="flex-1 min-w-0 bg-transparent text-sm text-white placeholder:text-slate-400 outline-none"
+                  />
+                  {searchQuery.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setYtmView('home');
+                      }}
+                      className="text-slate-400 hover:text-white cursor-pointer"
+                      title="Clear search"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsFullSearchOpen(true)}
+                    className="pl-2 border-l border-white/10 text-[11px] font-semibold text-slate-300 hover:text-white whitespace-nowrap cursor-pointer"
+                    title="Open full search catalog"
+                  >
+                    Browse
+                  </button>
+                </form>
+              </div>
+
+              {/* Right: HD Audio Toggle, Studio Equalizer, Sleep Timer, Right Pane Toggle & Profile */}
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleToggleHighQuality}
+                  style={{
+                    backgroundColor: isHighQuality ? 'var(--ytm-accent-soft)' : 'rgba(255,255,255,0.06)',
+                    color: isHighQuality ? 'var(--ytm-accent)' : '#cbd5e1',
+                    borderColor: isHighQuality ? 'var(--ytm-accent)' : 'rgba(255,255,255,0.1)',
+                  }}
+                  className="px-3 py-1.5 rounded-full border text-xs font-bold tracking-wide transition-colors cursor-pointer whitespace-nowrap"
+                  title="Toggle HD Audio Stream Quality"
+                >
+                  {isHighQuality ? 'HD Audio' : 'Standard'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsEqMenuOpen(true)}
+                  style={{
+                    backgroundColor:
+                      activeEqPreset !== 'Flat' ? 'var(--ytm-accent-soft)' : 'rgba(255,255,255,0.06)',
+                    color: activeEqPreset !== 'Flat' ? 'var(--ytm-accent)' : '#cbd5e1',
+                    borderColor:
+                      activeEqPreset !== 'Flat' ? 'var(--ytm-accent)' : 'rgba(255,255,255,0.1)',
+                  }}
+                  className="px-3 py-1.5 rounded-full border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  title="Studio Equalizer"
+                >
+                  <Sliders className="w-3.5 h-3.5" />
+                  <span>{activeEqPreset === 'Flat' ? 'EQ' : activeEqPreset}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsSleepMenuOpen(true)}
+                  style={{
+                    backgroundColor:
+                      sleepRemainingSec !== null ? 'var(--ytm-accent-soft)' : 'rgba(255,255,255,0.06)',
+                    color: sleepRemainingSec !== null ? 'var(--ytm-accent)' : '#cbd5e1',
+                  }}
+                  className="w-8 h-8 rounded-full border border-white/10 flex items-center justify-center transition-colors cursor-pointer"
+                  title="Sleep Timer"
+                >
+                  <Moon className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsDesktopRightPaneOpen((prev) => !prev)}
+                  style={{
+                    backgroundColor: isDesktopRightPaneOpen
+                      ? 'var(--ytm-accent-soft)'
+                      : 'rgba(255,255,255,0.06)',
+                    color: isDesktopRightPaneOpen ? 'var(--ytm-accent)' : '#cbd5e1',
+                  }}
+                  className="px-3 py-1.5 rounded-full border border-white/10 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+                  title="Toggle Now Playing Sidebar"
+                >
+                  <Disc3 className={`w-3.5 h-3.5 ${isPlaying ? 'animate-spin' : ''}`} />
+                  <span>Now Playing</span>
+                </button>
+              </div>
+            </header>
+
+            <main
+              ref={mainScrollRef}
+              style={{ backgroundColor: 'transparent', color: 'var(--ytm-text)' }}
+              className="flex-1 min-w-0 h-full overflow-y-auto overflow-x-hidden overscroll-none px-3 sm:px-6 lg:px-6 pt-3 sm:pt-5 pb-4 sm:pb-6 space-y-6"
+            >
+              {/* ==================== DESKTOP COLLECTION VIEW (LIKED SONGS / HISTORY / PLAYLIST) ==================== */}
+              {ytmView !== 'search' && desktopCenterView !== 'home' && (() => {
+                const isLikedView = desktopCenterView === 'liked';
+                const isHistoryView = desktopCenterView === 'history';
+                const activePl =
+                  desktopCenterView === 'playlist'
+                    ? playlists.find((p) => p.id === selectedPlaylistId) || playlists[0] || null
+                    : null;
+                const collectionTitle = isLikedView
+                  ? 'Liked Songs'
+                  : isHistoryView
+                    ? 'Recently Played'
+                    : activePl?.name || 'Playlist';
+                const collectionSubtitle = isLikedView
+                  ? `Songs you've liked across ${recipientName}'s Music Player`
+                  : isHistoryView
+                    ? 'Your recent listening history'
+                    : 'Custom curated playlist';
+                const collectionTracks = isLikedView
+                  ? favoriteTracks
+                  : isHistoryView
+                    ? recentPlayedTracks
+                    : activePl?.tracks || [];
+                const collectionQueueLabel = isLikedView
+                  ? 'LIKED_SONGS'
+                  : isHistoryView
+                    ? 'HISTORY'
+                    : `PLAYLIST_${activePl?.name || 'CUSTOM'}`;
+
+                return (
+                  <div className="max-w-5xl mx-auto space-y-6 pb-6">
+                    {/* Spotify Hero Header */}
+                    <div className="flex flex-col sm:flex-row items-start sm:items-end gap-5 p-5 rounded-2xl bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-white/[0.08]">
+                      <div className="w-32 h-32 sm:w-40 sm:h-40 rounded-xl overflow-hidden shadow-2xl shrink-0 flex items-center justify-center bg-gradient-to-br from-rose-500 via-purple-600 to-indigo-700">
+                        {collectionTracks[0] ? (
+                          <HighResThumbnail
+                            videoId={collectionTracks[0].videoId}
+                            rawThumbnail={collectionTracks[0].thumbnail}
+                            alt={collectionTitle}
+                            aspect="square"
+                            size="lg"
+                            className="w-full h-full object-cover"
+                          />
+                        ) : isLikedView ? (
+                          <Heart className="w-16 h-16 text-white fill-white" />
+                        ) : isHistoryView ? (
+                          <Clock className="w-16 h-16 text-white" />
+                        ) : (
+                          <ListMusic className="w-16 h-16 text-white" />
+                        )}
+                      </div>
+
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <p className="text-xs font-extrabold uppercase tracking-widest text-slate-300">
+                          {isLikedView ? 'Pinned Collection' : isHistoryView ? 'Listening History' : 'Custom Playlist'}
+                        </p>
+                        <h1 className="text-2xl sm:text-4xl font-black tracking-tight text-white truncate">
+                          {collectionTitle}
+                        </h1>
+                        <p className="text-xs sm:text-sm text-slate-300">{collectionSubtitle}</p>
+                        <p className="text-xs font-semibold text-slate-400 tabular-nums">
+                          {recipientName} • {collectionTracks.length}{' '}
+                          {collectionTracks.length === 1 ? 'song' : 'songs'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Spotify Action Row (Big Play Button, Shuffle, Back to Home) */}
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          disabled={collectionTracks.length === 0}
+                          onClick={() => {
+                            if (collectionTracks.length > 0) {
+                              handleSelectTrack(
+                                collectionTracks[0],
+                                collectionTracks,
+                                collectionQueueLabel
+                              );
+                            }
+                          }}
+                          style={{ backgroundColor: 'var(--ytm-accent)' }}
+                          className="w-12 h-12 rounded-full text-white flex items-center justify-center shadow-lg hover:scale-105 active:scale-95 disabled:opacity-40 transition-transform cursor-pointer"
+                          title="Play Collection"
+                        >
+                          <Play className="w-5 h-5 fill-white ml-0.5" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleToggleShuffle}
+                          style={{
+                            color: isShuffle ? 'var(--ytm-accent)' : '#cbd5e1',
+                            borderColor: isShuffle ? 'var(--ytm-accent)' : 'rgba(255,255,255,0.14)',
+                          }}
+                          className="px-4 py-2 rounded-full border bg-white/[0.04] hover:bg-white/[0.08] text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Shuffle className="w-3.5 h-3.5" />
+                          <span>{isShuffle ? 'Shuffle On' : 'Shuffle'}</span>
+                        </button>
+
+                        {desktopCenterView === 'playlist' && activePl && (
+                          <button
+                            type="button"
+                            onClick={() => handleAddTrackToPlaylist(activePl.id, displayTrack)}
+                            className="px-3.5 py-2 rounded-full border border-white/15 bg-white/[0.04] hover:bg-white/[0.08] text-xs font-bold text-white flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Add Current Song</span>
+                          </button>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setDesktopCenterView('home')}
+                        className="px-3.5 py-1.5 rounded-full border border-white/15 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer"
+                      >
+                        ← Back to Home
+                      </button>
+                    </div>
+
+                    {/* Tracklist Table */}
+                    {collectionTracks.length === 0 ? (
+                      <div className="p-12 rounded-2xl border border-white/10 bg-white/[0.02] text-center space-y-2">
+                        <Music className="w-8 h-8 mx-auto text-slate-400" />
+                        <p className="text-sm font-bold text-white">No songs in this collection yet</p>
+                        <p className="text-xs text-slate-400">
+                          Play or heart any track to build your library.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl border border-white/[0.08] bg-black/25 p-2 space-y-0.5">
+                        <MemoSongList
+                          tracks={collectionTracks}
+                          queueLabel={collectionQueueLabel}
+                          currentTrackId={displayTrack.videoId}
+                          isPlaying={isPlaying}
+                          favoriteIds={favoriteIds}
+                          showPlaylistRemoveId={desktopCenterView === 'playlist' ? activePl?.id : undefined}
+                          onPreCue={handlePreCueTrack}
+                          onSelect={handleSelectTrack}
+                          onToggleFavorite={handleToggleFavorite}
+                          onOpenPlaylistModal={handleOpenPlaylistModal}
+                          onAddToQueue={handleAddTrackToQueue}
+                          onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                          onMoveQueueItem={handleMoveQueueItem}
+                          onRemoveFromQueue={handleRemoveFromQueue}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {/* ==================== VIEW A: HOME PAGE ==================== */}
+              {ytmView !== 'search' && desktopCenterView === 'home' && (
+                <div className="max-w-6xl mx-auto space-y-6 pb-2">
+                  {/* 1. Mood Chips Row + Kashish Library Hub Quick Chip */}
+                  <div className="flex items-center gap-2 overflow-x-auto overflow-y-hidden no-scrollbar touch-pan-x pb-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(16);
+                        setIsKashishHubOpen(true);
+                      }}
+                      style={{
+                        whiteSpace: 'nowrap',
+                        backgroundColor: 'var(--ytm-surface)',
+                        borderColor: 'var(--ytm-accent)',
+                        color: 'var(--ytm-text)',
+                      }}
+                      className="lg:hidden pl-1.5 pr-3 py-1 rounded-full text-xs sm:text-sm font-bold whitespace-nowrap transition-all cursor-pointer shrink-0 flex items-center gap-2 border shadow-xs"
+                    >
+                      <span
+                        style={{ width: '22px', height: '22px', minWidth: '22px', minHeight: '22px' }}
+                        className="relative rounded-full overflow-hidden border border-amber-300/80 bg-[#1a0812] flex items-center justify-center shrink-0"
+                      >
+                        <Library className="w-3 h-3 text-amber-300" />
+                        <img
+                          src="/apple-touch-icon.png"
+                          alt="Library"
+                          width={22}
+                          height={22}
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            objectFit: 'cover',
+                            display: 'block',
+                            position: 'absolute',
+                            inset: 0,
+                          }}
+                          onError={(e) => {
+                            const target = e.currentTarget;
+                            if (!target.dataset.step) {
+                              target.dataset.step = '1';
+                              target.src = '/pwa-192x192.png';
+                            } else if (target.dataset.step === '1') {
+                              target.dataset.step = '2';
+                              target.src = '/assets/golden_gaze_logo.svg';
+                            } else {
+                              target.style.display = 'none';
+                            }
+                          }}
+                        />
+                      </span>
+                      <span>Library</span>
+                    </button>
+                    {HOME_MOOD_CHIPS.map((chip) => {
+                      const isActive = homeMood === chip.id;
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => {
+                            triggerHaptic(12);
+                            setHomeMood(chip.id);
+                          }}
+                          style={{
+                            whiteSpace: 'nowrap',
+                            backgroundColor: isActive
+                              ? 'var(--ytm-chip-active-bg)'
+                              : 'var(--ytm-chip-bg)',
+                            color: isActive
+                              ? 'var(--ytm-chip-active-text)'
+                              : 'var(--ytm-chip-text)',
+                            borderColor: isActive ? 'var(--ytm-chip-active-bg)' : 'var(--ytm-border)',
+                          }}
+                          className="px-3.5 py-1.5 rounded-full border text-xs sm:text-sm font-semibold whitespace-nowrap transition-all cursor-pointer shrink-0"
+                        >
+                          {chip.label}
+                        </button>
+                      );
+                    })}
+                    {isLoadingMood && (
+                      <div
+                        style={{ color: 'var(--ytm-text-muted)' }}
+                        className="flex items-center gap-1.5 text-xs pl-2 shrink-0 whitespace-nowrap"
+                      >
+                        <Loader2
+                          className="w-3.5 h-3.5 animate-spin shrink-0"
+                          style={{ color: 'var(--ytm-accent)' }}
+                        />
+                        <span className="whitespace-nowrap">Updating...</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* DESKTOP SPOTIFY 2x3 QUICK-JUMP HORIZONTAL SHORTCUT CARDS (VISIBLE ON lg:) */}
+                  <div className="hidden lg:grid lg:grid-cols-3 gap-3">
+                    {/* Card 1: Liked Songs Shortcut */}
+                    <div
+                      onClick={() => setDesktopCenterView('liked')}
+                      className="group h-14 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] border border-white/[0.06] flex items-center justify-between pr-3 overflow-hidden transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0 h-full">
+                        <div className="w-14 h-14 bg-gradient-to-br from-indigo-600 via-purple-600 to-pink-500 flex items-center justify-center shrink-0">
+                          <Heart className="w-6 h-6 text-white fill-white" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs font-extrabold text-white truncate">Liked Songs</p>
+                          <p className="text-[11px] text-slate-300 truncate">
+                            {favoriteTracks.length} {favoriteTracks.length === 1 ? 'song' : 'songs'}
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (favoriteTracks.length > 0) {
+                            handleSelectTrack(favoriteTracks[0], favoriteTracks, 'LIKED_SONGS');
+                          } else {
+                            setDesktopCenterView('liked');
+                          }
+                        }}
+                        style={{ backgroundColor: 'var(--ytm-accent)' }}
+                        className="w-9 h-9 rounded-full text-white flex items-center justify-center shadow-lg opacity-0 group-hover:opacity-100 hover:scale-105 transition-all shrink-0 cursor-pointer"
+                        title="Play Liked Songs"
+                      >
+                        <Play className="w-4 h-4 fill-white ml-0.5" />
+                      </button>
+                    </div>
+
+                    {/* Cards 2-6: Top 5 Listen Again / Quick Pick Tracks */}
+                    {homeListenAgain.slice(0, 5).map((song) => {
+                      const isCurrent = displayTrack.videoId === song.videoId;
+                      return (
+                        <div
+                          key={`spotify-top-card-${song.videoId}`}
+                          onMouseEnter={() => handlePreCueTrack(song)}
+                          onClick={() =>
+                            handleSelectTrack(
+                              song,
+                              homeListenAgain,
+                              `LISTEN_AGAIN_${homeMood.toUpperCase()}`
+                            )
+                          }
+                          className={`group h-14 rounded-lg border flex items-center justify-between pr-3 overflow-hidden transition-colors cursor-pointer ${
+                            isCurrent
+                              ? 'bg-white/[0.15] border-[var(--ytm-accent)]'
+                              : 'bg-white/[0.07] hover:bg-white/[0.14] border-white/[0.06]'
+                          }`}
+                        >
+                          <div className="flex items-center gap-3 min-w-0 h-full">
+                            <div className="w-14 h-14 bg-[#1a1628] shrink-0 overflow-hidden">
+                              <HighResThumbnail
+                                videoId={song.videoId}
+                                rawThumbnail={song.thumbnail}
+                                alt={song.title}
+                                aspect="square"
+                                size="sm"
+                                className="w-full h-full object-cover"
+                              />
                             </div>
-                            {vid.durationText && (
-                              <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">
-                                {vid.durationText}
-                              </span>
-                            )}
+                            <div className="min-w-0">
+                              <p
+                                style={{ color: isCurrent ? 'var(--ytm-accent)' : '#ffffff' }}
+                                className="text-xs font-extrabold truncate"
+                              >
+                                {song.title}
+                              </p>
+                              <p className="text-[11px] text-slate-400 truncate">{song.artist}</p>
+                            </div>
                           </div>
-                          <div className="px-1 pb-0.5 min-w-0">
-                            <p
-                              style={{ color: 'var(--ytm-text)' }}
-                              title={vid.title}
-                              className="text-xs sm:text-sm font-bold line-clamp-1 break-words"
-                            >
-                              {vid.title}
-                            </p>
-                            <p
-                              style={{ color: 'var(--ytm-text-muted)' }}
-                              title={vid.artist}
-                              className="text-[11px] line-clamp-2 break-words leading-tight mt-0.5"
-                            >
-                              {vid.artist}
-                            </p>
+                          <div
+                            style={{ backgroundColor: 'var(--ytm-accent)' }}
+                            className={`w-9 h-9 rounded-full text-white flex items-center justify-center shadow-lg transition-all shrink-0 ${
+                              isCurrent && isPlaying
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          >
+                            {isCurrent && isPlaying ? (
+                              <Pause className="w-4 h-4 fill-white" />
+                            ) : (
+                              <Play className="w-4 h-4 fill-white ml-0.5" />
+                            )}
                           </div>
                         </div>
                       );
                     })}
                   </div>
-                ) : (
-                  <div
-                    style={{
-                      backgroundColor: 'var(--ytm-surface)',
-                      borderColor: 'var(--ytm-border)',
-                    }}
-                    className="border rounded-2xl p-2 sm:p-3 space-y-0.5"
-                  >
-                    <MemoSongList
-                      tracks={tracks}
-                      queueLabel="SEARCH_RESULTS"
+
+                  {/* 2. "Listen again" Horizontal Scroll Row */}
+                  <section className="space-y-3">
+                    <div className="flex items-end justify-between gap-2">
+                      <div className="min-w-0">
+                        <p
+                          style={{ color: 'var(--ytm-text-muted)' }}
+                          className="text-[11px] font-semibold uppercase tracking-wider truncate"
+                        >
+                          {homeMood === 'All' ? 'Jump back in' : `${homeMood} mix`}
+                        </p>
+                        <h2
+                          style={{ color: 'var(--ytm-text)' }}
+                          className="text-lg sm:text-2xl font-extrabold tracking-tight truncate"
+                        >
+                          Listen again
+                        </h2>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (homeListenAgain.length > 0) {
+                            handleSelectTrack(
+                              homeListenAgain[0],
+                              homeListenAgain,
+                              `LISTEN_AGAIN_${homeMood.toUpperCase()}`,
+                              true
+                            );
+                          }
+                        }}
+                        style={{
+                          borderColor: 'var(--ytm-border)',
+                          color: 'var(--ytm-text)',
+                          backgroundColor: 'var(--ytm-surface)',
+                        }}
+                        className="px-3 py-1 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                      >
+                        Play all
+                      </button>
+                    </div>
+
+                    <MemoListenAgainRow
+                      tracks={homeListenAgain}
                       currentTrackId={displayTrack.videoId}
                       isPlaying={isPlaying}
                       favoriteIds={favoriteIds}
+                      queueLabel={`LISTEN_AGAIN_${homeMood.toUpperCase()}`}
                       onPreCue={handlePreCueTrack}
                       onSelect={handleSelectTrack}
                       onToggleFavorite={handleToggleFavorite}
-                      onOpenPlaylistModal={handleOpenPlaylistModal}
-                      onAddToQueue={handleAddTrackToQueue}
-                      onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
-                      onMoveQueueItem={handleMoveQueueItem}
-                      onRemoveFromQueue={handleRemoveFromQueue}
                     />
+                  </section>
+
+                  {/* 3. "Quick picks" Dynamic History-Based 3-Column Horizontal Grid (1:1 Thumbnails Always) */}
+                  <section className="space-y-3">
+                    <div className="flex items-end justify-between gap-2">
+                      <div className="min-w-0">
+                        <p
+                          style={{ color: 'var(--ytm-text-muted)' }}
+                          className="text-[11px] font-semibold uppercase tracking-wider truncate"
+                        >
+                          {homeMood === 'All' && recentHistorySeeds.length > 0
+                            ? recentHistorySeeds.length > 1
+                              ? `Based on your last ${recentHistorySeeds.length} played songs`
+                              : `Based on "${recentHistorySeeds[0].title}" & recent plays`
+                            : 'Start radio from a song'}
+                        </p>
+                        <h2
+                          style={{ color: 'var(--ytm-text)' }}
+                          className="text-lg sm:text-2xl font-extrabold tracking-tight truncate"
+                        >
+                          Quick picks
+                        </h2>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (homeQuickPicks.length > 0) {
+                            handleSelectTrack(
+                              homeQuickPicks[0],
+                              homeQuickPicks,
+                              `QUICK_PICKS_${homeMood.toUpperCase()}`,
+                              true
+                            );
+                          }
+                        }}
+                        style={{
+                          borderColor: 'var(--ytm-border)',
+                          color: 'var(--ytm-text)',
+                          backgroundColor: 'var(--ytm-surface)',
+                        }}
+                        className="px-3 py-1 rounded-full border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                      >
+                        Play all
+                      </button>
+                    </div>
+
+                    <MemoQuickPicksGrid
+                      tracks={homeQuickPicks}
+                      currentTrackId={displayTrack.videoId}
+                      isPlaying={isPlaying}
+                      favoriteIds={favoriteIds}
+                      queueLabel={`QUICK_PICKS_${homeMood.toUpperCase()}`}
+                      isLoadingSkeleton={
+                        isLoadingMood &&
+                        !(moodTracksCache[homeMood === 'All' ? recentHistoryCacheKey : homeMood]?.length) &&
+                        homeQuickPicks.length === 0
+                      }
+                      onPreCue={handlePreCueTrack}
+                      onSelect={handleSelectTrack}
+                      onToggleFavorite={handleToggleFavorite}
+                    />
+                  </section>
+                </div>
+              )}
+
+              {/* ==================== VIEW D: FALLBACK SEARCH RESULTS ==================== */}
+              {ytmView === 'search' && (
+                <div className="max-w-6xl mx-auto space-y-5 pb-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => setYtmView('home')}
+                        style={{
+                          backgroundColor: 'var(--ytm-surface)',
+                          borderColor: 'var(--ytm-border)',
+                          color: 'var(--ytm-text)',
+                        }}
+                        className="px-3 py-1.5 rounded-full border text-xs font-bold cursor-pointer transition-colors"
+                      >
+                        ← Back
+                      </button>
+                      <div>
+                        <p
+                          style={{ color: 'var(--ytm-text-muted)' }}
+                          className="text-[11px] font-semibold uppercase tracking-wider"
+                        >
+                          Music Catalog
+                        </p>
+                        <h2
+                          style={{ color: 'var(--ytm-text)' }}
+                          className="text-lg sm:text-xl font-extrabold"
+                        >
+                          {searchQuery.trim()
+                            ? `Results for "${searchQuery.trim()}"`
+                            : 'Featured Search Results'}
+                        </h2>
+                      </div>
+                    </div>
+
+                    {/* Songs vs Videos Tab Switcher */}
+                    <div
+                      style={{
+                        backgroundColor: 'var(--ytm-surface)',
+                        borderColor: 'var(--ytm-border)',
+                      }}
+                      className="flex items-center gap-2 p-1 rounded-full border"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveResultSection('songs');
+                          activeResultSectionRef.current = 'songs';
+                        }}
+                        style={{
+                          backgroundColor:
+                            activeResultSection !== 'videos' ? 'var(--ytm-accent)' : 'transparent',
+                          color:
+                            activeResultSection !== 'videos'
+                              ? 'var(--ytm-accent-text)'
+                              : 'var(--ytm-text-muted)',
+                        }}
+                        className="px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Music className="w-3.5 h-3.5" />
+                        <span>Songs ({tracks.length})</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveResultSection('videos');
+                          activeResultSectionRef.current = 'videos';
+                        }}
+                        style={{
+                          backgroundColor:
+                            activeResultSection === 'videos' ? 'var(--ytm-accent)' : 'transparent',
+                          color:
+                            activeResultSection === 'videos'
+                              ? 'var(--ytm-accent-text)'
+                              : 'var(--ytm-text-muted)',
+                        }}
+                        className="px-3.5 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Film className="w-3.5 h-3.5" />
+                        <span>Videos ({videoTracks.length})</span>
+                      </button>
+                    </div>
                   </div>
-                )}
+
+                  {searchError && (
+                    <div
+                      style={{
+                        backgroundColor: 'var(--ytm-surface)',
+                        borderColor: 'var(--ytm-accent)',
+                        color: 'var(--ytm-text)',
+                      }}
+                      className="p-4 rounded-2xl border flex items-center justify-between gap-3 text-xs"
+                    >
+                      <span>{searchError}</span>
+                      <button
+                        type="button"
+                        onClick={() => void runSearch(searchQuery || 'Bollywood hits', false)}
+                        style={{
+                          backgroundColor: 'var(--ytm-accent)',
+                          color: 'var(--ytm-accent-text)',
+                        }}
+                        className="px-3 py-1.5 rounded-full font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Retry</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {activeResultSection === 'videos' ? (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {videoTracks.map((vid) => {
+                        const isCurrent = displayTrack.videoId === vid.videoId;
+                        return (
+                          <div
+                            key={`vid-${vid.videoId}`}
+                            onClick={() => {
+                              setShowVideoViewport(true);
+                              showVideoViewportRef.current = true;
+                              setIsNowPlayingOpen(true);
+                              handleSelectTrack(
+                                { ...vid, mediaType: 'video', catalogSource: 'youtube_video' },
+                                videoTracks,
+                                'VIDEOS'
+                              );
+                            }}
+                            style={{
+                              backgroundColor: 'var(--ytm-surface)',
+                              borderColor: isCurrent ? 'var(--ytm-accent)' : 'var(--ytm-border)',
+                            }}
+                            className="group rounded-2xl border p-2.5 transition-all cursor-pointer"
+                          >
+                            <div className="relative w-full aspect-square rounded-xl overflow-hidden bg-[#120f1c] mb-2.5">
+                              <HighResThumbnail
+                                videoId={vid.videoId}
+                                rawThumbnail={vid.thumbnail}
+                                alt={vid.title}
+                                aspect="square"
+                                size="md"
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                              />
+                              <div className="absolute inset-0 bg-black/35 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                                <div
+                                  style={{ backgroundColor: 'var(--ytm-accent)' }}
+                                  className="w-10 h-10 rounded-full text-white flex items-center justify-center shadow-lg"
+                                >
+                                  <Play className="w-5 h-5 fill-white ml-0.5" />
+                                </div>
+                              </div>
+                              {vid.durationText && (
+                                <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/80 text-[10px] font-mono text-white">
+                                  {vid.durationText}
+                                </span>
+                              )}
+                            </div>
+                            <div className="px-1 pb-0.5 min-w-0">
+                              <p
+                                style={{ color: 'var(--ytm-text)' }}
+                                title={vid.title}
+                                className="text-xs sm:text-sm font-bold line-clamp-1 break-words"
+                              >
+                                {vid.title}
+                              </p>
+                              <p
+                                style={{ color: 'var(--ytm-text-muted)' }}
+                                title={vid.artist}
+                                className="text-[11px] line-clamp-2 break-words leading-tight mt-0.5"
+                              >
+                                {vid.artist}
+                              </p>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        backgroundColor: 'var(--ytm-surface)',
+                        borderColor: 'var(--ytm-border)',
+                      }}
+                      className="border rounded-2xl p-2 sm:p-3 space-y-0.5"
+                    >
+                      <MemoSongList
+                        tracks={tracks}
+                        queueLabel="SEARCH_RESULTS"
+                        currentTrackId={displayTrack.videoId}
+                        isPlaying={isPlaying}
+                        favoriteIds={favoriteIds}
+                        onPreCue={handlePreCueTrack}
+                        onSelect={handleSelectTrack}
+                        onToggleFavorite={handleToggleFavorite}
+                        onOpenPlaylistModal={handleOpenPlaylistModal}
+                        onAddToQueue={handleAddTrackToQueue}
+                        onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                        onMoveQueueItem={handleMoveQueueItem}
+                        onRemoveFromQueue={handleRemoveFromQueue}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+            </main>
+          </div>
+        )}
+
+        {/* ==================== PANE 3 (DESKTOP RIGHT): SPOTIFY NOW PLAYING / QUEUE / LYRICS / RELATED SIDEBAR ==================== */}
+        {keepMelodiesUiMounted && isDesktopRightPaneOpen && (
+          <aside className="hidden lg:flex lg:w-[310px] xl:w-[350px] shrink-0 bg-[#121217]/95 border border-white/[0.07] rounded-xl flex-col overflow-hidden select-none">
+            {/* Top Header & Segmented Tabs */}
+            <div className="p-3 border-b border-white/[0.07] space-y-2.5 shrink-0">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Disc3
+                    className={`w-4 h-4 shrink-0 ${isPlaying ? 'animate-spin' : ''}`}
+                    style={{ color: 'var(--ytm-accent)' }}
+                  />
+                  <span className="text-xs font-extrabold uppercase tracking-wider text-slate-200 truncate">
+                    {desktopRightTab === 'nowplaying'
+                      ? 'Now Playing'
+                      : desktopRightTab === 'queue'
+                        ? `Up Next • ${activeQueueList.length}`
+                        : desktopRightTab === 'lyrics'
+                          ? 'Synced Lyrics'
+                          : 'Related Tracks'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setIsNowPlayingOpen(true)}
+                    className="w-7 h-7 rounded-full hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    title="Expand full-screen player"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsDesktopRightPaneOpen(false)}
+                    className="w-7 h-7 rounded-full hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    title="Hide sidebar"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-            )}
-          </main>
+
+              {/* 4-Tab Pill Switcher */}
+              <div className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-black/40 border border-white/[0.06]">
+                {(
+                  [
+                    { id: 'nowplaying', label: 'Playing' },
+                    { id: 'queue', label: 'Queue' },
+                    { id: 'lyrics', label: 'Lyrics' },
+                    { id: 'related', label: 'Related' },
+                  ] as const
+                ).map((t) => {
+                  const active = desktopRightTab === t.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setDesktopRightTab(t.id)}
+                      style={{
+                        backgroundColor: active ? 'var(--ytm-accent)' : 'transparent',
+                        color: active ? '#ffffff' : '#94a3b8',
+                      }}
+                      className="py-1.5 px-2 rounded-md text-[11px] font-bold transition-colors cursor-pointer truncate"
+                    >
+                      {t.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Right Pane Body */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-3.5 space-y-4">
+              {/* TAB 1: SPOTIFY NOW PLAYING CARD + NEXT IN QUEUE */}
+              {desktopRightTab === 'nowplaying' && (
+                <div className="space-y-4">
+                  {/* Large High-Res Cover Art */}
+                  <div
+                    onClick={handleTogglePlayPause}
+                    className="group relative w-full aspect-square rounded-xl overflow-hidden bg-[#191526] shadow-2xl border border-white/10 cursor-pointer"
+                  >
+                    <HighResThumbnail
+                      videoId={displayTrack.videoId}
+                      rawThumbnail={displayTrack.thumbnail}
+                      alt={displayTrack.title}
+                      aspect="square"
+                      size="lg"
+                      loading="eager"
+                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-500"
+                    />
+                    <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                      <div
+                        style={{ backgroundColor: 'var(--ytm-accent)' }}
+                        className="w-12 h-12 rounded-full text-white flex items-center justify-center shadow-xl"
+                      >
+                        {isPlaying ? (
+                          <Pause className="w-6 h-6 fill-white" />
+                        ) : (
+                          <Play className="w-6 h-6 fill-white ml-0.5" />
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Track Title, Artist & Favorite / Add to Playlist */}
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <h3
+                        title={displayTrack.title}
+                        className="text-base font-extrabold text-white leading-snug line-clamp-2"
+                      >
+                        {displayTrack.title}
+                      </h3>
+                      <p
+                        title={displayTrack.artist}
+                        className="text-xs font-medium text-slate-400 mt-0.5 truncate"
+                      >
+                        {displayTrack.artist}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFavorite(displayTrack)}
+                        className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center cursor-pointer"
+                        title="Like track"
+                      >
+                        <Heart
+                          className={`w-4 h-4 ${
+                            favoriteIds.has(displayTrack.videoId)
+                              ? 'fill-[#fa2d48] text-[#fa2d48]'
+                              : 'text-slate-300'
+                          }`}
+                        />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTrackForPlaylistModal(displayTrack)}
+                        className="w-8 h-8 rounded-full hover:bg-white/10 text-slate-300 flex items-center justify-center cursor-pointer"
+                        title="Add to playlist"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Video / Audio Mode Switcher Card (when available) */}
+                  {isVideoAvailableForCurrentTrack && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowVideoViewport(true);
+                        showVideoViewportRef.current = true;
+                        setIsNowPlayingOpen(true);
+                      }}
+                      className="w-full py-2 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/10 flex items-center justify-between text-xs font-bold text-white transition-colors cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Film className="w-4 h-4" style={{ color: 'var(--ytm-accent)' }} />
+                        <span>Watch Music Video</span>
+                      </span>
+                      <Maximize2 className="w-3.5 h-3.5 text-slate-400" />
+                    </button>
+                  )}
+
+                  {/* Spotify "Next in Queue" Preview Card */}
+                  {(() => {
+                    const curIdx = activeQueueList.findIndex(
+                      (t) => t.videoId === displayTrack.videoId
+                    );
+                    const nextUpTrack =
+                      curIdx >= 0 && curIdx + 1 < activeQueueList.length
+                        ? activeQueueList[curIdx + 1]
+                        : activeQueueList.find((t) => t.videoId !== displayTrack.videoId) ||
+                          relatedTracks[0];
+                    if (!nextUpTrack) return null;
+                    return (
+                      <div className="p-3 rounded-xl bg-white/[0.05] border border-white/[0.07] space-y-2.5">
+                        <div className="flex items-center justify-between text-xs">
+                          <span className="font-bold text-white">Next in queue</span>
+                          <button
+                            type="button"
+                            onClick={() => setDesktopRightTab('queue')}
+                            className="text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer"
+                          >
+                            Open queue
+                          </button>
+                        </div>
+                        <div
+                          onMouseEnter={() => handlePreCueTrack(nextUpTrack)}
+                          onClick={() =>
+                            handleSelectTrack(nextUpTrack, activeQueueList, activeQueueLabel, true)
+                          }
+                          className="group flex items-center gap-2.5 p-1.5 rounded-lg hover:bg-white/[0.06] transition-colors cursor-pointer"
+                        >
+                          <div className="w-10 h-10 rounded-md overflow-hidden bg-[#1a1628] shrink-0">
+                            <HighResThumbnail
+                              videoId={nextUpTrack.videoId}
+                              rawThumbnail={nextUpTrack.thumbnail}
+                              alt={nextUpTrack.title}
+                              aspect="square"
+                              size="sm"
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-bold text-white truncate">
+                              {nextUpTrack.title}
+                            </p>
+                            <p className="text-[11px] text-slate-400 truncate">
+                              {nextUpTrack.artist}
+                            </p>
+                          </div>
+                          <Play className="w-4 h-4 text-slate-300 opacity-0 group-hover:opacity-100 shrink-0" />
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Lyrics Quick Preview Card */}
+                  <div className="p-3 rounded-xl bg-white/[0.05] border border-white/[0.07] space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold text-white flex items-center gap-1.5">
+                        <Sparkles className="w-3.5 h-3.5" style={{ color: 'var(--ytm-accent)' }} />
+                        <span>Lyrics</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setDesktopRightTab('lyrics')}
+                        className="text-[11px] font-bold text-slate-300 hover:text-white cursor-pointer"
+                      >
+                        Full lyrics
+                      </button>
+                    </div>
+                    <p className="text-xs text-slate-300 line-clamp-3 leading-relaxed">
+                      {isLoadingLyrics
+                        ? 'Loading synchronized lyrics...'
+                        : lyricsData?.syncedLines?.[0]?.text ||
+                          lyricsData?.plainLyrics?.slice(0, 140) ||
+                          'Tap "Full lyrics" to view synchronized karaoke lyrics.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: UP NEXT QUEUE */}
+              {desktopRightTab === 'queue' && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between pb-1">
+                    <span className="text-xs font-bold text-slate-300">
+                      Playing from {activeQueueLabel.replace(/_/g, ' ')}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={handleToggleShuffle}
+                        style={{
+                          color: isShuffle ? 'var(--ytm-accent)' : '#94a3b8',
+                        }}
+                        className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+                        title="Toggle Shuffle"
+                      >
+                        <Shuffle className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleToggleRepeat}
+                        style={{
+                          color: repeatMode !== 'off' ? 'var(--ytm-accent)' : '#94a3b8',
+                        }}
+                        className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+                        title="Toggle Repeat"
+                      >
+                        {repeatMode === 'one' ? (
+                          <Repeat1 className="w-3.5 h-3.5" />
+                        ) : (
+                          <Repeat className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <MemoSongList
+                    tracks={activeQueueList}
+                    queueLabel={activeQueueLabel}
+                    currentTrackId={displayTrack.videoId}
+                    isPlaying={isPlaying}
+                    favoriteIds={favoriteIds}
+                    showQueueControls
+                    onPreCue={handlePreCueTrack}
+                    onSelect={handleSelectTrack}
+                    onToggleFavorite={handleToggleFavorite}
+                    onOpenPlaylistModal={handleOpenPlaylistModal}
+                    onAddToQueue={handleAddTrackToQueue}
+                    onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                    onMoveQueueItem={handleMoveQueueItem}
+                    onRemoveFromQueue={handleRemoveFromQueue}
+                  />
+                </div>
+              )}
+
+              {/* TAB 3: SYNCED LYRICS */}
+              {desktopRightTab === 'lyrics' && (
+                <div className="h-full min-h-[340px] flex flex-col">
+                  {isLoadingLyrics ? (
+                    <div className="h-48 flex flex-col items-center justify-center gap-2 text-slate-400">
+                      <Loader2
+                        className="w-6 h-6 animate-spin"
+                        style={{ color: 'var(--ytm-accent)' }}
+                      />
+                      <span className="text-xs">Loading lyrics...</span>
+                    </div>
+                  ) : lyricsData?.syncedLines && lyricsData.syncedLines.length > 0 ? (
+                    <SyncedLyricsView
+                      lines={lyricsData.syncedLines}
+                      isPlaying={isPlaying}
+                      getCurrentTime={() => getPlaybackMetrics().currentTime}
+                      className="flex-1 min-h-[340px]"
+                    />
+                  ) : lyricsData?.plainLyrics ? (
+                    <pre className="whitespace-pre-wrap font-sans text-sm font-semibold text-slate-100 leading-relaxed">
+                      {lyricsData.plainLyrics}
+                    </pre>
+                  ) : (
+                    <div className="h-48 flex items-center justify-center text-center text-xs text-slate-400">
+                      Lyrics unavailable for this song.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* TAB 4: RELATED SONGS */}
+              {desktopRightTab === 'related' && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                    {RELATED_MOOD_CHIPS.map((chip) => {
+                      const active = relatedMoodFilter === chip.id;
+                      return (
+                        <button
+                          key={chip.id}
+                          type="button"
+                          onClick={() => setRelatedMoodFilter(chip.id)}
+                          className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap cursor-pointer ${
+                            active
+                              ? 'bg-white text-black font-bold'
+                              : 'bg-white/[0.07] text-slate-300 hover:bg-white/[0.12]'
+                          }`}
+                        >
+                          {chip.emoji} {chip.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <MemoSongList
+                    tracks={relatedTracks}
+                    queueContext={relatedQueueContext}
+                    queueLabel="RELATED"
+                    currentTrackId={displayTrack.videoId}
+                    isPlaying={isPlaying}
+                    favoriteIds={favoriteIds}
+                    onPreCue={handlePreCueTrack}
+                    onSelect={handleSelectTrack}
+                    onToggleFavorite={handleToggleFavorite}
+                    onOpenPlaylistModal={handleOpenPlaylistModal}
+                    onAddToQueue={handleAddTrackToQueue}
+                    onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                    onMoveQueueItem={handleMoveQueueItem}
+                    onRemoveFromQueue={handleRemoveFromQueue}
+                  />
+                </div>
+              )}
+            </div>
+          </aside>
         )}
 
         {/* ==================== 3. DARLING MUSIC UNIFIED FULL-SCREEN EXPANDED PLAYER ==================== */}
@@ -7535,6 +8606,27 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                           <Loader2 className="w-6 h-6 animate-spin" style={{ color: 'var(--ytm-accent)' }} />
                           <span className="text-xs">Loading lyrics for {displayTrack.title}...</span>
                         </div>
+                      ) : lyricsData?.syncedLines && lyricsData.syncedLines.length > 0 ? (
+                        <div className="flex flex-col h-full space-y-2">
+                          <div
+                            style={{
+                              color: 'var(--ytm-text-muted)',
+                              borderColor: 'var(--ytm-border)',
+                            }}
+                            className="flex items-center justify-between gap-2 text-[11px] border-b pb-2 shrink-0"
+                          >
+                            <span className="truncate">{displayTrack.title}</span>
+                            <span className="whitespace-nowrap shrink-0">
+                              Synced • {lyricsData.source}
+                            </span>
+                          </div>
+                          <SyncedLyricsView
+                            lines={lyricsData.syncedLines}
+                            isPlaying={isPlaying}
+                            getCurrentTime={() => getPlaybackMetrics().currentTime}
+                            className="flex-1 min-h-[260px]"
+                          />
+                        </div>
                       ) : lyricsData?.plainLyrics ? (
                         <div className="space-y-3">
                           <div
@@ -7838,7 +8930,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                 ? 'none'
                 : 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
-          className="ytm-mini-opaque relative h-14 sm:h-16 mx-2 mb-1 sm:mx-3 sm:mb-1.5 rounded-2xl border shadow-lg px-3 sm:px-4 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 z-40 cursor-pointer overflow-hidden"
+          className="ytm-mini-opaque lg:hidden relative h-14 sm:h-16 mx-2 mb-1 sm:mx-3 sm:mb-1.5 rounded-2xl border shadow-lg px-3 sm:px-4 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 z-40 cursor-pointer overflow-hidden"
         >
           {/* Thin Subtle Progress Bar at the Top Edge of the Mini-Player Pill */}
           <PlayerProgressBar
@@ -7935,6 +9027,322 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               aria-label="Next track"
             >
               <SkipForward className="w-5.5 h-5.5 sm:w-6 sm:h-6 fill-current" />
+            </button>
+          </div>
+        </footer>
+      )}
+
+      {/* ==================== 5. DESKTOP SPOTIFY PERSISTENT 3-ZONE BOTTOM TRANSPORT BAR ==================== */}
+      {isMelodiesPage && keepMelodiesUiMounted && (
+        <footer className="hidden lg:grid lg:grid-cols-12 items-center h-[86px] px-4 bg-[#050508] border-t border-white/[0.08] shrink-0 z-40 select-none">
+          {/* LEFT ZONE (Cols 1-4): Album Artwork + Track Title & Artist + Heart + Add to Playlist */}
+          <div className="col-span-4 flex items-center gap-3.5 min-w-0 pr-4">
+            <div
+              onClick={() => setIsNowPlayingOpen(true)}
+              className="group relative w-14 h-14 aspect-square rounded-lg overflow-hidden bg-[#181524] shadow-md ring-1 ring-white/10 shrink-0 cursor-pointer"
+              title="Expand full-screen player"
+            >
+              <HighResThumbnail
+                videoId={displayTrack.videoId}
+                rawThumbnail={displayTrack.thumbnail}
+                alt={displayTrack.title}
+                aspect="square"
+                size="sm"
+                loading="eager"
+                className="w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center transition-opacity">
+                <ChevronUp className="w-5 h-5 text-white" />
+              </div>
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsDesktopRightPaneOpen(true);
+                  setDesktopRightTab('nowplaying');
+                }}
+                title={displayTrack.title}
+                className="block max-w-full text-sm font-bold text-white hover:underline truncate text-left cursor-pointer"
+              >
+                {displayTrack.title}
+              </button>
+              <p
+                title={displayTrack.artist}
+                className="text-xs text-slate-400 truncate mt-0.5"
+              >
+                {displayTrack.artist}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleToggleFavorite(displayTrack)}
+                className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center transition-colors cursor-pointer"
+                title={
+                  favoriteIds.has(displayTrack.videoId)
+                    ? 'Remove from Liked Songs'
+                    : 'Save to Liked Songs'
+                }
+                aria-label="Like current song"
+              >
+                <Heart
+                  className={`w-4 h-4 ${
+                    favoriteIds.has(displayTrack.videoId)
+                      ? 'fill-[#fa2d48] text-[#fa2d48]'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setTrackForPlaylistModal(displayTrack)}
+                className="w-8 h-8 rounded-full hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                title="Add to playlist"
+                aria-label="Add to playlist"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* CENTER ZONE (Cols 5-8): Transport Controls + Interactive Seek Progress Bar */}
+          <div className="col-span-4 flex flex-col items-center justify-center max-w-xl w-full mx-auto gap-1.5">
+            {/* Transport Buttons Row */}
+            <div className="flex items-center justify-center gap-5">
+              <button
+                type="button"
+                onClick={handleToggleShuffle}
+                style={{
+                  color: isShuffle ? 'var(--ytm-accent)' : '#94a3b8',
+                }}
+                className="relative p-1.5 rounded-full hover:text-white transition-colors cursor-pointer"
+                title={isShuffle ? 'Shuffle is On' : 'Enable Shuffle'}
+                aria-label="Toggle shuffle"
+              >
+                <Shuffle className="w-4 h-4" />
+                {isShuffle && (
+                  <span
+                    style={{ backgroundColor: 'var(--ytm-accent)' }}
+                    className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full"
+                  />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={playPrevTrack}
+                className="p-1.5 text-slate-300 hover:text-white active:scale-90 transition-all cursor-pointer"
+                title="Previous (Left Arrow)"
+                aria-label="Previous track"
+              >
+                <SkipBack className="w-5 h-5 fill-current" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTogglePlayPause}
+                className="w-9 h-9 rounded-full bg-white text-black hover:scale-105 active:scale-95 flex items-center justify-center shadow-md transition-transform cursor-pointer"
+                title={isPlaying ? 'Pause (Space)' : 'Play (Space)'}
+                aria-label={isPlaying ? 'Pause' : 'Play'}
+              >
+                {isBuffering ? (
+                  <Loader2 className="w-4.5 h-4.5 animate-spin text-black" />
+                ) : isPlaying ? (
+                  <Pause className="w-4.5 h-4.5 fill-black text-black" />
+                ) : (
+                  <Play className="w-4.5 h-4.5 fill-black text-black ml-0.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={playNextTrack}
+                className="p-1.5 text-slate-300 hover:text-white active:scale-90 transition-all cursor-pointer"
+                title="Next (Right Arrow)"
+                aria-label="Next track"
+              >
+                <SkipForward className="w-5 h-5 fill-current" />
+              </button>
+
+              <button
+                type="button"
+                onClick={handleToggleRepeat}
+                style={{
+                  color: repeatMode !== 'off' ? 'var(--ytm-accent)' : '#94a3b8',
+                }}
+                className="relative p-1.5 rounded-full hover:text-white transition-colors cursor-pointer"
+                title={`Repeat: ${repeatMode}`}
+                aria-label="Toggle repeat"
+              >
+                {repeatMode === 'one' ? (
+                  <Repeat1 className="w-4 h-4" />
+                ) : (
+                  <Repeat className="w-4 h-4" />
+                )}
+                {repeatMode !== 'off' && (
+                  <span
+                    style={{ backgroundColor: 'var(--ytm-accent)' }}
+                    className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full"
+                  />
+                )}
+              </button>
+            </div>
+
+            {/* Interactive Spotify Seek Bar */}
+            <div className="w-full">
+              <PlayerProgressBar
+                variant="standard"
+                getPlaybackMetrics={getPlaybackMetrics}
+                onSeekTo={handleSeekTo}
+                isPlaying={isPlaying}
+                trackId={displayTrack.videoId}
+                fallbackDurationSec={displayTrack.durationSeconds || 215}
+                accentColor="var(--ytm-accent)"
+                trackBg="rgba(255,255,255,0.2)"
+                textColor="#94a3b8"
+              />
+            </div>
+          </div>
+
+          {/* RIGHT ZONE (Cols 9-12): Now Playing View, Lyrics, Queue, Equalizer, Volume Slider & Fullscreen */}
+          <div className="col-span-4 flex items-center justify-end gap-1.5 pl-4">
+            {/* Now Playing Sidebar Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                if (isDesktopRightPaneOpen && desktopRightTab === 'nowplaying') {
+                  setIsDesktopRightPaneOpen(false);
+                } else {
+                  setIsDesktopRightPaneOpen(true);
+                  setDesktopRightTab('nowplaying');
+                }
+              }}
+              style={{
+                color:
+                  isDesktopRightPaneOpen && desktopRightTab === 'nowplaying'
+                    ? 'var(--ytm-accent)'
+                    : '#94a3b8',
+              }}
+              className="w-8 h-8 rounded-full hover:bg-white/10 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              title="Now Playing View"
+              aria-label="Now Playing View"
+            >
+              <Disc3 className="w-4 h-4" />
+            </button>
+
+            {/* Lyrics Sidebar Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                if (isDesktopRightPaneOpen && desktopRightTab === 'lyrics') {
+                  setIsDesktopRightPaneOpen(false);
+                } else {
+                  setIsDesktopRightPaneOpen(true);
+                  setDesktopRightTab('lyrics');
+                }
+              }}
+              style={{
+                color:
+                  isDesktopRightPaneOpen && desktopRightTab === 'lyrics'
+                    ? 'var(--ytm-accent)'
+                    : '#94a3b8',
+              }}
+              className="w-8 h-8 rounded-full hover:bg-white/10 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              title="Lyrics"
+              aria-label="Lyrics"
+            >
+              <Sparkles className="w-4 h-4" />
+            </button>
+
+            {/* Queue Sidebar Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                if (isDesktopRightPaneOpen && desktopRightTab === 'queue') {
+                  setIsDesktopRightPaneOpen(false);
+                } else {
+                  setIsDesktopRightPaneOpen(true);
+                  setDesktopRightTab('queue');
+                }
+              }}
+              style={{
+                color:
+                  isDesktopRightPaneOpen && desktopRightTab === 'queue'
+                    ? 'var(--ytm-accent)'
+                    : '#94a3b8',
+              }}
+              className="w-8 h-8 rounded-full hover:bg-white/10 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              title="Queue"
+              aria-label="Queue"
+            >
+              <ListMusic className="w-4 h-4" />
+            </button>
+
+            {/* Equalizer Popup Trigger */}
+            <button
+              type="button"
+              onClick={() => setIsEqMenuOpen(true)}
+              style={{
+                color: activeEqPreset !== 'Flat' ? 'var(--ytm-accent)' : '#94a3b8',
+              }}
+              className="w-8 h-8 rounded-full hover:bg-white/10 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              title={`Equalizer (${activeEqPreset})`}
+              aria-label="Equalizer"
+            >
+              <Sliders className="w-4 h-4" />
+            </button>
+
+            {/* Volume Mute Toggle + Interactive Volume Range Bar */}
+            <div className="flex items-center gap-1.5 pl-1 pr-1">
+              <button
+                type="button"
+                onClick={handleToggleMute}
+                className="w-8 h-8 rounded-full hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                title={isMuted ? 'Unmute (M)' : 'Mute (M)'}
+                aria-label={isMuted ? 'Unmute' : 'Mute'}
+              >
+                {isMuted || volume === 0 ? (
+                  <VolumeX className="w-4 h-4 text-rose-400" />
+                ) : volume < 50 ? (
+                  <Volume1 className="w-4 h-4" />
+                ) : (
+                  <Volume2 className="w-4 h-4" />
+                )}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={isMuted ? 0 : volume}
+                onChange={(e) => {
+                  const nextVol = Number(e.target.value);
+                  if (isMuted && nextVol > 0) {
+                    setIsMuted(false);
+                    isMutedRef.current = false;
+                  }
+                  applyDirectVolume(nextVol);
+                }}
+                style={{ accentColor: 'var(--ytm-accent)' }}
+                className="w-20 xl:w-24 h-1 rounded-lg bg-white/20 cursor-pointer"
+                aria-label="Volume"
+                title={`Volume: ${isMuted ? 0 : volume}%`}
+              />
+            </div>
+
+            {/* Expand Full-Screen Player Button */}
+            <button
+              type="button"
+              onClick={() => setIsNowPlayingOpen(true)}
+              className="w-8 h-8 rounded-full hover:bg-white/10 text-slate-400 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+              title="Full screen player"
+              aria-label="Full screen player"
+            >
+              <Maximize2 className="w-4 h-4" />
             </button>
           </div>
         </footer>

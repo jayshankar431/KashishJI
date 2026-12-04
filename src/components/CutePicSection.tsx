@@ -446,7 +446,7 @@ export const CutePicSection: React.FC<CutePicSectionProps> = ({ onBack }) => {
           document.body
         )}
 
-      {/* Recently Sent Surprises (Synced with Cloudinary + Telegram) */}
+      {/* Recently Sent Surprises (Synced with Cloudinary) */}
       {sentPics.length > 0 && (
         <div
           style={{

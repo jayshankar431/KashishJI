@@ -152,6 +152,8 @@ export interface SiteContent {
   cloudinaryUploadPreset: string;
   cloudinaryApiKey: string;
   cloudinaryGalleryFolder: string;
+  cloudinaryContactsFolder: string;
+  cloudinaryFolders: string[];
   features: AppFeaturesConfig;
   maintenanceMode: boolean;
   maintenanceMessage: string;
@@ -202,6 +204,8 @@ export const SITE_DEFAULTS: SiteContent = {
   cloudinaryUploadPreset: '',
   cloudinaryApiKey: '',
   cloudinaryGalleryFolder: 'kashish-memories',
+  cloudinaryContactsFolder: 'kashish-contacts',
+  cloudinaryFolders: ['kashish-memories', 'kashish-contacts'],
   features: {
     games: true,
     gallery: true,
@@ -245,6 +249,7 @@ const ALLOW_EMPTY_ARRAY_KEYS = new Set<keyof SiteContent>([
   'customTabs',
   'popupTemplates',
   'savedMusicTracks',
+  'cloudinaryFolders',
 ]);
 
 export function mergeSite(raw: SiteOverrides): SiteContent {
@@ -328,6 +333,7 @@ export const SiteContentProvider: React.FC<{ children: React.ReactNode }> = ({ c
       );
 
       // 2. Real-time listener on settings/config (feature toggles, music, lock password, call number, maintenance)
+      let unsubUserControl: (() => void) | null = null;
       unsubSettings = onSnapshot(
         doc(db, 'settings', 'config'),
         async (snap) => {
@@ -358,6 +364,22 @@ export const SiteContentProvider: React.FC<{ children: React.ReactNode }> = ({ c
           console.error('[SiteContent] settings/config sync error:', err?.message || err);
         }
       );
+
+      unsubUserControl = onSnapshot(
+        doc(db, 'userControls', user.uid),
+        (snap) => {
+          if (snap.exists() && !cancelled) {
+            const perUser = snap.data() as Partial<SiteContent>;
+            setOverrides((prev) => ({ ...prev, ...perUser }));
+          }
+        },
+        () => {}
+      );
+      const prevUnsubSettings = unsubSettings;
+      unsubSettings = () => {
+        prevUnsubSettings();
+        if (unsubUserControl) unsubUserControl();
+      };
     });
 
     return () => {

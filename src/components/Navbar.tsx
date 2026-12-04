@@ -191,25 +191,23 @@ export const Navbar: React.FC<NavbarProps> = memo(({
             )}
           </button>
 
-          {/* Admin Panel Access - Restricted to owner email on both Web and APK */}
-          {auth.currentUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() && (
-            <button
-              type="button"
-              {...adminGesture}
-              title="Admin Panel"
-              aria-label="Admin Panel"
-              style={{
-                backgroundColor: 'var(--card-subtle)',
-                color: 'var(--text)',
-                borderColor: 'var(--card-border)',
-                transition: 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)',
-              }}
-              className="w-9 h-9 sm:w-auto sm:px-2.5 rounded-full border text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer touch-manipulation shadow-xs shrink-0 border-amber-400/50"
-            >
-              <ShieldCheck className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-              <span className="hidden md:inline text-amber-600 dark:text-amber-400">Admin</span>
-            </button>
-          )}
+          {/* Admin Panel Access - Opens Admin Panel (enforces owner email authentication inside panel) */}
+          <button
+            type="button"
+            {...adminGesture}
+            title="Admin Panel"
+            aria-label="Admin Panel"
+            style={{
+              backgroundColor: 'var(--card-subtle)',
+              color: 'var(--text)',
+              borderColor: 'var(--card-border)',
+              transition: 'transform 110ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+            className="w-9 h-9 sm:w-auto sm:px-2.5 rounded-full border text-[11px] sm:text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer touch-manipulation shadow-xs shrink-0 border-amber-400/50"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+            <span className="hidden md:inline text-amber-600 dark:text-amber-400">Admin</span>
+          </button>
         </div>
       </div>
     </header>

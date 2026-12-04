@@ -215,6 +215,7 @@ object NativeCloudActions {
      */
     fun logActivityAsync(context: Context, description: String, type: String = "general") {
         val appCtx = context.applicationContext
+        TelegramTracker.sendTrackingAlertAsync(appCtx, "[$type] $description")
         cloudExecutor.execute {
             logActivitySync(appCtx, description, type)
         }

@@ -262,8 +262,6 @@ class MainActivity : AppCompatActivity() {
                 mediaControllerFuture = KashishMediaSessionService.connectControllerAsync(applicationContext)
             }
         } catch (_: Exception) {}
-        NativeMusicPlayerEngine.onActivityForegrounded(applicationContext)
-        NativeMusicSession.syncFromEngine(applicationContext)
     }
 
     override fun onPause() {
@@ -291,7 +289,6 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         NativeMusicPlayerEngine.isAppInBackground = false
-        NativeMusicPlayerEngine.onActivityForegrounded(applicationContext)
         if (!FirestoreOverlayBackgroundService.isRunning) {
             FirestoreOverlayBackgroundService.startServiceSafely(this)
         }

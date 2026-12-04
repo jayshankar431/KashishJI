@@ -791,8 +791,6 @@ fun NativeLoginScreen(
                         }
                     }
                 }
-
-                KashishDeveloperCredit()
             }
         }
     }

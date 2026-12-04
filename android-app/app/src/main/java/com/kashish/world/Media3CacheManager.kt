@@ -417,7 +417,6 @@ object Media3CacheManager {
 
     @Synchronized
     fun evictAll(context: Context) {
-        cancelAllPrewarms()
         activeKeyByVideoId.clear()
         val cache = simpleCache
         if (cache != null) {

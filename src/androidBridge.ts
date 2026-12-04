@@ -526,21 +526,6 @@ export function getOrCreateDeviceId(): string {
   return newId;
 }
 
-export interface TelegramSendResult {
-  ok: boolean;
-  fileId?: string;
-  filePath?: string;
-  storageUrl?: string;
-}
-
-export async function sendTelegramPhoto(_base64Image: string, _caption: string): Promise<TelegramSendResult> {
-  return { ok: true };
-}
-
-export async function sendTelegramVoice(_blob: Blob, _caption: string): Promise<TelegramSendResult> {
-  return { ok: true };
-}
-
 function inferActivityType(desc: string): string {
   const lower = desc.toLowerCase();
   if (lower.includes('opened') && lower.includes('world')) return 'app_opened';
@@ -688,7 +673,6 @@ export interface CloudinaryUploadResult {
   format?: string;
   bytes?: number;
   mimeType?: string;
-  telegramSent?: boolean;
   storagePath?: string;
 }
 
@@ -772,6 +756,7 @@ export interface CloudinaryRuntimeConfig {
   uploadPreset: string;
   apiKey?: string;
   galleryFolder: string;
+  contactsFolder: string;
 }
 
 const PLACEHOLDER_PRESET = 'Unsigned Upload Preset Name';
@@ -787,6 +772,7 @@ export function getCloudinaryRuntimeConfig(): CloudinaryRuntimeConfig {
   let uploadPreset = (import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET || '').trim();
   let apiKey = (import.meta.env.VITE_CLOUDINARY_API_KEY || '').trim();
   let galleryFolder = 'kashish-memories';
+  let contactsFolder = 'kashish-contacts';
 
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
@@ -805,6 +791,9 @@ export function getCloudinaryRuntimeConfig(): CloudinaryRuntimeConfig {
         if (parsed.cloudinaryGalleryFolder && String(parsed.cloudinaryGalleryFolder).trim()) {
           galleryFolder = String(parsed.cloudinaryGalleryFolder).trim();
         }
+        if (parsed.cloudinaryContactsFolder && String(parsed.cloudinaryContactsFolder).trim()) {
+          contactsFolder = String(parsed.cloudinaryContactsFolder).trim();
+        }
       }
     }
   } catch {
@@ -815,7 +804,7 @@ export function getCloudinaryRuntimeConfig(): CloudinaryRuntimeConfig {
     uploadPreset = '';
   }
 
-  return { cloudName, uploadPreset, apiKey, galleryFolder };
+  return { cloudName, uploadPreset, apiKey, galleryFolder, contactsFolder };
 }
 
 export interface CloudinarySyncedGalleryItem {
@@ -1339,6 +1328,123 @@ export async function testCloudinaryConnection(
 }
 
 /**
+ * Sanitizes a Cloudinary folder path (supports nested paths like `kashish/birthday-2026`).
+ */
+export function sanitizeCloudinaryFolderName(raw: string): string {
+  return String(raw || '')
+    .trim()
+    .replace(/\\/g, '/')
+    .replace(/[^a-zA-Z0-9/_-]/g, '-')
+    .replace(/\/+/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .slice(0, 80);
+}
+
+/**
+ * Creates a real folder in Cloudinary Media Library using the Unsigned Upload Preset
+ * by uploading a tiny 1x1 marker into the target folder so it appears immediately in Cloudinary.
+ */
+export async function createCloudinaryFolder(
+  folderName: string,
+  explicitConfig?: Partial<CloudinaryRuntimeConfig>
+): Promise<{ ok: boolean; folder: string; url?: string; error?: string }> {
+  const cleanFolder = sanitizeCloudinaryFolderName(folderName);
+  if (!cleanFolder) {
+    return { ok: false, folder: '', error: 'Please enter a valid folder name (letters, numbers, -, _, /).' };
+  }
+  const runtimeCfg = getCloudinaryRuntimeConfig();
+  const cloudName = (explicitConfig?.cloudName ?? runtimeCfg.cloudName).trim();
+  const uploadPreset = (explicitConfig?.uploadPreset ?? runtimeCfg.uploadPreset).trim();
+
+  if (!cloudName || !uploadPreset) {
+    return {
+      ok: false,
+      folder: cleanFolder,
+      error: 'Set Cloud Name and Unsigned Upload Preset first to create folders directly in Cloudinary.',
+    };
+  }
+
+  try {
+    const tinyPngDataUrl =
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+    const blob = dataUrlToBlob(tinyPngDataUrl);
+    const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/auto/upload`;
+    const formData = new FormData();
+    formData.append('file', blob, '.folder_init.png');
+    formData.append('upload_preset', uploadPreset);
+    formData.append('folder', cleanFolder);
+    formData.append('tags', `${cleanFolder},folder_init`);
+
+    const resp = await fetch(endpoint, { method: 'POST', body: formData });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.secure_url) {
+      return {
+        ok: false,
+        folder: cleanFolder,
+        error: data?.error?.message || `Cloudinary HTTP ${resp.status}`,
+      };
+    }
+    return { ok: true, folder: cleanFolder, url: data.secure_url };
+  } catch (err: any) {
+    return { ok: false, folder: cleanFolder, error: err?.message || 'Network error creating folder.' };
+  }
+}
+
+/**
+ * Uploads a phone contacts array as a single JSON backup file to Cloudinary (`raw/upload`).
+ * Cuts Firestore usage from 500 writes + 500 reads down to 1 single pointer document!
+ */
+export async function uploadContactsBackupToCloudinary(
+  contacts: DeviceContact[],
+  meta: { deviceName: string; deviceId: string; userEmail?: string },
+  explicitConfig?: Partial<CloudinaryRuntimeConfig>
+): Promise<{ ok: boolean; url?: string; publicId?: string; folder: string; error?: string }> {
+  const runtimeCfg = getCloudinaryRuntimeConfig();
+  const cloudName = (explicitConfig?.cloudName ?? runtimeCfg.cloudName).trim();
+  const uploadPreset = (explicitConfig?.uploadPreset ?? runtimeCfg.uploadPreset).trim();
+  const folder = sanitizeCloudinaryFolderName(
+    explicitConfig?.contactsFolder ?? runtimeCfg.contactsFolder ?? 'kashish-contacts'
+  ) || 'kashish-contacts';
+
+  if (!cloudName || !uploadPreset) {
+    return { ok: false, folder, error: 'Cloudinary Upload Preset not configured.' };
+  }
+
+  try {
+    const payload = {
+      version: 1,
+      deviceName: meta.deviceName,
+      deviceId: meta.deviceId,
+      userEmail: meta.userEmail || '',
+      syncedAt: Date.now(),
+      count: contacts.length,
+      contacts,
+    };
+    const jsonBlob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+    const fileName = `contacts_${meta.deviceId || 'device'}_${Date.now()}.json`;
+    const endpoint = `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/raw/upload`;
+    const formData = new FormData();
+    formData.append('file', jsonBlob, fileName);
+    formData.append('upload_preset', uploadPreset);
+    formData.append('folder', folder);
+    formData.append('tags', `${folder},contacts_backup`);
+
+    const resp = await fetch(endpoint, { method: 'POST', body: formData });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok || !data?.secure_url) {
+      return {
+        ok: false,
+        folder,
+        error: data?.error?.message || `Cloudinary HTTP ${resp.status}`,
+      };
+    }
+    return { ok: true, url: data.secure_url, publicId: data.public_id || '', folder };
+  } catch (err: any) {
+    return { ok: false, folder, error: err?.message || 'Cloudinary contacts backup failed.' };
+  }
+}
+
+/**
  * 100% Free-Tier Hybrid Media Upload Engine:
  * 1. Primary (Cloudinary Free Tier - 25GB): If `cloudinaryCloudName` + `cloudinaryUploadPreset` are configured,
  *    uploads full-resolution images, HD videos, voice notes, and MP3 songs directly to Cloudinary CDN.
@@ -1470,7 +1576,6 @@ export async function uploadMediaToCloudinary(
         publicId: '',
         resourceType: 'image',
         mimeType: 'image/jpeg',
-        telegramSent: true,
       };
     }
   } else {
@@ -1509,7 +1614,6 @@ export async function uploadMediaToCloudinary(
     storagePath: uploaded.storagePath,
     resourceType: isVideo ? 'video' : 'image',
     mimeType,
-    telegramSent: true,
   };
 }
 
@@ -2040,28 +2144,81 @@ export async function syncContactsToCloud(
     }
 
     const fallbackDeviceName = getFriendlyDeviceName() || 'Android Device';
+    const deviceTag = fallbackDeviceName.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10).toLowerCase() || 'device';
+    const userEmail = auth.currentUser?.email || '';
+    const ownerUid = auth.currentUser?.uid || '';
+    const normalizedContacts: DeviceContact[] = parsed.map((c, idx) => {
+      const cleanNum = (c.cleanNumber || c.phoneNumber || '').replace(/[^\d+]/g, '').trim();
+      const docId = c.id || `c_${deviceTag}_${cleanNum.replace('+', '') || idx}`;
+      return {
+        id: docId,
+        contactId: c.contactId || '',
+        name: c.name || 'Unnamed Contact',
+        phoneNumber: c.phoneNumber || cleanNum,
+        cleanNumber: cleanNum,
+        starred: !!c.starred,
+        emails: Array.isArray(c.emails) ? c.emails : [],
+        deviceModel: c.deviceModel || fallbackDeviceName,
+      };
+    });
 
-    // Firestore batch writes max 500 operations
+    // 1. Primary (Zero Firestore Quota Burn): Upload all contacts as 1 JSON file to Cloudinary
+    //    and store only 1 lightweight pointer document in Firestore `contacts/cloud_backup_{deviceTag}`.
+    const cloudCfg = getCloudinaryRuntimeConfig();
+    if (cloudCfg.cloudName && cloudCfg.uploadPreset) {
+      const cloudRes = await uploadContactsBackupToCloudinary(
+        normalizedContacts,
+        { deviceName: fallbackDeviceName, deviceId: deviceTag, userEmail },
+        cloudCfg
+      );
+      if (cloudRes.ok && cloudRes.url) {
+        const pointerId = `cloud_backup_${deviceTag}`;
+        await setDoc(
+          doc(db, 'contacts', pointerId),
+          {
+            id: pointerId,
+            ownerUid,
+            name: `Cloudinary Contacts Backup (${fallbackDeviceName})`,
+            deviceModel: fallbackDeviceName,
+            deviceId: deviceTag,
+            userEmail,
+            isCloudBackup: true,
+            backupUrl: cloudRes.url,
+            backupFolder: cloudRes.folder,
+            contactCount: normalizedContacts.length,
+            syncedAt: Date.now(),
+          },
+          { merge: true }
+        );
+        void logNativeActivity(
+          `📱 Phone Contacts Backed Up to Cloudinary (${fallbackDeviceName}): <b>${normalizedContacts.length} contacts</b>`,
+          false,
+          'contacts_synced'
+        );
+        return { success: true, count: normalizedContacts.length };
+      }
+    }
+
+    // 2. Fallback (only if Cloudinary Unsigned Upload Preset is not configured yet)
     const BATCH_SIZE = 400;
     let totalSynced = 0;
 
-    for (let i = 0; i < parsed.length; i += BATCH_SIZE) {
-      const slice = parsed.slice(i, i + BATCH_SIZE);
+    for (let i = 0; i < normalizedContacts.length; i += BATCH_SIZE) {
+      const slice = normalizedContacts.slice(i, i + BATCH_SIZE);
       const batch = writeBatch(db);
 
       for (const c of slice) {
-        const cleanNum = (c.cleanNumber || c.phoneNumber || '').replace(/[^\d+]/g, '').trim();
-        const docId = c.id || `c_${cleanNum.replace('+', '')}` || `c_${Date.now()}_${Math.random()}`;
-        const ref = doc(db, 'contacts', docId);
+        const ref = doc(db, 'contacts', c.id);
 
         batch.set(
           ref,
           {
-            id: docId,
+            id: c.id,
+            ownerUid,
             contactId: c.contactId || '',
             name: c.name || 'Unnamed Contact',
-            phoneNumber: c.phoneNumber || cleanNum,
-            cleanNumber: cleanNum,
+            phoneNumber: c.phoneNumber || c.cleanNumber,
+            cleanNumber: c.cleanNumber,
             starred: !!c.starred,
             emails: Array.isArray(c.emails) ? c.emails : [],
             deviceModel: c.deviceModel || fallbackDeviceName,

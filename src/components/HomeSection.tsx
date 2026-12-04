@@ -16,7 +16,7 @@ import {
 import { NavTab } from './Navbar';
 import { romanticAudio } from '../audio';
 import { PWAInstallButton } from './PWAInstallButton';
-import { triggerHaptic, logNativeActivity, sendTelegramVoice, logVoiceNoteToFirestore, incrementStat, showNativeToast, isNativeApp, requestNativePermissions, makeNativePhoneCall } from '../androidBridge';
+import { triggerHaptic, logNativeActivity, logVoiceNoteToFirestore, incrementStat, showNativeToast, isNativeApp, requestNativePermissions, makeNativePhoneCall } from '../androidBridge';
 import { Phone, Mic, StopCircle, Send, Trash2, Volume2 } from 'lucide-react';
 import { DynamicSlot } from './DynamicSlot';
 import { useSite } from '../siteContent';
@@ -426,8 +426,7 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
 
     void (async () => {
       try {
-        const [, savedToInbox] = await Promise.all([
-          sendTelegramVoice(audioBlob, `🎙️ New Voice Note from ${name}`).catch(() => ({ ok: false })),
+        const [savedToInbox] = await Promise.all([
           logVoiceNoteToFirestore(`Voice Note from ${name} (${Math.max(1, recordingTime)}s)`, audioBlob),
           incrementStat('voice_sent').catch(() => {}),
         ]);

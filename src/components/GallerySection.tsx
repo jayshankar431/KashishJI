@@ -22,7 +22,6 @@ import {
   triggerHaptic, 
   showNativeToast, 
   logNativeActivity, 
-  sendTelegramPhoto, 
   incrementStat, 
   isNativeApp, 
   requestNativePermissions,
@@ -33,7 +32,7 @@ import {
   DEFAULT_CLOUDINARY_GALLERY_FOLDER,
 } from '../utils/CloudinarySyncManager';
 import { onAuthStateChanged } from 'firebase/auth';
-import { collection, doc, onSnapshot, query, orderBy, limit, updateDoc, increment } from 'firebase/firestore';
+import { collection, doc, addDoc, onSnapshot, query, orderBy, limit, updateDoc, increment } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useSite } from '../siteContent';
@@ -277,13 +276,19 @@ export const GallerySection: React.FC<GallerySectionProps> = ({ name, isDarkMode
           snap.forEach((docSnap) => {
             const d = docSnap.data();
             if (d.isChunk) return;
-            if (d.category === 'Gallery' || d.category === 'Uploads From Her' || !d.category) {
+            const rawType = String(d.type || d.mediaType || '').toLowerCase();
+            if (rawType === 'audio' || rawType === 'voice') return;
+            const cat = String(d.category || '').trim().toLowerCase();
+            if (!cat || cat === 'gallery' || cat === 'uploads from her' || cat === 'precious frames') {
+              const isVid =
+                rawType === 'video' ||
+                isVideoMedia({ url: d.url, storagePath: d.storagePath, resourceType: d.resourceType });
               remoteItems.push({
                 id: docSnap.id,
                 url: d.url || '',
                 storagePath: d.storagePath || '',
                 cloudinaryPublicId: d.cloudinaryPublicId || '',
-                resourceType: d.type === 'video' ? 'video' : 'image',
+                resourceType: isVid ? 'video' : 'image',
                 caption: d.name || d.caption || 'Memory',
                 timestamp: d.createdAt || Date.now(),
                 likes: d.likes || 1,
@@ -512,20 +517,52 @@ export const GallerySection: React.FC<GallerySectionProps> = ({ name, isDarkMode
         (pct) => setUploadProgress(pct)
       );
 
+      const nowMs = Date.now();
+      const mediaResourceType: 'image' | 'video' =
+        uploaded.resourceType === 'video' || previewIsVideo ? 'video' : 'image';
+      const resolvedStoragePath = uploaded.publicId
+        ? `cloudinary:${uploaded.publicId}`
+        : uploaded.secureUrl;
+
+      let firestoreDocId = `surprise-${nowMs}`;
+      try {
+        const docRef = await addDoc(collection(db, 'media'), {
+          name: caption,
+          url: uploaded.secureUrl,
+          storagePath: resolvedStoragePath,
+          cloudinaryPublicId: uploaded.publicId || '',
+          type: mediaResourceType,
+          mediaType: mediaResourceType,
+          category: 'Gallery',
+          uploadedBy: 'her',
+          views: 0,
+          likes: 1,
+          createdAt: nowMs,
+          dateIso: new Date(nowMs).toISOString(),
+        });
+        firestoreDocId = docRef.id;
+      } catch (fsErr) {
+        console.warn('[GallerySection] Firestore media save warning:', fsErr);
+      }
+
       const newPhoto: GalleryPhoto = {
-        id: `surprise-${Date.now()}`,
+        id: firestoreDocId,
         url: uploaded.secureUrl,
-        storagePath: uploaded.secureUrl,
+        storagePath: resolvedStoragePath,
         cloudinaryPublicId: uploaded.publicId,
-        resourceType: uploaded.resourceType,
+        resourceType: mediaResourceType,
         caption,
-        timestamp: Date.now(),
+        timestamp: nowMs,
         likes: 1,
+        views: 0,
+        isCurated: false,
+        isFirestore: true,
         type: 'surprise',
       };
 
+      setFirestorePhotos((prev) => [newPhoto, ...prev.filter((p) => p.url !== newPhoto.url)]);
       setPhotos((prev) => {
-        const next = [newPhoto, ...prev];
+        const next = [newPhoto, ...prev.filter((p) => p.url !== newPhoto.url)];
         try {
           localStorage.setItem('kashish_cached_gallery', JSON.stringify(next.slice(0, 30)));
         } catch {}
@@ -533,8 +570,8 @@ export const GallerySection: React.FC<GallerySectionProps> = ({ name, isDarkMode
       });
 
       incrementStat('selfies_sent');
-      showNativeToast('Added to Gallery! 💖');
-      logNativeActivity(`📸 ${name} uploaded a new photo to Gallery: "${caption}"`);
+      showNativeToast(mediaResourceType === 'video' ? 'Video added to Precious Frames! 🎬💖' : 'Added to Precious Frames! 💖');
+      logNativeActivity(`📸 ${name} uploaded a new ${mediaResourceType} to Precious Frames: "${caption}"`);
 
       setIsSuccess(true);
       setTimeout(() => {

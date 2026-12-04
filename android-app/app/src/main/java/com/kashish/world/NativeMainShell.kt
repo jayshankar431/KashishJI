@@ -284,7 +284,7 @@ fun NativeMainShell(
                 )
 
                 // Main Content Viewport + Floating Sticky Mini-Player + Fixed Bottom Nav Bar
-                val reducedMotion = LocalReducedMotion.current
+                val reducedMotion = false
                 val viewConfig = LocalViewConfiguration.current
                 val density = LocalDensity.current
                 val swipeThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
