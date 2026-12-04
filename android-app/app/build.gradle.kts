@@ -31,7 +31,7 @@ val signingKeyBase64 = System.getenv("SIGNING_KEY")?.takeIf { it.isNotBlank() }
 val keystoreFromSecret: File? = if (signingKeyBase64 != null) {
     // Decode base64 JKS to a temp file in build directory (never committed)
     val tmpDir = file("$buildDir/tmpSigning").apply { mkdirs() }
-    val ksFile = file(tmpDir, "signing.jks")
+    val ksFile = File(tmpDir, "signing.jks")
     try {
         val decoded = Base64.getDecoder().decode(signingKeyBase64)
         FileOutputStream(ksFile).use { it.write(decoded) }
