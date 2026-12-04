@@ -176,6 +176,10 @@ export const LiveOverlaysAndNotifications: React.FC<LiveOverlaysAndNotifications
   }, [activeOverlay]);
 
   useEffect(() => {
+    // Skip Firestore listeners inside Android WebView to avoid double reads
+    // (Native background service + FCM handles overlays/notifications on Android)
+    if (isNativeApp()) return;
+
     const seenNotifIds = new Set<string>(
       JSON.parse(localStorage.getItem('kashish_seen_notifs') || '[]')
     );

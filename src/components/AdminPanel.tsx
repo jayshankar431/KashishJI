@@ -798,7 +798,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     };
   }, [isOpen, isAdminAuthenticated, currentUser]);
 
-  // Attach real-time Firestore listeners when admin panel is open & authenticated
+  // HOOK 1: Always-active tiny 1-doc listeners (settings/stats, settings/device_status, content/main, settings/config)
+  // These are lightweight single-document reads needed for dashboard, UI hydration, and app config.
   useEffect(() => {
     if (!isOpen || !isAdminAuthenticated) return;
     if (!emailVerifiedState) {
@@ -819,97 +820,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       }
     );
 
-    const unsubActivity = onSnapshot(
-      query(collection(db, 'activity'), orderBy('timestamp', 'desc'), limit(100)),
-      (snap) => {
-        const list: any[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
-        setActivities(list);
-      },
-      (err) => {
-        console.error('[AdminPanel] activity sync error:', err?.message || err);
-        setErrorText(`Activity sync error: ${err.message}`);
-      }
-    );
-
-    const unsubMedia = onSnapshot(
-      query(collection(db, 'media'), orderBy('createdAt', 'desc'), limit(80)),
-      (snap) => {
-        const list: any[] = [];
-        snap.forEach((d) => {
-          const data = d.data();
-          if (data.isChunk) {
-            // Auto-strip `createdAt` from legacy 600KB chunk docs so they never slow down media queries again
-            if (data.createdAt !== undefined) {
-              void updateDoc(doc(db, 'media', d.id), {
-                createdAt: deleteField(),
-                chunkCreatedAt: data.createdAt,
-              }).catch(() => {});
-            }
-            return;
-          }
-          list.push({ id: d.id, ...data });
-        });
-        setMediaItems(list);
-      },
-      (err) => {
-        console.error('[AdminPanel] media sync error:', err?.message || err);
-        setErrorText(`Media sync error: ${err.message}`);
-      }
-    );
-
-    const unsubInbox = onSnapshot(
-      query(collection(db, 'inbox'), orderBy('createdAt', 'desc'), limit(80)),
-      (snap) => {
-        const list: any[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
-        setInboxItems(list);
-      },
-      (err) => {
-        console.error('[AdminPanel] inbox sync error:', err?.message || err);
-        setErrorText(`Inbox sync error: ${err.message}`);
-      }
-    );
-
-    const unsubNotifs = onSnapshot(
-      query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(60)),
-      (snap) => {
-        const list: any[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
-        setNotificationsList(list);
-      },
-      (err) => {
-        console.error('[AdminPanel] notifications sync error:', err?.message || err);
-        setErrorText(`Notifications sync error: ${err.message}`);
-      }
-    );
-
-    const unsubOverlays = onSnapshot(
-      query(collection(db, 'overlays'), orderBy('createdAt', 'desc'), limit(60)),
-      (snap) => {
-        const list: any[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
-        setOverlaysList(list);
-      },
-      (err) => {
-        console.error('[AdminPanel] overlays sync error:', err?.message || err);
-        setErrorText(`Overlays sync error: ${err.message}`);
-      }
-    );
-    const unsubUsers = onSnapshot(
-      collection(db, 'users'),
-      (snap) => {
-        const list: any[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
-        list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-        setUsersList(list);
-      },
-      (err) => {
-        console.error('[AdminPanel] users sync error:', err?.message || err);
-        setErrorText(`Users sync error: ${err.message}`);
-      }
-    );
-
     const unsubDeviceStatus = onSnapshot(
       doc(db, 'settings', 'device_status'),
       (snap) => {
@@ -921,7 +831,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     );
 
     // Real-time listener for Content Editor (content/main) — hydrate editor fields once per open session
-    // so live snapshots never overwrite active unsaved typing/drafts
     const unsubContentDoc = onSnapshot(
       doc(db, 'content', 'main'),
       (snap) => {
@@ -987,45 +896,179 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
 
     return () => {
       unsubStats();
-      unsubActivity();
-      unsubMedia();
-      unsubInbox();
-      unsubNotifs();
-      unsubOverlays();
-      unsubUsers();
       unsubDeviceStatus();
       unsubContentDoc();
       unsubSettingsConfig();
     };
-  }, [isOpen, isAdminAuthenticated, emailVerifiedState, authRefreshKey]);
+  }, [isOpen, isAdminAuthenticated, emailVerifiedState]);
 
-  // Lazily subscribe to the private `contacts` vault only when the Contacts tab is active
-  // and handle missing/undeployed Firestore rules gracefully without noisy console errors.
+  // HOOK 2: Tab-lazy heavy collection listeners (activity, media, inbox, notifications, overlays, users, contacts)
+  // Only attach when the corresponding tab is active; unsubscribe on tab switch/unmount.
   useEffect(() => {
-    if (!isOpen || !isAdminAuthenticated || !emailVerifiedState || activeSection !== 'contacts') {
-      return;
-    }
-    const unsubContacts = onSnapshot(
-      query(collection(db, 'contacts'), limit(500)),
-      (snap) => {
-        const list: any[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
-        setContactsList(list);
-        setContactsPermissionDenied(false);
-      },
-      (err) => {
-        if (err?.code === 'permission-denied') {
-          setContactsPermissionDenied(true);
-          console.warn(
-            '[AdminPanel] contacts collection requires deploying match /contacts/{contactId} in Firebase Firestore Rules.'
+    if (!isOpen || !isAdminAuthenticated || !emailVerifiedState) return;
+
+    let unsubActivity: (() => void) | null = null;
+    let unsubMedia: (() => void) | null = null;
+    let unsubInbox: (() => void) | null = null;
+    let unsubNotifs: (() => void) | null = null;
+    let unsubOverlays: (() => void) | null = null;
+    let unsubUsers: (() => void) | null = null;
+    let unsubContacts: (() => void) | null = null;
+
+    // Attach ONLY the listener for the active section
+    const attachListener = () => {
+      // Clean up any existing listeners first
+      if (unsubActivity) { unsubActivity(); unsubActivity = null; }
+      if (unsubMedia) { unsubMedia(); unsubMedia = null; }
+      if (unsubInbox) { unsubInbox(); unsubInbox = null; }
+      if (unsubNotifs) { unsubNotifs(); unsubNotifs = null; }
+      if (unsubOverlays) { unsubOverlays(); unsubOverlays = null; }
+      if (unsubUsers) { unsubUsers(); unsubUsers = null; }
+      if (unsubContacts) { unsubContacts(); unsubContacts = null; }
+
+      switch (activeSection) {
+        case 'activity':
+          unsubActivity = onSnapshot(
+            query(collection(db, 'activity'), orderBy('timestamp', 'desc'), limit(100)),
+            (snap) => {
+              const list: any[] = [];
+              snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+              setActivities(list);
+            },
+            (err) => {
+              console.error('[AdminPanel] activity sync error:', err?.message || err);
+              setErrorText(`Activity sync error: ${err.message}`);
+            }
           );
-        } else {
-          setErrorText(`Contacts sync error: ${err.message}`);
-        }
+          break;
+        case 'media':
+          unsubMedia = onSnapshot(
+            query(collection(db, 'media'), orderBy('createdAt', 'desc'), limit(80)),
+            (snap) => {
+              const list: any[] = [];
+              snap.forEach((d) => {
+                const data = d.data();
+                if (data.isChunk) {
+                  if (data.createdAt !== undefined) {
+                    void updateDoc(doc(db, 'media', d.id), {
+                      createdAt: deleteField(),
+                      chunkCreatedAt: data.createdAt,
+                    }).catch(() => {});
+                  }
+                  return;
+                }
+                list.push({ id: d.id, ...data });
+              });
+              setMediaItems(list);
+            },
+            (err) => {
+              console.error('[AdminPanel] media sync error:', err?.message || err);
+              setErrorText(`Media sync error: ${err.message}`);
+            }
+          );
+          break;
+        case 'inbox':
+          unsubInbox = onSnapshot(
+            query(collection(db, 'inbox'), orderBy('createdAt', 'desc'), limit(80)),
+            (snap) => {
+              const list: any[] = [];
+              snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+              setInboxItems(list);
+            },
+            (err) => {
+              console.error('[AdminPanel] inbox sync error:', err?.message || err);
+              setErrorText(`Inbox sync error: ${err.message}`);
+            }
+          );
+          break;
+        case 'notifications':
+          unsubNotifs = onSnapshot(
+            query(collection(db, 'notifications'), orderBy('createdAt', 'desc'), limit(60)),
+            (snap) => {
+              const list: any[] = [];
+              snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+              setNotificationsList(list);
+            },
+            (err) => {
+              console.error('[AdminPanel] notifications sync error:', err?.message || err);
+              setErrorText(`Notifications sync error: ${err.message}`);
+            }
+          );
+          break;
+        case 'overlays':
+          unsubOverlays = onSnapshot(
+            query(collection(db, 'overlays'), orderBy('createdAt', 'desc'), limit(60)),
+            (snap) => {
+              const list: any[] = [];
+              snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+              setOverlaysList(list);
+            },
+            (err) => {
+              console.error('[AdminPanel] overlays sync error:', err?.message || err);
+              setErrorText(`Overlays sync error: ${err.message}`);
+            }
+          );
+          break;
+        case 'users':
+          unsubUsers = onSnapshot(
+            collection(db, 'users'),
+            (snap) => {
+              const list: any[] = [];
+              snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+              list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+              setUsersList(list);
+            },
+            (err) => {
+              console.error('[AdminPanel] users sync error:', err?.message || err);
+              setErrorText(`Users sync error: ${err.message}`);
+            }
+          );
+          break;
+        case 'contacts':
+          unsubContacts = onSnapshot(
+            query(collection(db, 'contacts'), limit(500)),
+            (snap) => {
+              const list: any[] = [];
+              snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+              setContactsList(list);
+              setContactsPermissionDenied(false);
+            },
+            (err) => {
+              if (err?.code === 'permission-denied') {
+                setContactsPermissionDenied(true);
+                console.warn(
+                  '[AdminPanel] contacts collection requires deploying match /contacts/{contactId} in Firebase Firestore Rules.'
+                );
+              } else {
+                setErrorText(`Contacts sync error: ${err.message}`);
+              }
+            }
+          );
+          break;
+        default:
+          // dashboard, control, content, settings - no heavy listeners needed
+          // dashboard uses statsDoc from Hook 1 (settings/stats)
+          // control uses settings/config from Hook 1
+          // content uses content/main from Hook 1
+          // settings uses settings/config from Hook 1
+          break;
       }
-    );
-    return () => unsubContacts();
-  }, [isOpen, isAdminAuthenticated, emailVerifiedState, activeSection, authRefreshKey, contactsRetryKey]);
+    };
+
+    // Initial attach
+    attachListener();
+
+    // Cleanup on unmount or activeSection change
+    return () => {
+      if (unsubActivity) unsubActivity();
+      if (unsubMedia) unsubMedia();
+      if (unsubInbox) unsubInbox();
+      if (unsubNotifs) unsubNotifs();
+      if (unsubOverlays) unsubOverlays();
+      if (unsubUsers) unsubUsers();
+      if (unsubContacts) unsubContacts();
+    };
+  }, [isOpen, isAdminAuthenticated, emailVerifiedState, activeSection]);
 
   const isUserAdminAccount = (u: any) =>
     String(u?.email || '').toLowerCase() === ADMIN_EMAIL.toLowerCase();
