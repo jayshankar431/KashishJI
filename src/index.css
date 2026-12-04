@@ -1,0 +1,2108 @@
+@import "tailwindcss";
+@import "./lucy-font.css";
+
+:root {
+  --font-main: 'Poppins', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-handwriting: 'Caveat', cursive;
+  --font-romantic: 'Cormorant Garamond', 'Playfair Display', Georgia, serif;
+  --font-gothic: 'Century Gothic', 'Gothic A1', sans-serif;
+  --font-sunshine: 'My Sunshine', cursive, sans-serif;
+  --font-lucy: 'Lucy Said Ok', 'Lucy Said Ok Personal Use', cursive, serif;
+
+  /* SMOOTH THEME TRANSITION TOKENS (Telegram-grade 280ms natural easing) */
+  --theme-duration: 280ms;
+  --theme-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* DEFAULT THEME: DARK MODE (Nostalgic Night Diary) */
+  --bg: #140c1e;
+  --bg-gradient: none;
+  --card: rgba(30, 16, 46, 0.94);
+  --card-solid: #1e102f;
+  --card-border: rgba(244, 114, 182, 0.25);
+  --text: #fdf2f4;
+  --text-soft: #f9a8d4;
+  --accent: #f43f5e;
+  --accent-hover: #e11d48;
+  --accent-text: #ffffff;
+  --card-subtle: #29143d;
+  --nav-bg: #150a22;
+  --shadow-color: rgba(0, 0, 0, 0.4);
+  --glass-blur: none;
+  --glass-border: rgba(244, 114, 182, 0.25);
+  --glass-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+  --input-bg: #29143d;
+
+  /* MUSIC PLAYER THEME TOKENS (Default / Dark) */
+  --ytm-bg: #140c1e;
+  --ytm-surface: rgba(30, 16, 46, 0.94);
+  --ytm-surface-elevated: #241338;
+  --ytm-surface-hover: rgba(244, 114, 182, 0.14);
+  --ytm-border: rgba(244, 114, 182, 0.22);
+  --ytm-text: #fdf2f4;
+  --ytm-text-muted: rgba(249, 168, 212, 0.78);
+  --ytm-accent: #f43f5e;
+  --ytm-accent-soft: rgba(244, 63, 94, 0.2);
+  --ytm-accent-text: #ffffff;
+  --ytm-chip-bg: rgba(255, 255, 255, 0.08);
+  --ytm-chip-text: #f3e8ff;
+  --ytm-chip-active-bg: #f43f5e;
+  --ytm-chip-active-text: #ffffff;
+  --ytm-input-bg: #25133a;
+  --ytm-sheet-bg: #1b0e2b;
+  --ytm-backdrop: rgba(10, 5, 18, 0.86);
+
+  /* ADMIN PANEL SOFT DARK THEME VARIABLES */
+  --admin-bg: #1e2130;
+  --admin-card: #292d42;
+  --admin-card-hover: #323750;
+  --admin-input-bg: #232738;
+  --admin-border: #3a3f5c;
+  --admin-text: #e4e6ef;
+  --admin-text-muted: #9ca0b8;
+  --admin-primary: #6c8cff;
+  --admin-primary-hover: #85a0ff;
+  --admin-primary-text: #141726;
+  --admin-modal-backdrop: rgba(20, 23, 34, 0.84);
+}
+
+[data-theme="default"],
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #140c1e;
+  --bg-gradient: none;
+  --card: rgba(30, 16, 46, 0.94);
+  --card-solid: #1e102f;
+  --card-border: rgba(244, 114, 182, 0.25);
+  --text: #fdf2f4;
+  --text-soft: #f9a8d4;
+  --accent: #f43f5e;
+  --accent-hover: #e11d48;
+  --accent-text: #ffffff;
+  --card-subtle: #29143d;
+  --nav-bg: #150a22;
+  --shadow-color: rgba(0, 0, 0, 0.4);
+  --glass-blur: none;
+  --glass-border: rgba(244, 114, 182, 0.25);
+  --glass-shadow: 0 6px 24px rgba(0, 0, 0, 0.4);
+  --input-bg: #29143d;
+  --ytm-bg: #140c1e;
+  --ytm-surface: rgba(30, 16, 46, 0.94);
+  --ytm-surface-elevated: #241338;
+  --ytm-surface-hover: rgba(244, 114, 182, 0.14);
+  --ytm-border: rgba(244, 114, 182, 0.22);
+  --ytm-text: #fdf2f4;
+  --ytm-text-muted: rgba(249, 168, 212, 0.78);
+  --ytm-accent: #f43f5e;
+  --ytm-accent-soft: rgba(244, 63, 94, 0.2);
+  --ytm-accent-text: #ffffff;
+  --ytm-chip-bg: rgba(255, 255, 255, 0.08);
+  --ytm-chip-text: #f3e8ff;
+  --ytm-chip-active-bg: #f43f5e;
+  --ytm-chip-active-text: #ffffff;
+  --ytm-input-bg: #25133a;
+  --ytm-sheet-bg: #1b0e2b;
+  --ytm-backdrop: rgba(10, 5, 18, 0.86);
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg: #fff5f8;
+  --bg-gradient: none;
+  --card: rgba(255, 255, 255, 0.95);
+  --card-solid: #ffffff;
+  --card-border: #f3c6d6;
+  --text: #3a1226;
+  --text-soft: #6b3a52;
+  --accent: #d6336c;
+  --accent-hover: #b82558;
+  --accent-text: #ffffff;
+  --card-subtle: #fff0f4;
+  --nav-bg: #ffffff;
+  --shadow-color: rgba(58, 18, 38, 0.08);
+  --glass-blur: none;
+  --glass-border: #f3c6d6;
+  --glass-shadow: 0 6px 24px rgba(58, 18, 38, 0.08);
+  --input-bg: #fff0f4;
+  --ytm-bg: #fff5f8;
+  --ytm-surface: #ffffff;
+  --ytm-surface-elevated: #fff0f5;
+  --ytm-surface-hover: rgba(214, 51, 108, 0.09);
+  --ytm-border: #f2c8d8;
+  --ytm-text: #320e20;
+  --ytm-text-muted: #76445c;
+  --ytm-accent: #d6336c;
+  --ytm-accent-soft: rgba(214, 51, 108, 0.14);
+  --ytm-accent-text: #ffffff;
+  --ytm-chip-bg: #fce7f0;
+  --ytm-chip-text: #5a223e;
+  --ytm-chip-active-bg: #d6336c;
+  --ytm-chip-active-text: #ffffff;
+  --ytm-input-bg: #ffffff;
+  --ytm-sheet-bg: #fff8fa;
+  --ytm-backdrop: rgba(58, 18, 38, 0.45);
+}
+
+/* GLASSMORPHISM THEME: Deep Dark Midnight Aurora + Enhanced Frosted Crystal Blur */
+[data-theme="glass"] {
+  color-scheme: dark;
+  --bg: #070312;
+  --bg-gradient: linear-gradient(135deg, #070312 0%, #0b112c 42%, #1d0728 76%, #080314 100%);
+  --card: rgba(20, 11, 40, 0.52);
+  --card-solid: rgba(22, 12, 44, 0.62);
+  --card-border: rgba(255, 255, 255, 0.22);
+  --text: #ffffff;
+  --text-soft: rgba(244, 230, 255, 0.92);
+  --accent: #ff4d79;
+  --accent-hover: #ff6b93;
+  --accent-text: #ffffff;
+  --card-subtle: rgba(255, 255, 255, 0.09);
+  --nav-bg: #0e071e;
+  --shadow-color: rgba(0, 0, 0, 0.58);
+  --glass-blur: blur(28px) saturate(190%);
+  --glass-border: rgba(255, 255, 255, 0.24);
+  --glass-shadow: 0 14px 38px 0 rgba(0, 0, 0, 0.58);
+  --input-bg: rgba(16, 8, 34, 0.55);
+  --ytm-bg: #090517;
+  --ytm-surface: rgba(26, 15, 52, 0.64);
+  --ytm-surface-elevated: rgba(36, 20, 68, 0.78);
+  --ytm-surface-hover: rgba(255, 255, 255, 0.12);
+  --ytm-border: rgba(255, 255, 255, 0.2);
+  --ytm-text: #ffffff;
+  --ytm-text-muted: rgba(235, 222, 255, 0.8);
+  --ytm-accent: #ff4d79;
+  --ytm-accent-soft: rgba(255, 77, 121, 0.24);
+  --ytm-accent-text: #ffffff;
+  --ytm-chip-bg: rgba(255, 255, 255, 0.1);
+  --ytm-chip-text: rgba(255, 255, 255, 0.92);
+  --ytm-chip-active-bg: #ff4d79;
+  --ytm-chip-active-text: #ffffff;
+  --ytm-input-bg: rgba(22, 12, 44, 0.86);
+  --ytm-sheet-bg: rgba(16, 9, 34, 0.94);
+  --ytm-backdrop: rgba(5, 2, 14, 0.82);
+}
+
+/* LIQUID GLASS THEME: Fluid Aqua & Indigo Refractive Cyan Glass Sheen */
+[data-theme="liquid-glass"] {
+  color-scheme: dark;
+  --bg: #030d1e;
+  --bg-gradient: linear-gradient(135deg, #030d1e 0%, #061e38 42%, #08284d 72%, #021226 100%);
+  --card: rgba(8, 28, 54, 0.46);
+  --card-solid: rgba(10, 34, 66, 0.58);
+  --card-border: rgba(103, 232, 249, 0.35);
+  --text: #ffffff;
+  --text-soft: rgba(207, 250, 254, 0.94);
+  --accent: #06b6d4;
+  --accent-hover: #22d3ee;
+  --accent-text: #ffffff;
+  --card-subtle: rgba(6, 182, 212, 0.12);
+  --nav-bg: #031126;
+  --shadow-color: rgba(0, 16, 36, 0.62);
+  --glass-blur: blur(32px) saturate(210%) contrast(108%);
+  --glass-border: rgba(103, 232, 249, 0.38);
+  --glass-shadow: 0 16px 42px 0 rgba(2, 18, 42, 0.68), inset 0 1.5px 2px 0 rgba(255, 255, 255, 0.45), inset 0 -1.5px 2px 0 rgba(6, 182, 212, 0.2);
+  --input-bg: rgba(6, 24, 48, 0.55);
+  --ytm-bg: #041126;
+  --ytm-surface: rgba(8, 30, 58, 0.62);
+  --ytm-surface-elevated: rgba(12, 42, 80, 0.78);
+  --ytm-surface-hover: rgba(34, 211, 238, 0.16);
+  --ytm-border: rgba(103, 232, 249, 0.32);
+  --ytm-text: #f0fdff;
+  --ytm-text-muted: rgba(186, 238, 250, 0.82);
+  --ytm-accent: #06b6d4;
+  --ytm-accent-soft: rgba(6, 182, 212, 0.24);
+  --ytm-accent-text: #ffffff;
+  --ytm-chip-bg: rgba(6, 182, 212, 0.14);
+  --ytm-chip-text: #cffafe;
+  --ytm-chip-active-bg: #06b6d4;
+  --ytm-chip-active-text: #021426;
+  --ytm-input-bg: rgba(7, 27, 54, 0.86);
+  --ytm-sheet-bg: rgba(5, 20, 42, 0.95);
+  --ytm-backdrop: rgba(2, 10, 24, 0.84);
+}
+
+/* PASTEL THEME: Modern Feminine Pastel (Soft Pink #E9A8D0, Lavender #B9A7E8, Blush Pink #F5D5E8, Light Background #F8F5FF, White Cards #FFFFFF, Deep Purple #7956B3) */
+[data-theme="pastel"] {
+  color-scheme: light;
+  --bg: #F8F5FF;
+  --bg-gradient: linear-gradient(145deg, #F8F5FF 0%, #FAF8FF 50%, #F5D5E8 100%);
+  --card: rgba(255, 255, 255, 0.98);
+  --card-solid: #FFFFFF;
+  --card-border: rgba(185, 167, 232, 0.55);
+  --text: #2c1a4d;
+  --text-soft: #7956B3;
+  --accent: #7956B3;
+  --accent-hover: #E9A8D0;
+  --accent-text: #ffffff;
+  --card-subtle: #F5D5E8;
+  --nav-bg: #ffffff;
+  --shadow-color: rgba(121, 86, 179, 0.14);
+  --glass-blur: none;
+  --glass-border: rgba(185, 167, 232, 0.55);
+  --glass-shadow: 0 8px 26px rgba(121, 86, 179, 0.14);
+  --input-bg: #FFFFFF;
+  --ytm-bg: #f8f4ff;
+  --ytm-surface: #ffffff;
+  --ytm-surface-elevated: #f5ecff;
+  --ytm-surface-hover: rgba(121, 86, 179, 0.1);
+  --ytm-border: rgba(185, 167, 232, 0.55);
+  --ytm-text: #2c1a4d;
+  --ytm-text-muted: #6e529e;
+  --ytm-accent: #7956B3;
+  --ytm-accent-soft: rgba(121, 86, 179, 0.15);
+  --ytm-accent-text: #ffffff;
+  --ytm-chip-bg: #f3e8ff;
+  --ytm-chip-text: #4c2d82;
+  --ytm-chip-active-bg: #7956B3;
+  --ytm-chip-active-text: #ffffff;
+  --ytm-input-bg: #ffffff;
+  --ytm-sheet-bg: #fcfaff;
+  --ytm-backdrop: rgba(44, 26, 77, 0.42);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent !important;
+}
+
+html {
+  font-family: var(--font-main);
+  font-size: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+  line-height: 1.6;
+  letter-spacing: 0.2px;
+  font-weight: 600;
+  background-color: var(--bg);
+  color: var(--text);
+  -webkit-tap-highlight-color: transparent !important;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  scroll-behavior: auto !important;
+  text-rendering: optimizeSpeed;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: clip;
+  max-width: 100%;
+  height: auto;
+}
+
+#root {
+  width: 100%;
+  max-width: 100%;
+}
+
+body {
+  font-family: var(--font-main);
+  font-size: clamp(1rem, 0.95rem + 0.25vw, 1.125rem);
+  line-height: 1.6;
+  letter-spacing: 0.2px;
+  font-weight: 600;
+  background-color: var(--bg);
+  color: var(--text);
+  overflow-wrap: break-word;
+  word-break: normal;
+  overflow-x: clip;
+  height: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  -webkit-tap-highlight-color: transparent !important;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* ==========================================================================
+   🎨 TELEGRAM-GRADE SMOOTH THEME SWITCHING & VIEW TRANSITION ENGINE
+   ========================================================================== */
+
+/* View Transition API circular reveal configuration */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+  will-change: clip-path;
+}
+
+/* Suppress element CSS transitions while View Transition captures the new state snapshot */
+html[data-theme-vt="active"],
+html[data-theme-vt="active"] *,
+html[data-theme-vt="active"] *::before,
+html[data-theme-vt="active"] *::after {
+  transition: none !important;
+}
+
+/* Apply color crossfade transitions ONLY during explicit theme switching so scrolling & mounting stay 120fps */
+html[data-theme-transition="smooth"] header,
+html[data-theme-transition="smooth"] main,
+html[data-theme-transition="smooth"] section,
+html[data-theme-transition="smooth"] footer,
+html[data-theme-transition="smooth"] nav,
+html[data-theme-transition="smooth"] aside,
+html[data-theme-transition="smooth"] .theme-card,
+html[data-theme-transition="smooth"] .theme-card-solid,
+html[data-theme-transition="smooth"] .theme-subtle,
+html[data-theme-transition="smooth"] .glass-surface,
+html[data-theme-transition="smooth"] .glass-card,
+html[data-theme-transition="smooth"] button,
+html[data-theme-transition="smooth"] input:not([type="range"]),
+html[data-theme-transition="smooth"] select,
+html[data-theme-transition="smooth"] textarea {
+  transition-property: background-color, border-color, color;
+  transition-duration: var(--theme-duration);
+  transition-timing-function: var(--theme-ease);
+}
+
+/* When fallback crossfade theme transition is active, smoothly interpolate GPU-friendly color properties */
+html[data-theme-transition="smooth"] h1,
+html[data-theme-transition="smooth"] h2,
+html[data-theme-transition="smooth"] h3,
+html[data-theme-transition="smooth"] h4,
+html[data-theme-transition="smooth"] p,
+html[data-theme-transition="smooth"] span,
+html[data-theme-transition="smooth"] label,
+html[data-theme-transition="smooth"] div,
+html[data-theme-transition="smooth"] svg {
+  transition:
+    background-color var(--theme-duration) var(--theme-ease),
+    border-color var(--theme-duration) var(--theme-ease),
+    color var(--theme-duration) var(--theme-ease),
+    fill var(--theme-duration) var(--theme-ease),
+    stroke var(--theme-duration) var(--theme-ease);
+}
+
+/* Allow text selection inside editable inputs, textareas, and code containers */
+input,
+textarea,
+[contenteditable="true"],
+.allow-select,
+.user-select-text {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+}
+
+#root {
+  height: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+/* Notch & Status-Bar Safe Area Support */
+.safe-area-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-area-bottom {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.safe-area-inset {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Prevent pull-to-refresh on mobile touchscreen devices without affecting desktop mouse wheel */
+@media (hover: none) and (pointer: coarse) {
+  body {
+    overscroll-behavior-y: contain;
+  }
+}
+
+/* Prevent unwanted sideways overflow while allowing Tailwind @layer utilities (.h-full, .w-full, etc.) to take precedence */
+@layer base {
+  img,
+  video,
+  canvas,
+  svg,
+  iframe {
+    max-width: 100%;
+    height: auto;
+    box-sizing: border-box;
+  }
+}
+
+/* Touch manipulation on interactive elements to prevent double-tap zoom delay */
+button,
+a,
+input,
+select,
+textarea,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+/* Ensure inputs on phones never trigger auto-zoom (min 16px) */
+input,
+select,
+textarea {
+  font-size: 16px !important;
+}
+
+/* Headings with proper wrapping and fluid sizing */
+h1, h2, h3, h4, h5, h6 {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-width: 100%;
+}
+
+/* Handwriting font ONLY for big titles, hero text & short signatures */
+.font-decorative,
+.font-handwriting,
+.font-serif {
+  font-family: 'Caveat', cursive, sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  overflow-wrap: anywhere;
+}
+
+/* Modern, crisp, bold Gothic font for titles */
+.font-gothic {
+  font-family: 'Century Gothic', 'Gothic A1', sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  overflow-wrap: anywhere;
+}
+
+/* My Sunshine contemporary calligraphy script font */
+@font-face {
+  font-family: 'My Sunshine';
+  font-style: normal;
+  font-weight: 400;
+  src: local('My Sunshine'), url('https://fonts.cdnfonts.com/s/42823/MySunshine.woff') format('woff');
+  font-display: swap;
+}
+
+.font-my-sunshine {
+  font-family: 'My Sunshine', cursive, sans-serif;
+  letter-spacing: 0.5px;
+  overflow-wrap: anywhere;
+}
+
+/* Normal readable text: Poppins 600/700 */
+.font-sans,
+.font-script,
+p,
+label,
+li {
+  font-family: 'Poppins', system-ui, -apple-system, sans-serif;
+  overflow-wrap: break-word;
+}
+
+span,
+button,
+input {
+  font-family: 'Poppins', system-ui, -apple-system, sans-serif;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+nav button,
+nav span,
+nav a {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+/* Hide visible scrollbar tracks in horizontal carousels while preserving native touch momentum physics */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Theme-adaptive YouTube Music search input */
+input.ytm-search-input,
+html[data-theme="liquid-glass"] input.ytm-search-input,
+html[data-theme="glass"] input.ytm-search-input,
+html[data-theme="light"] input.ytm-search-input,
+html[data-theme="pastel"] input.ytm-search-input,
+html[data-theme="dark"] input.ytm-search-input,
+html[data-theme="default"] input.ytm-search-input {
+  background-color: var(--ytm-input-bg) !important;
+  background-image: none !important;
+  color: var(--ytm-text) !important;
+  -webkit-text-fill-color: var(--ytm-text) !important;
+  caret-color: var(--ytm-accent) !important;
+  font-size: 15px !important;
+  line-height: 1.35 !important;
+  border-radius: 9999px !important;
+  box-shadow: none !important;
+}
+
+input.ytm-search-input::placeholder,
+html[data-theme="liquid-glass"] input.ytm-search-input::placeholder,
+html[data-theme="glass"] input.ytm-search-input::placeholder,
+html[data-theme="light"] input.ytm-search-input::placeholder,
+html[data-theme="pastel"] input.ytm-search-input::placeholder,
+html[data-theme="dark"] input.ytm-search-input::placeholder,
+html[data-theme="default"] input.ytm-search-input::placeholder {
+  color: var(--ytm-text-muted) !important;
+  -webkit-text-fill-color: var(--ytm-text-muted) !important;
+  opacity: 0.82 !important;
+}
+
+/* Common High Contrast Utility Classes */
+.theme-card {
+  background-color: var(--card);
+  border: 1px solid var(--card-border);
+  color: var(--text);
+  box-shadow: 0 4px 16px var(--shadow-color);
+  backdrop-filter: var(--glass-blur, none);
+}
+
+.theme-card-solid {
+  background-color: var(--card-solid);
+  border: 1px solid var(--card-border);
+  color: var(--text);
+  box-shadow: 0 4px 20px var(--shadow-color);
+}
+
+.theme-subtle {
+  background-color: var(--card-subtle);
+  border: 1px solid var(--card-border);
+}
+
+.theme-btn-accent {
+  background-color: var(--accent);
+  color: var(--accent-text) !important;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(214, 51, 108, 0.3);
+  transition: background-color 0.2s ease, transform 0.15s ease;
+}
+
+.theme-btn-accent:hover {
+  background-color: var(--accent-hover);
+}
+
+.theme-text-main {
+  color: var(--text);
+}
+
+.theme-text-soft {
+  color: var(--text-soft);
+}
+
+.theme-text-accent {
+  color: var(--accent);
+}
+
+/* Animations */
+@keyframes heartPulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  15% {
+    transform: scale(1.18);
+  }
+  30% {
+    transform: scale(1.05);
+  }
+  45% {
+    transform: scale(1.24);
+  }
+  60% {
+    transform: scale(1);
+  }
+}
+
+.animate-heartbeat {
+  animation: heartPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes floatGentle {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(-8px) rotate(2deg);
+  }
+}
+
+.animate-float {
+  animation: floatGentle 4s ease-in-out infinite;
+}
+
+@keyframes sparkleTwinkle {
+  0%, 100% {
+    opacity: 0.3;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+.animate-sparkle {
+  animation: sparkleTwinkle 2.5s ease-in-out infinite;
+}
+
+@keyframes planeFly {
+  0% {
+    transform: translate(-100px, 30px) rotate(15deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate(calc(100vw + 120px), -40px) rotate(5deg);
+    opacity: 0;
+  }
+}
+
+.animate-plane-fly {
+  animation: planeFly 2.8s cubic-bezier(0.25, 1, 0.5, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes shake {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  20%, 60% {
+    transform: translateX(-6px);
+  }
+  40%, 80% {
+    transform: translateX(6px);
+  }
+}
+
+.animate-shake {
+  animation: shake 0.45s ease-in-out;
+  will-change: transform;
+}
+
+@keyframes swayGentle {
+  0%, 100% {
+    transform: rotate(-2deg);
+  }
+  50% {
+    transform: rotate(2deg);
+  }
+}
+
+@keyframes swayGentleAlt {
+  0%, 100% {
+    transform: rotate(2deg);
+  }
+  50% {
+    transform: rotate(-2deg);
+  }
+}
+
+.animate-sway {
+  transform-origin: top center;
+  animation: swayGentle 4.5s ease-in-out infinite;
+}
+
+.animate-sway-alt {
+  transform-origin: top center;
+  animation: swayGentleAlt 5.2s ease-in-out infinite;
+}
+
+/* Dynamic Viewport Unit Helpers */
+.min-h-screen-dvh {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.h-screen-dvh {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.max-h-modal {
+  max-height: 90vh;
+  max-height: 90dvh;
+}
+
+/* Safe area padding utilities */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.pl-safe {
+  padding-left: env(safe-area-inset-left, 0px);
+}
+
+.pr-safe {
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Accessibility: Respect prefers-reduced-motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .section-fade-slide {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+    will-change: auto !important;
+  }
+}
+
+/* Smooth 60/120fps performance on small mobile screens & touch devices */
+@media (max-width: 640px) {
+  .backdrop-blur,
+  .backdrop-blur-xs,
+  .backdrop-blur-sm,
+  .backdrop-blur-md,
+  .backdrop-blur-lg,
+  .backdrop-blur-xl,
+  .backdrop-blur-2xl {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .animate-sparkle,
+  .animate-float {
+    animation-duration: 4.5s;
+  }
+}
+
+/* Smooth section fade transition without transform so position:fixed modals remain viewport-bound */
+.section-fade-slide {
+  animation: sectionSlideFade 180ms ease-out forwards;
+}
+
+.no-slide {
+  animation: none !important;
+  transform: none !important;
+}
+
+@keyframes sectionSlideFade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+/* Off-screen rendering containment for silky-smooth scrolling on low-end phones */
+.content-visibility-auto,
+.cv-card-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 320px;
+}
+
+.cv-row-auto {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
+}
+
+/* Cinematic Love Letter Font & Scroll Transitions - One Line at a Time */
+.font-romantic {
+  font-family: var(--font-romantic), Georgia, 'Times New Roman', serif;
+}
+
+.cinematic-line-wrapper {
+  position: relative;
+}
+
+.cinematic-line {
+  transition: opacity 0.28s cubic-bezier(0.16, 1, 0.3, 1), transform 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+  text-wrap: balance;
+}
+
+.cinematic-thought-card {
+  transition: opacity 0.32s cubic-bezier(0.16, 1, 0.3, 1), transform 0.32s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Golden Love Letter Typography */
+.text-golden-letter {
+  color: #fbbf24;
+  text-shadow: 0 0 24px rgba(251, 191, 36, 0.35), 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+@supports (-webkit-background-clip: text) {
+  .text-golden-letter {
+    background: linear-gradient(135deg, #fffbeb 0%, #fde68a 25%, #f59e0b 60%, #fbbf24 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 2px 14px rgba(245, 158, 11, 0.4));
+  }
+}
+
+[data-theme="light"] .text-golden-letter {
+  color: #b45309;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.9), 0 0 16px rgba(217, 119, 6, 0.25);
+}
+
+@supports (-webkit-background-clip: text) {
+  [data-theme="light"] .text-golden-letter {
+    background: linear-gradient(135deg, #78350f 0%, #b45309 35%, #d97706 70%, #92400e 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 1px 2px rgba(180, 83, 9, 0.25));
+  }
+}
+
+.text-golden-glow {
+  color: #fde68a;
+  text-shadow: 0 0 28px rgba(251, 191, 36, 0.55), 0 2px 4px rgba(0, 0, 0, 0.5);
+}
+
+[data-theme="light"] .text-golden-glow {
+  color: #92400e;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.9);
+}
+
+.font-heart-script {
+  font-family: 'Great Vibes', 'Dancing Script', 'Sacramento', 'Caveat', cursive, serif;
+}
+
+.font-lucy-said-ok {
+  font-family: 'Lucy Said Ok', 'Lucy Said Ok Personal Use', 'Pinyon Script', 'Alex Brush', cursive, serif;
+}
+
+/* Whimsical Love Handwriting Font with playful "tede mede" dancing angles */
+.font-love-handwriting {
+  font-family: 'Indie Flower', 'Caveat', 'Kalam', 'Gochi Hand', 'Shadows Into Light', cursive, sans-serif;
+}
+
+.font-luxury-calligraphy {
+  font-family: 'Indie Flower', 'Caveat', 'Kalam', 'Lucy Said Ok', 'Pinyon Script', cursive, serif;
+  font-feature-settings: 'swsh' 1, 'calt' 1, 'liga' 1;
+}
+
+/* Polished Silver-Chrome Typography */
+.text-silver-chrome {
+  color: #f8fafc;
+  text-shadow:
+    0 0 1px rgba(255, 255, 255, 0.95),
+    0 0 14px rgba(226, 232, 240, 0.45),
+    0 0 28px rgba(186, 230, 253, 0.18);
+}
+
+@supports (-webkit-background-clip: text) {
+  .text-silver-chrome {
+    background: linear-gradient(
+      175deg,
+      #ffffff 0%,
+      #f8fafc 18%,
+      #e2e8f0 38%,
+      #94a3b8 50%,
+      #cbd5e1 52%,
+      #f8fafc 72%,
+      #e0e7ff 88%,
+      #ffffff 100%
+    );
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.45))
+            drop-shadow(0 0 16px rgba(241, 245, 249, 0.4));
+  }
+}
+
+[data-theme="light"] .text-silver-chrome {
+  color: #1e293b;
+  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.9);
+}
+
+@supports (-webkit-background-clip: text) {
+  [data-theme="light"] .text-silver-chrome {
+    background: linear-gradient(
+      175deg,
+      #0f172a 0%,
+      #334155 28%,
+      #64748b 48%,
+      #94a3b8 52%,
+      #1e293b 72%,
+      #475569 100%
+    );
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    filter: drop-shadow(0 1px 1px rgba(255, 255, 255, 0.6))
+            drop-shadow(0 0 8px rgba(148, 163, 184, 0.3));
+  }
+}
+
+.text-silver-subtle {
+  color: #cbd5e1;
+  text-shadow: 0 0 12px rgba(226, 232, 240, 0.3);
+}
+
+[data-theme="light"] .text-silver-subtle {
+  color: #475569;
+  text-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cinematic-line-wrapper,
+  .cinematic-line,
+  .cinematic-thought-card,
+  .animate-amazon-float,
+  .animate-sheen-sweep,
+  .animate-needle-chatter,
+  .animate-wind-vortex-fast,
+  .animate-wind-vortex-slow {
+    opacity: 1 !important;
+    transform: none !important;
+    filter: none !important;
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* 3D Amazon Gift Card Animations */
+@keyframes amazonCardFloat {
+  0%, 100% {
+    transform: translateY(0px) rotateX(1deg) rotateY(-1deg);
+  }
+  50% {
+    transform: translateY(-5px) rotateX(-1deg) rotateY(1deg);
+  }
+}
+
+.animate-amazon-float {
+  animation: amazonCardFloat 4.5s ease-in-out infinite;
+}
+
+@keyframes sheenSweep {
+  0% {
+    transform: translateX(-150%) skewX(-20deg);
+  }
+  20%, 100% {
+    transform: translateX(200%) skewX(-20deg);
+  }
+}
+
+.animate-sheen-sweep {
+  animation: sheenSweep 6s ease-in-out infinite;
+}
+
+/* 🎡 Super High-RPM Spinner: Realistic Needle Flutter & 3D Wind Effects */
+@keyframes needleChatterFast {
+  0% {
+    transform: rotate(-13deg);
+  }
+  50% {
+    transform: rotate(11deg);
+  }
+  100% {
+    transform: rotate(-9deg);
+  }
+}
+
+.animate-needle-chatter {
+  transform-origin: 18px 4px;
+  animation: needleChatterFast 0.08s infinite alternate ease-in-out;
+}
+
+@keyframes windVortexSpin {
+  0% {
+    transform: rotate(0deg);
+    opacity: 0.6;
+  }
+  100% {
+    transform: rotate(360deg);
+    opacity: 0.6;
+  }
+}
+
+.animate-wind-vortex-fast {
+  animation: windVortexSpin 0.5s linear infinite;
+}
+
+.animate-wind-vortex-slow {
+  animation: windVortexSpin 1s linear infinite reverse;
+}
+
+/* ==========================================================================
+   ✨ GLASSMORPHISM THEME ENGINE ([data-theme="glass"])
+   ========================================================================== */
+
+/* 1. Deep Dark Midnight Background with High-Contrast Glowing Aurora Orbs */
+html[data-theme="glass"] {
+  background-color: #070312;
+  color: var(--text);
+}
+
+html[data-theme="glass"] body {
+  background-color: transparent !important;
+  color: var(--text);
+  position: relative;
+}
+
+/* Prevent ancestor wrapper animations from creating a CSS Backdrop Root that blocks backdrop-filter */
+html[data-theme="glass"] .section-fade-slide,
+html[data-theme="glass"] .animate-fade-in {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+  filter: none !important;
+}
+
+/* Pure zero-blur radial aurora layers on body::before & body::after (instant GPU paint, zero blur pass) */
+body::before,
+body::after {
+  content: "";
+  position: fixed;
+  pointer-events: none;
+  z-index: 0;
+  border-radius: 9999px;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+}
+
+body::before {
+  width: 380px;
+  height: 380px;
+  top: 8%;
+  left: 50%;
+  margin-left: -270px;
+  background: radial-gradient(
+    circle,
+    rgba(244, 63, 94, 0.38) 0%,
+    rgba(168, 85, 247, 0.24) 42%,
+    transparent 72%
+  );
+}
+
+body::after {
+  width: 400px;
+  height: 400px;
+  bottom: 10%;
+  left: 50%;
+  margin-left: -60px;
+  background: radial-gradient(
+    circle,
+    rgba(59, 130, 246, 0.34) 0%,
+    rgba(217, 70, 239, 0.22) 45%,
+    transparent 72%
+  );
+}
+
+html[data-theme="glass"] body::before,
+html[data-theme="glass"] body::after {
+  opacity: 0.72;
+}
+
+/* 2. Deep Smoked Frosted Glass Surfaces: Cards, Navbar, Modals, Popups */
+html[data-theme="glass"] header,
+html[data-theme="glass"] .glass-surface,
+html[data-theme="glass"] .glass-card,
+html[data-theme="glass"] [style*="var(--card)"],
+html[data-theme="glass"] [style*="var(--card-solid)"],
+html[data-theme="glass"] [style*="var(--nav-bg)"] {
+  background-color: rgba(18, 9, 36, 0.5) !important;
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.15) 0%,
+    rgba(255, 255, 255, 0.05) 45%,
+    rgba(14, 7, 30, 0.35) 100%
+  ) !important;
+  backdrop-filter: blur(28px) saturate(190%) contrast(106%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(190%) contrast(106%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  box-shadow:
+    0 14px 38px 0 rgba(0, 0, 0, 0.58),
+    inset 0 1px 1.5px 0 rgba(255, 255, 255, 0.32),
+    inset 0 -1px 1px 0 rgba(255, 255, 255, 0.06) !important;
+  transition:
+    background-color var(--theme-duration) var(--theme-ease),
+    border-color var(--theme-duration) var(--theme-ease),
+    color var(--theme-duration) var(--theme-ease),
+    box-shadow var(--theme-duration) var(--theme-ease),
+    transform var(--theme-duration) var(--theme-ease);
+}
+
+/* Sticky Top Navbar extra deep frosted glass */
+html[data-theme="glass"] header {
+  background-color: rgba(12, 6, 26, 0.62) !important;
+  backdrop-filter: blur(30px) saturate(200%) !important;
+  -webkit-backdrop-filter: blur(30px) saturate(200%) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22) !important;
+}
+
+/* Subtle inner glass elements (chips, inner boxes, secondary buttons) */
+html[data-theme="glass"] [style*="var(--card-subtle)"] {
+  background-color: rgba(255, 255, 255, 0.09) !important;
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.04) 100%
+  ) !important;
+  backdrop-filter: blur(20px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  box-shadow:
+    0 4px 16px rgba(0, 0, 0, 0.32),
+    inset 0 1px 1px rgba(255, 255, 255, 0.24);
+  transition:
+    background-color var(--theme-duration) var(--theme-ease),
+    border-color var(--theme-duration) var(--theme-ease),
+    color var(--theme-duration) var(--theme-ease),
+    box-shadow var(--theme-duration) var(--theme-ease);
+}
+
+/* 3. Inputs, Textareas, Dropdowns (Select), and Form Controls in Dark Frosted Glass */
+html[data-theme="glass"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-theme="glass"] textarea,
+html[data-theme="glass"] select {
+  background-color: rgba(15, 8, 32, 0.56) !important;
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.12) 0%,
+    rgba(255, 255, 255, 0.04) 100%
+  ) !important;
+  backdrop-filter: blur(24px) saturate(185%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(185%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.26) !important;
+  color: #ffffff !important;
+  border-radius: 16px;
+  box-shadow:
+    0 6px 20px rgba(0, 0, 0, 0.38),
+    inset 0 1px 1px rgba(255, 255, 255, 0.22);
+  transition:
+    background-color var(--theme-duration) var(--theme-ease),
+    border-color var(--theme-duration) var(--theme-ease),
+    color var(--theme-duration) var(--theme-ease),
+    box-shadow var(--theme-duration) var(--theme-ease);
+}
+
+html[data-theme="glass"] input::placeholder,
+html[data-theme="glass"] textarea::placeholder {
+  color: rgba(244, 230, 255, 0.68) !important;
+}
+
+html[data-theme="glass"] input:focus,
+html[data-theme="glass"] textarea:focus,
+html[data-theme="glass"] select:focus {
+  background-color: rgba(26, 14, 52, 0.68) !important;
+  border-color: rgba(255, 107, 147, 0.8) !important;
+  box-shadow:
+    0 0 22px rgba(255, 77, 121, 0.42),
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.34) !important;
+  outline: none;
+}
+
+html[data-theme="glass"] select option {
+  background-color: #110824;
+  color: #ffffff;
+}
+
+/* 4. Buttons Hover / Active Glow & Smooth Transition */
+html[data-theme="glass"] button {
+  transition:
+    background-color var(--theme-duration) var(--theme-ease),
+    border-color var(--theme-duration) var(--theme-ease),
+    box-shadow var(--theme-duration) var(--theme-ease),
+    transform var(--theme-duration) var(--theme-ease),
+    color var(--theme-duration) var(--theme-ease);
+}
+
+html[data-theme="glass"] button:hover:not(:disabled),
+html[data-theme="glass"] button:active:not(:disabled) {
+  box-shadow:
+    0 8px 26px rgba(255, 77, 121, 0.36),
+    0 0 16px rgba(255, 255, 255, 0.18),
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.36);
+}
+
+html[data-theme="glass"] .glass-interactive-card:hover,
+html[data-theme="glass"] button[style*="var(--card)"]:hover {
+  background-color: rgba(28, 15, 54, 0.62) !important;
+  border-color: rgba(255, 255, 255, 0.42) !important;
+  box-shadow:
+    0 16px 40px rgba(244, 63, 94, 0.3),
+    0 0 20px rgba(255, 255, 255, 0.16),
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.38) !important;
+}
+
+/* 5. High-Contrast Readable Text & Subtle Text-Shadow in Glass Theme */
+html[data-theme="glass"] h1,
+html[data-theme="glass"] h2,
+html[data-theme="glass"] h3,
+html[data-theme="glass"] h4,
+html[data-theme="glass"] p,
+html[data-theme="glass"] span,
+html[data-theme="glass"] label {
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+}
+
+/* Ensure colored utility buttons on Home & Sections have crisp light contrast in Glass & Dark themes */
+html[data-theme="glass"] .text-indigo-600,
+html[data-theme="dark"] .text-indigo-600,
+html[data-theme="default"] .text-indigo-600 {
+  color: #c7d2fe !important;
+}
+
+html[data-theme="glass"] .text-emerald-600,
+html[data-theme="dark"] .text-emerald-600,
+html[data-theme="default"] .text-emerald-600 {
+  color: #a7f3d0 !important;
+}
+
+html[data-theme="glass"] .text-amber-600,
+html[data-theme="dark"] .text-amber-600,
+html[data-theme="default"] .text-amber-600 {
+  color: #fde68a !important;
+}
+
+/* 6. Mobile Glass Blur: Rich 22px Frosted Blur on Mobile Screens */
+@media (max-width: 640px) {
+  html[data-theme="glass"] body::before {
+    width: 250px;
+    height: 250px;
+    top: 12%;
+    left: -30px;
+    margin-left: 0;
+  }
+
+  html[data-theme="glass"] body::after {
+    width: 260px;
+    height: 260px;
+    bottom: 14%;
+    right: -30px;
+    left: auto;
+    margin-left: 0;
+  }
+
+  html[data-theme="glass"] header,
+  html[data-theme="glass"] .glass-surface,
+  html[data-theme="glass"] .glass-card,
+  html[data-theme="glass"] [style*="var(--card)"],
+  html[data-theme="glass"] [style*="var(--card-solid)"],
+  html[data-theme="glass"] [style*="var(--nav-bg)"],
+  html[data-theme="glass"] [style*="var(--card-subtle)"],
+  html[data-theme="glass"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  html[data-theme="glass"] textarea,
+  html[data-theme="glass"] select {
+    backdrop-filter: blur(22px) saturate(185%) contrast(105%) !important;
+    -webkit-backdrop-filter: blur(22px) saturate(185%) contrast(105%) !important;
+  }
+}
+
+/* 7. Fallback for Browsers / WebViews Without backdrop-filter Support */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-theme="glass"] {
+    --card: rgba(16, 9, 34, 0.94);
+    --card-solid: rgba(18, 10, 38, 0.96);
+    --card-subtle: rgba(28, 16, 56, 0.92);
+    --nav-bg: rgba(12, 6, 26, 0.96);
+    --input-bg: rgba(22, 12, 46, 0.94);
+  }
+
+  html[data-theme="glass"] header,
+  html[data-theme="glass"] .glass-surface,
+  html[data-theme="glass"] .glass-card,
+  html[data-theme="glass"] [style*="var(--card)"],
+  html[data-theme="glass"] [style*="var(--card-solid)"],
+  html[data-theme="glass"] [style*="var(--nav-bg)"] {
+    background-color: rgba(16, 9, 34, 0.94) !important;
+  }
+
+  html[data-theme="glass"] [style*="var(--card-subtle)"],
+  html[data-theme="glass"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  html[data-theme="glass"] textarea,
+  html[data-theme="glass"] select {
+    background-color: rgba(28, 16, 56, 0.92) !important;
+  }
+}
+
+/* ==========================================================================
+   🌊 LIQUID GLASS THEME ENGINE ([data-theme="liquid-glass"])
+   ========================================================================== */
+
+/* 1. Deep Oceanic Aqua-Cyan Background with Fluid Caustic Orbs */
+html[data-theme="liquid-glass"] {
+  background-color: #030d1e;
+  color: var(--text);
+}
+
+html[data-theme="liquid-glass"] body {
+  background-color: transparent !important;
+  color: var(--text);
+  position: relative;
+}
+
+html[data-theme="liquid-glass"] body::before {
+  opacity: 0.78;
+  background: radial-gradient(
+    circle,
+    rgba(6, 182, 212, 0.44) 0%,
+    rgba(14, 116, 144, 0.28) 42%,
+    rgba(59, 130, 246, 0.14) 65%,
+    transparent 76%
+  );
+}
+
+html[data-theme="liquid-glass"] body::after {
+  opacity: 0.76;
+  background: radial-gradient(
+    circle,
+    rgba(99, 102, 241, 0.42) 0%,
+    rgba(6, 182, 212, 0.26) 44%,
+    rgba(20, 184, 166, 0.14) 68%,
+    transparent 76%
+  );
+}
+
+/* 2. Fluid Refractive Glass Surfaces: Cards, Navbar, Modals */
+html[data-theme="liquid-glass"] header,
+html[data-theme="liquid-glass"] .glass-surface,
+html[data-theme="liquid-glass"] .glass-card,
+html[data-theme="liquid-glass"] [style*="var(--card)"],
+html[data-theme="liquid-glass"] [style*="var(--card-solid)"],
+html[data-theme="liquid-glass"] [style*="var(--nav-bg)"] {
+  background-color: rgba(6, 24, 48, 0.44) !important;
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(103, 232, 249, 0.12) 32%,
+    rgba(6, 182, 212, 0.05) 65%,
+    rgba(2, 18, 42, 0.38) 100%
+  ) !important;
+  backdrop-filter: blur(30px) saturate(210%) contrast(108%) !important;
+  -webkit-backdrop-filter: blur(30px) saturate(210%) contrast(108%) !important;
+  border: 1px solid rgba(103, 232, 249, 0.36) !important;
+  box-shadow:
+    0 16px 42px 0 rgba(2, 18, 42, 0.65),
+    inset 0 1.5px 2px 0 rgba(255, 255, 255, 0.48),
+    inset 0 -1.5px 2px 0 rgba(6, 182, 212, 0.22) !important;
+  transition:
+    background-color var(--theme-duration) var(--theme-ease),
+    border-color var(--theme-duration) var(--theme-ease),
+    color var(--theme-duration) var(--theme-ease),
+    box-shadow var(--theme-duration) var(--theme-ease),
+    transform var(--theme-duration) var(--theme-ease);
+}
+
+/* Sticky Top Navbar in Liquid Glass */
+html[data-theme="liquid-glass"] header {
+  background-color: rgba(3, 17, 38, 0.64) !important;
+  background-image: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(103, 232, 249, 0.08) 60%,
+    rgba(3, 17, 38, 0.52) 100%
+  ) !important;
+  border-bottom: 1px solid rgba(103, 232, 249, 0.36) !important;
+  backdrop-filter: blur(32px) saturate(220%) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(220%) !important;
+}
+
+/* Inner Liquid Glass Elements (chips, subtle boxes, pills) */
+html[data-theme="liquid-glass"] [style*="var(--card-subtle)"] {
+  background-color: rgba(6, 182, 212, 0.12) !important;
+  border: 1px solid rgba(103, 232, 249, 0.32) !important;
+  backdrop-filter: blur(18px) saturate(190%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(190%) !important;
+  box-shadow: inset 0 1px 1px 0 rgba(255, 255, 255, 0.35) !important;
+}
+
+/* 3. Liquid Glass Inputs, Textareas, Selects */
+html[data-theme="liquid-glass"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-theme="liquid-glass"] textarea,
+html[data-theme="liquid-glass"] select {
+  background-color: rgba(4, 22, 44, 0.55) !important;
+  border: 1px solid rgba(103, 232, 249, 0.36) !important;
+  color: #ffffff !important;
+  backdrop-filter: blur(18px) saturate(190%) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(190%) !important;
+  box-shadow:
+    inset 0 1.5px 2px 0 rgba(0, 0, 0, 0.35),
+    inset 0 -1px 1px 0 rgba(103, 232, 249, 0.2) !important;
+}
+
+html[data-theme="liquid-glass"] input::placeholder,
+html[data-theme="liquid-glass"] textarea::placeholder {
+  color: rgba(207, 250, 254, 0.65) !important;
+}
+
+html[data-theme="liquid-glass"] input:focus,
+html[data-theme="liquid-glass"] textarea:focus,
+html[data-theme="liquid-glass"] select:focus {
+  background-color: rgba(6, 30, 60, 0.72) !important;
+  border-color: rgba(34, 211, 238, 0.85) !important;
+  box-shadow:
+    0 0 24px rgba(6, 182, 212, 0.45),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.45) !important;
+  outline: none;
+}
+
+html[data-theme="liquid-glass"] select option {
+  background-color: #051830;
+  color: #ffffff;
+}
+
+/* 4. Liquid Glass Buttons with Cyan Sheen Hover Glow */
+html[data-theme="liquid-glass"] button {
+  transition:
+    background-color var(--theme-duration) var(--theme-ease),
+    border-color var(--theme-duration) var(--theme-ease),
+    box-shadow var(--theme-duration) var(--theme-ease),
+    transform var(--theme-duration) var(--theme-ease),
+    color var(--theme-duration) var(--theme-ease);
+}
+
+html[data-theme="liquid-glass"] button:hover:not(:disabled),
+html[data-theme="liquid-glass"] button:active:not(:disabled) {
+  box-shadow:
+    0 8px 28px rgba(6, 182, 212, 0.42),
+    0 0 16px rgba(103, 232, 249, 0.28),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.45);
+}
+
+html[data-theme="liquid-glass"] .glass-interactive-card:hover,
+html[data-theme="liquid-glass"] button[style*="var(--card)"]:hover {
+  background-color: rgba(10, 38, 72, 0.65) !important;
+  border-color: rgba(103, 232, 249, 0.55) !important;
+  box-shadow:
+    0 18px 46px rgba(2, 18, 42, 0.75),
+    0 0 22px rgba(6, 182, 212, 0.32),
+    inset 0 1.5px 2px rgba(255, 255, 255, 0.52) !important;
+}
+
+/* 5. Crisp Readable Typography in Liquid Glass */
+html[data-theme="liquid-glass"] h1,
+html[data-theme="liquid-glass"] h2,
+html[data-theme="liquid-glass"] h3,
+html[data-theme="liquid-glass"] h4,
+html[data-theme="liquid-glass"] p,
+html[data-theme="liquid-glass"] span,
+html[data-theme="liquid-glass"] label {
+  text-shadow: 0 1px 4px rgba(0, 10, 24, 0.6);
+}
+
+html[data-theme="liquid-glass"] .text-indigo-600 {
+  color: #a5f3fc !important;
+}
+
+html[data-theme="liquid-glass"] .text-emerald-600 {
+  color: #6ee7b7 !important;
+}
+
+html[data-theme="liquid-glass"] .text-amber-600 {
+  color: #fde047 !important;
+}
+
+/* Mobile responsive blur for Liquid Glass */
+@media (max-width: 640px) {
+  html[data-theme="liquid-glass"] header,
+  html[data-theme="liquid-glass"] .glass-surface,
+  html[data-theme="liquid-glass"] .glass-card,
+  html[data-theme="liquid-glass"] [style*="var(--card)"],
+  html[data-theme="liquid-glass"] [style*="var(--card-solid)"],
+  html[data-theme="liquid-glass"] [style*="var(--nav-bg)"],
+  html[data-theme="liquid-glass"] [style*="var(--card-subtle)"],
+  html[data-theme="liquid-glass"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  html[data-theme="liquid-glass"] textarea,
+  html[data-theme="liquid-glass"] select {
+    backdrop-filter: blur(24px) saturate(200%) contrast(106%) !important;
+    -webkit-backdrop-filter: blur(24px) saturate(200%) contrast(106%) !important;
+  }
+}
+
+/* Fallback for browsers without backdrop-filter */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-theme="liquid-glass"] {
+    --card: rgba(8, 28, 54, 0.94);
+    --card-solid: rgba(10, 34, 66, 0.96);
+    --card-subtle: rgba(12, 42, 80, 0.92);
+    --nav-bg: rgba(4, 18, 38, 0.96);
+    --input-bg: rgba(8, 30, 60, 0.94);
+  }
+
+  html[data-theme="liquid-glass"] header,
+  html[data-theme="liquid-glass"] .glass-surface,
+  html[data-theme="liquid-glass"] .glass-card,
+  html[data-theme="liquid-glass"] [style*="var(--card)"],
+  html[data-theme="liquid-glass"] [style*="var(--card-solid)"],
+  html[data-theme="liquid-glass"] [style*="var(--nav-bg)"] {
+    background-color: rgba(8, 28, 54, 0.94) !important;
+  }
+
+  html[data-theme="liquid-glass"] [style*="var(--card-subtle)"],
+  html[data-theme="liquid-glass"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  html[data-theme="liquid-glass"] textarea,
+  html[data-theme="liquid-glass"] select {
+    background-color: rgba(12, 42, 80, 0.92) !important;
+  }
+}
+
+/* ==========================================================================
+   ⚡ FLUID MOTION & SMOOTH INTERACTION ENGINE
+   ========================================================================== */
+
+/* Hardware acceleration promotion for smooth 60/120fps transforms without repaints */
+.gpu-layer {
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+}
+
+/* Fluid GPU-only interactive feedback on buttons and links (no software box-shadow repaints) */
+button,
+a,
+[role="button"] {
+  transition-property: transform, opacity;
+  transition-duration: 130ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+button:active:not(:disabled),
+a:active,
+[role="button"]:active {
+  transform: scale(0.97) translate3d(0, 0, 0);
+}
+
+/* Smooth modal pop and backdrop reveal */
+.modal-smooth-backdrop {
+  transition: opacity 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.modal-smooth-panel {
+  transition: transform 220ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform: translate3d(0, 0, 0);
+}
+
+/* Ensure smooth image and thumbnail rendering */
+img {
+  image-rendering: auto;
+}
+
+/* ==========================================================================
+   🌊 LIQUID SWIPE NAVIGATION & FULL-SCREEN OVERLAY TRANSITIONS (GPU-ONLY)
+   ========================================================================== */
+@keyframes liquidSwipeEnterForward {
+  0% {
+    opacity: 0.35;
+    transform: translate3d(16px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes liquidSwipeEnterBack {
+  0% {
+    opacity: 0.35;
+    transform: translate3d(-16px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes liquidOverlayReveal {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes liquidSheetSlideUp {
+  0% {
+    opacity: 0.4;
+    transform: translate3d(0, 28px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Use backwards (not both) so transform & GPU layer release cleanly when transition ends, preventing fixed-nav/modal trapping */
+.swipe-enter-forward {
+  animation: liquidSwipeEnterForward 190ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.swipe-enter-back {
+  animation: liquidSwipeEnterBack 190ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.liquid-overlay-in {
+  animation: liquidOverlayReveal 200ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+.liquid-sheet-in {
+  animation: liquidSheetSlideUp 220ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+}
+
+/* Music player surface helpers using semantic theme variables */
+.ytm-theme-root {
+  background-color: var(--ytm-bg);
+  color: var(--ytm-text);
+}
+
+.ytm-theme-surface {
+  background-color: var(--ytm-surface);
+  border-color: var(--ytm-border);
+  color: var(--ytm-text);
+}
+
+.ytm-theme-elevated {
+  background-color: var(--ytm-surface-elevated);
+  border-color: var(--ytm-border);
+  color: var(--ytm-text);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .swipe-enter-forward,
+  .swipe-enter-back,
+  .liquid-overlay-in,
+  .liquid-sheet-in,
+  .section-fade-slide {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* ==========================================================================
+   🚀 LOW-END DEVICE 60FPS PERFORMANCE TIER (html[data-perf="low"])
+   Replaces GPU-heavy backdrop-filter blurs & massive box-shadows with rich
+   translucent surfaces & crisp 1px edge highlights. High-end devices retain
+   full glassmorphism blur.
+   ========================================================================== */
+html[data-perf="low"] {
+  --glass-blur: none;
+  --glass-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+}
+
+/* Disable heavy backdrop-blur on all scrollable/moving surfaces, navbars, cards, and modals */
+html[data-perf="low"] .backdrop-blur,
+html[data-perf="low"] .backdrop-blur-xs,
+html[data-perf="low"] .backdrop-blur-sm,
+html[data-perf="low"] .backdrop-blur-md,
+html[data-perf="low"] .backdrop-blur-lg,
+html[data-perf="low"] .backdrop-blur-xl,
+html[data-perf="low"] .backdrop-blur-2xl,
+html[data-perf="low"] .backdrop-blur-3xl,
+html[data-perf="low"] .theme-card,
+html[data-perf="low"] .modal-smooth-backdrop,
+html[data-perf="low"] .glass-surface,
+html[data-perf="low"] .glass-card,
+html[data-perf="low"] header,
+html[data-perf="low"] nav,
+html[data-perf="low"] footer {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Rich translucent dark-glass fallback with 1px subtle highlight for dark & glass themes */
+html[data-perf="low"][data-theme="default"] .theme-card,
+html[data-perf="low"][data-theme="default"] header,
+html[data-perf="low"][data-theme="default"] nav,
+html[data-perf="low"][data-theme="dark"] .theme-card,
+html[data-perf="low"][data-theme="dark"] header,
+html[data-perf="low"][data-theme="dark"] nav,
+html[data-perf="low"][data-theme="glass"] header,
+html[data-perf="low"][data-theme="glass"] nav,
+html[data-perf="low"][data-theme="glass"] .glass-surface,
+html[data-perf="low"][data-theme="glass"] .glass-card,
+html[data-perf="low"][data-theme="glass"] [style*="var(--card)"],
+html[data-perf="low"][data-theme="glass"] [style*="var(--card-solid)"],
+html[data-perf="low"][data-theme="glass"] [style*="var(--nav-bg)"],
+html[data-perf="low"][data-theme="glass"] [style*="var(--card-subtle)"],
+html[data-perf="low"][data-theme="glass"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-perf="low"][data-theme="glass"] textarea,
+html[data-perf="low"][data-theme="glass"] select {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: rgba(20, 12, 30, 0.90) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+}
+
+/* Liquid-Glass low-perf fallback: deep oceanic translucent glass with crisp cyan 1px rim */
+html[data-perf="low"][data-theme="liquid-glass"] header,
+html[data-perf="low"][data-theme="liquid-glass"] nav,
+html[data-perf="low"][data-theme="liquid-glass"] .glass-surface,
+html[data-perf="low"][data-theme="liquid-glass"] .glass-card,
+html[data-perf="low"][data-theme="liquid-glass"] [style*="var(--card)"],
+html[data-perf="low"][data-theme="liquid-glass"] [style*="var(--card-solid)"],
+html[data-perf="low"][data-theme="liquid-glass"] [style*="var(--nav-bg)"],
+html[data-perf="low"][data-theme="liquid-glass"] [style*="var(--card-subtle)"],
+html[data-perf="low"][data-theme="liquid-glass"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-perf="low"][data-theme="liquid-glass"] textarea,
+html[data-perf="low"][data-theme="liquid-glass"] select {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background-color: rgba(8, 26, 48, 0.92) !important;
+  border-color: rgba(103, 232, 249, 0.28) !important;
+  box-shadow:
+    0 4px 14px rgba(2, 16, 36, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18) !important;
+}
+
+/* Light & Pastel themes on low-perf: keep crisp bright translucent cards without blur cost */
+html[data-perf="low"][data-theme="light"] .theme-card,
+html[data-perf="low"][data-theme="light"] header,
+html[data-perf="low"][data-theme="light"] nav,
+html[data-perf="low"][data-theme="pastel"] .theme-card,
+html[data-perf="low"][data-theme="pastel"] header,
+html[data-perf="low"][data-theme="pastel"] nav {
+  box-shadow: 0 3px 12px var(--shadow-color) !important;
+}
+
+/* Replace heavy full-screen CSS filter: blur(48px) ambient orbs with smooth pure radial gradients on low-perf */
+html[data-perf="low"] body::before,
+html[data-perf="low"] body::after {
+  filter: none !important;
+  opacity: 0.34;
+}
+
+/* Soften oversized Tailwind shadows on low-perf devices to cut GPU overdraw */
+html[data-perf="low"] .shadow-2xl,
+html[data-perf="low"] .shadow-xl {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28) !important;
+}
+
+html[data-perf="low"] .shadow-lg {
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22) !important;
+}
+
+/* On low-end phones & APK WebView: Telegram-snappy 90ms GPU-composited opacity fade on tab switches */
+html[data-perf="low"] .swipe-enter-forward,
+html[data-perf="low"] .swipe-enter-back,
+html[data-perf="low"] .section-fade-slide {
+  animation: sectionSlideFade 90ms cubic-bezier(0.2, 0, 0, 1) backwards !important;
+  will-change: opacity;
+}
+
+/* Guarantee zero GPU backdrop-blur stalls on any theme or modal under low-perf Android WebView */
+html[data-perf="low"] *,
+html[data-perf="low"] *::before,
+html[data-perf="low"] *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Stop continuous decorative infinite animations on low-perf Android WebView to keep 60fps UI budget free */
+html[data-perf="low"] .animate-ping,
+html[data-perf="low"] .animate-pulse,
+html[data-perf="low"] .animate-heartbeat,
+html[data-perf="low"] .animate-float,
+html[data-perf="low"] .animate-sparkle {
+  animation: none !important;
+}
+
+html[data-perf="low"]:not([data-theme-transition="smooth"]) button,
+html[data-perf="low"]:not([data-theme-transition="smooth"]) header,
+html[data-perf="low"]:not([data-theme-transition="smooth"]) nav:not([data-player-morph-nav]),
+html[data-perf="low"]:not([data-theme-transition="smooth"]) .glass-surface,
+html[data-perf="low"]:not([data-theme-transition="smooth"]) .glass-card {
+  transition-property: transform, opacity !important;
+  transition-duration: 110ms !important;
+}
+
+/* ==========================================================================
+   🎵 MUSIC PLAYER OPAQUE DARK GRADIENT ISOLATION
+   Prevents global glass/liquid-glass/low-perf header & footer overrides from
+   making the Music Player shell, search header, or mini-player transparent.
+   ========================================================================== */
+html[data-perf="low"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-theme="glass"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-theme="liquid-glass"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-perf="low"][data-theme="glass"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-perf="low"][data-theme="liquid-glass"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-perf="low"][data-theme="default"] .ytm-opaque-dark header.ytm-header-bare,
+html[data-perf="low"][data-theme="dark"] .ytm-opaque-dark header.ytm-header-bare {
+  background-color: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* ==========================================================================
+   🔍 MUSIC PLAYER SEARCH INPUT CONTRAST & THEME ISOLATION FIX
+   Placed last with high specificity so glass / liquid-glass / low-perf generic
+   input rules never hide text or add double borders inside the pill search bar.
+   ========================================================================== */
+html input.ytm-search-input,
+html input.ytm-search-input:focus,
+html[data-theme] input.ytm-search-input,
+html[data-theme] input.ytm-search-input:focus,
+html[data-perf="low"][data-theme] input.ytm-search-input,
+html[data-perf="low"][data-theme] input.ytm-search-input:focus,
+html[data-theme="glass"] input.ytm-search-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-theme="glass"] input.ytm-search-input:focus,
+html[data-theme="liquid-glass"] input.ytm-search-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-theme="liquid-glass"] input.ytm-search-input:focus,
+html[data-perf="low"][data-theme="glass"] input.ytm-search-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html[data-perf="low"][data-theme="liquid-glass"] input.ytm-search-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]) {
+  background: transparent !important;
+  background-color: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  outline: none !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  color: var(--ytm-text) !important;
+  -webkit-text-fill-color: var(--ytm-text) !important;
+  caret-color: var(--ytm-accent) !important;
+  opacity: 1 !important;
+  font-size: 16px !important;
+  line-height: 1.35 !important;
+  -webkit-appearance: none !important;
+  appearance: none !important;
+}
+
+html input.ytm-search-input::placeholder,
+html[data-theme] input.ytm-search-input::placeholder,
+html[data-theme="glass"] input.ytm-search-input::placeholder,
+html[data-theme="liquid-glass"] input.ytm-search-input::placeholder {
+  color: var(--ytm-text-muted) !important;
+  -webkit-text-fill-color: var(--ytm-text-muted) !important;
+  opacity: 0.85 !important;
+}
+
+html input.ytm-search-input:-webkit-autofill,
+html input.ytm-search-input:-webkit-autofill:hover,
+html input.ytm-search-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--ytm-text) !important;
+  -webkit-box-shadow: 0 0 0 1000px var(--ytm-input-bg) inset !important;
+  transition: background-color 5000s ease-in-out 0s;
+}
+
+/* Hide redundant native WebKit search clear 'X' since we render our own theme-matched Clear button */
+input.ytm-search-input::-webkit-search-decoration,
+input.ytm-search-input::-webkit-search-cancel-button,
+input.ytm-search-input::-webkit-search-results-button,
+input.ytm-search-input::-webkit-search-results-decoration {
+  -webkit-appearance: none;
+  display: none;
+}
+
+/* ============================================================================
+   DESKTOP-ONLY MOUSE PHYSICS & 60FPS SYNCHRONIZED LYRICS ENGINE
+   ============================================================================ */
+@media (hover: hover) and (pointer: fine) {
+  .desktop-tilt-card {
+    transform-style: preserve-3d;
+    will-change: transform;
+    transition: transform 450ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .desktop-tilt-card[data-tilting="true"] {
+    transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .desktop-tilt-inner {
+    transform: translateZ(16px);
+  }
+
+  .desktop-magnetic-btn {
+    will-change: transform;
+    transition: transform 400ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .desktop-magnetic-btn[data-magnetic="true"] {
+    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .desktop-parallax-orb {
+    will-change: transform;
+    transition: transform 650ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .desktop-cursor-spotlight {
+    pointer-events: none;
+    transition: opacity 250ms ease-out;
+    will-change: opacity, transform;
+  }
+}
+
+/* 60fps Synchronized Lyrics Engine */
+.synced-lyric-line {
+  will-change: transform, opacity;
+  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1), opacity 380ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform: scale(0.95) translate3d(0, 0, 0);
+  opacity: 0.35;
+}
+.synced-lyric-line[data-active="true"] {
+  transform: scale(1.06) translate3d(0, 0, 0);
+  opacity: 1;
+  text-shadow: 0 2px 16px rgba(244, 63, 94, 0.35);
+}
+.synced-lyric-fill {
+  background: linear-gradient(
+    90deg,
+    #ffffff var(--line-progress, 0%),
+    rgba(255, 255, 255, 0.35) var(--line-progress, 0%)
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+@keyframes lyricsAmbientDrift {
+  0% {
+    transform: scale(1) rotate(0deg) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.15) rotate(25deg) translate3d(12px, -10px, 0);
+  }
+}
+.lyrics-ambient-blob {
+  will-change: transform;
+  animation: lyricsAmbientDrift 14s ease-in-out infinite alternate;
+}
+.lyrics-ambient-blob[data-paused="true"] {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .desktop-tilt-card,
+  .desktop-magnetic-btn,
+  .desktop-parallax-orb,
+  .synced-lyric-line,
+  .lyrics-ambient-blob {
+    transition: opacity 150ms ease-out !important;
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+/* ============================================================================
+   ADMIN PANEL STRICT MONOCHROME THEME (DARK = BLACK/WHITE, LIGHT = WHITE/BLACK)
+   ============================================================================ */
+#admin-panel-root[data-theme="dark"] {
+  background-color: #0a0a0c !important;
+  color: #ffffff !important;
+}
+#admin-panel-root[data-theme="dark"] aside,
+#admin-panel-root[data-theme="dark"] header {
+  background-color: #0e0e11 !important;
+  color: #ffffff !important;
+  border-color: #27272a !important;
+}
+#admin-panel-root *:not([data-alert-preview="true"]):not([data-alert-preview="true"] *) {
+  font-family: 'Google Sans', system-ui, sans-serif !important;
+  font-weight: 400 !important;
+}
+#admin-panel-root[data-theme="dark"] [class*="bg-gradient-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="bg-rose-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="bg-pink-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="bg-amber-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="bg-emerald-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="bg-sky-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="bg-purple-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="bg-indigo-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]) {
+  background-image: none !important;
+  background-color: #27272f !important;
+  color: #ffffff !important;
+  border-color: #3f3f46 !important;
+}
+#admin-panel-root[data-theme="dark"] [class*="text-rose-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="text-pink-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="text-amber-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="text-emerald-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="text-sky-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="text-purple-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="dark"] [class*="text-indigo-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]) {
+  color: #ffffff !important;
+}
+
+#admin-panel-root[data-theme="light"] {
+  background-color: #ffffff !important;
+  color: #09090b !important;
+}
+#admin-panel-root[data-theme="light"] aside,
+#admin-panel-root[data-theme="light"] header {
+  background-color: #ffffff !important;
+  color: #09090b !important;
+  border-color: #e4e4e7 !important;
+}
+#admin-panel-root[data-theme="light"] [class*="bg-gradient-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="bg-rose-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="bg-pink-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="bg-amber-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="bg-emerald-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="bg-sky-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="bg-purple-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="bg-indigo-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]) {
+  background-image: none !important;
+  background-color: #f1f5f9 !important;
+  color: #09090b !important;
+  border-color: #cbd5e1 !important;
+}
+#admin-panel-root[data-theme="light"] [class*="text-rose-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="text-pink-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="text-amber-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="text-emerald-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="text-sky-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="text-purple-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]),
+#admin-panel-root[data-theme="light"] [class*="text-indigo-"]:not([data-alert-preview="true"]):not([data-alert-preview="true"] *):not([data-status]) {
+  color: #09090b !important;
+}
+
+/* Clear Green / Red / Amber Status Indicators inside Monochrome Admin Panel */
+#admin-panel-root[data-theme="dark"] [data-status="green"] {
+  background-color: rgba(16, 185, 129, 0.18) !important;
+  color: #34d399 !important;
+  border-color: rgba(16, 185, 129, 0.45) !important;
+}
+#admin-panel-root[data-theme="dark"] [data-status="red"] {
+  background-color: rgba(239, 68, 68, 0.18) !important;
+  color: #f87171 !important;
+  border-color: rgba(239, 68, 68, 0.45) !important;
+}
+#admin-panel-root[data-theme="dark"] [data-status="amber"] {
+  background-color: rgba(245, 158, 11, 0.18) !important;
+  color: #fbbf24 !important;
+  border-color: rgba(245, 158, 11, 0.45) !important;
+}
+#admin-panel-root[data-theme="light"] [data-status="green"] {
+  background-color: #dcfce7 !important;
+  color: #15803d !important;
+  border-color: #86efac !important;
+}
+#admin-panel-root[data-theme="light"] [data-status="red"] {
+  background-color: #fee2e2 !important;
+  color: #b91c1c !important;
+  border-color: #fca5a5 !important;
+}
+#admin-panel-root[data-theme="light"] [data-status="amber"] {
+  background-color: #fef3c7 !important;
+  color: #b45309 !important;
+  border-color: #fcd34d !important;
+}
+
+
+
+
+
+
+

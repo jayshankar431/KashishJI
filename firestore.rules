@@ -1,0 +1,336 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model (Summary)
+// ===============================================================
+// - media/{mediaId}: gallery/secret/open-when/user-uploaded media items
+// - sections/{sectionId}: dynamic UI sections & Open When cards
+// - content/{docId}: poems, letters, home messages, countdown, games
+// - inbox/{itemId}: voice notes, photos, hugs sent by signed-in user (senderUid == auth.uid)
+// - activity/{eventId}: client telemetry events
+// - notifications/{notifId}: push/in-app notifications (client can only mark seen/clicked)
+// - overlays/{overlayId}: Android overlay popups (client can only mark dismissed/clicked/seenAt)
+// - settings/config (and other config docs): admin-only write, signed-in read
+// - settings/stats: bounded counter/stat updates by signed-in users, no config/privilege keys
+// - settings/device_status: admin read, bounded device/permission telemetry by signed-in users
+// - users/{userId}: admin approval gate (user cannot self-approve or change status/role)
+// - users/{userId}/notifications/{notifId}: user-scoped notifications (user can read/delete/mark read or seen; admin full control)
+// - userControls/{userId}: per-user remote controls (owner/admin read, admin-only write)
+// - admin_inbox/{eventId}: signed-in users can create bounded events, admin-only read/update/delete
+// - contacts/{contactId}: admin read/delete, bounded contact backup by signed-in users
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Single designated admin email with verified email token
+    function isAdmin() {
+      return request.auth != null &&
+        request.auth.token.email == 'jayshankar431@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isOptionalInt(data, field) {
+      return !(field in data) || data[field] is int;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Prevent non-admins from injecting admin config or privilege fields into settings/stats
+    function hasNoAdminConfigKeys(data) {
+      return !data.keys().hasAny([
+        'lockPassword',
+        'callNumber',
+        'maintenanceMode',
+        'maintenanceMessage',
+        'apkUrl',
+        'apkVersion',
+        'apkVersionCode',
+        'apkNotes',
+        'cloudinaryCloudName',
+        'cloudinaryUploadPreset',
+        'telegramBotToken',
+        'telegramChatId',
+        'adminEmail',
+        'approved',
+        'role',
+        'status',
+        'uid'
+      ]);
+    }
+
+    function isValidStatsData(data) {
+      return data.keys().size() <= 40 &&
+        hasNoAdminConfigKeys(data) &&
+        isOptionalInt(data, 'lastUpdatedAt') &&
+        isOptionalInt(data, 'lastOpenedAt') &&
+        isOptionalString(data, 'lastUpdatedIso', 64) &&
+        isOptionalString(data, 'lastOpenedIso', 64) &&
+        isOptionalString(data, 'lastActiveScreen', 64);
+    }
+
+    function isValidDeviceStatus(data) {
+      return data.keys().size() <= 22 &&
+        data.keys().hasOnly([
+          'overlay',
+          'overlaySupported',
+          'fullScreenIntent',
+          'notifications',
+          'callPhone',
+          'camera',
+          'microphone',
+          'contacts',
+          'batteryUnrestricted',
+          'autostartConfigured',
+          'backgroundServiceRunning',
+          'allRequiredGranted',
+          'deviceModel',
+          'rawDeviceModel',
+          'appVersion',
+          'appVersionCode',
+          'updatedAt',
+          'updatedIso',
+          'fcmToken',
+          'deviceId',
+          'uid'
+        ]) &&
+        (!('uid' in data) || (data.uid is string && data.uid == request.auth.uid)) &&
+        isOptionalBool(data, 'overlay') &&
+        isOptionalBool(data, 'overlaySupported') &&
+        isOptionalBool(data, 'fullScreenIntent') &&
+        isOptionalBool(data, 'notifications') &&
+        isOptionalBool(data, 'callPhone') &&
+        isOptionalBool(data, 'camera') &&
+        isOptionalBool(data, 'microphone') &&
+        isOptionalBool(data, 'contacts') &&
+        isOptionalBool(data, 'batteryUnrestricted') &&
+        isOptionalBool(data, 'autostartConfigured') &&
+        isOptionalBool(data, 'backgroundServiceRunning') &&
+        isOptionalBool(data, 'allRequiredGranted') &&
+        isOptionalString(data, 'deviceModel', 200) &&
+        isOptionalString(data, 'rawDeviceModel', 200) &&
+        isOptionalString(data, 'appVersion', 64) &&
+        isOptionalString(data, 'updatedIso', 64) &&
+        isOptionalString(data, 'deviceId', 128) &&
+        isOptionalString(data, 'fcmToken', 512) &&
+        isOptionalInt(data, 'appVersionCode') &&
+        isOptionalInt(data, 'updatedAt');
+    }
+
+    function isValidInboxCreate(data) {
+      return data.keys().size() <= 15 &&
+        data.senderUid is string &&
+        data.senderUid == request.auth.uid &&
+        data.type is string &&
+        data.type.size() > 0 &&
+        data.type.size() <= 40 &&
+        isOptionalString(data, 'caption', 2000) &&
+        isOptionalString(data, 'mediaUrl', 2048) &&
+        isOptionalString(data, 'storagePath', 512) &&
+        isOptionalString(data, 'senderEmail', 254) &&
+        isOptionalString(data, 'dateIso', 64) &&
+        isOptionalInt(data, 'createdAt') &&
+        (!('read' in data) || data.read == false);
+    }
+
+    function isValidContactWrite(data) {
+      return data.keys().size() <= 20 &&
+        (!('ownerUid' in data) || (data.ownerUid is string && data.ownerUid == request.auth.uid)) &&
+        isOptionalString(data, 'id', 200) &&
+        isOptionalString(data, 'contactId', 200) &&
+        isOptionalString(data, 'name', 200) &&
+        isOptionalString(data, 'phoneNumber', 64) &&
+        isOptionalString(data, 'cleanNumber', 64) &&
+        isOptionalString(data, 'deviceModel', 200) &&
+        isOptionalBool(data, 'starred') &&
+        (!('emails' in data) || (data.emails is list && data.emails.size() <= 20));
+    }
+
+    function isValidAdminInboxCreate(data) {
+      return data.keys().size() <= 20 &&
+        (!('uid' in data) || (data.uid is string && data.uid == request.auth.uid)) &&
+        (!('senderUid' in data) || (data.senderUid is string && data.senderUid == request.auth.uid));
+    }
+
+    function isValidUserNotificationUpdate(data) {
+      return isOptionalBool(data, 'read') &&
+        isOptionalBool(data, 'seen') &&
+        (!('seenAt' in data) || data.seenAt is int || data.seenAt is timestamp || (data.seenAt is string && data.seenAt.size() <= 64));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // 1. MEDIA COLLECTION (Gallery, Secret Photos, Open When, Home photo, Uploads from her)
+    match /media/{mediaId} {
+      allow read: if isSignedIn();
+      // App user can increment viewCount/likes or upload to her category; Admin has full control
+      allow create: if isAdmin() || (
+        isSignedIn() &&
+        request.resource.data.uploadedBy == 'her' &&
+        request.resource.data.keys().size() <= 20
+      );
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views', 'likes'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    // 2. SECTIONS COLLECTION (Open When cards & dynamic sections)
+    match /sections/{sectionId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // 3. CONTENT COLLECTION (Name meanings, poems, letters, home messages, countdown date, games)
+    match /content/{docId} {
+      allow read: if isSignedIn();
+      allow write: if isAdmin();
+    }
+
+    // 4. INBOX COLLECTION (Voice notes, photos, hugs from her)
+    match /inbox/{itemId} {
+      allow read: if isAdmin() || (isSignedIn() && resource.data.senderUid == request.auth.uid);
+      allow create: if isAdmin() || (isSignedIn() && isValidInboxCreate(request.resource.data));
+      allow update, delete: if isAdmin();
+    }
+
+    // 5. ACTIVITY COLLECTION (App opened, section visited, photo/video viewed, game played, hug, call)
+    match /activity/{eventId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() || (
+        isSignedIn() &&
+        request.resource.data.keys().size() <= 20
+      );
+      allow update, delete: if isAdmin();
+    }
+
+    // 6. NOTIFICATIONS COLLECTION (Push & real-time in-app + Android background service notifications)
+    match /notifications/{notifId} {
+      allow read: if isSignedIn();
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['seen', 'seenAt', 'clickedAction', 'clickedLabel'])
+      );
+      allow create, delete: if isAdmin();
+    }
+
+    // 7. OVERLAYS COLLECTION (Truecaller-style SYSTEM_ALERT_WINDOW + WakeLock popups over other apps)
+    match /overlays/{overlayId} {
+      allow read: if isSignedIn();
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dismissed', 'clickedAction', 'clickedLabel', 'seenAt'])
+      );
+      allow create, delete: if isAdmin();
+    }
+
+    // 8. SETTINGS COLLECTION (Feature toggles, lock password, call number, maintenance, music, stats, device_status)
+    match /settings/stats {
+      allow read: if isSignedIn();
+      allow create: if isAdmin() || (
+        isSignedIn() &&
+        request.resource.data.keys().size() <= 6 &&
+        isValidStatsData(request.resource.data)
+      );
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        request.resource.data.diff(resource.data).affectedKeys().size() <= 6 &&
+        isValidStatsData(request.resource.data)
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /settings/device_status {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin() || (
+        isSignedIn() &&
+        isValidDeviceStatus(request.resource.data)
+      );
+      allow delete: if isAdmin();
+    }
+
+    match /settings/{docId} {
+      allow read: if isSignedIn() && docId != 'device_status';
+      allow create, update, delete: if isAdmin();
+    }
+
+    // 9. USERS COLLECTION (Admin Approval Gate)
+    match /users/{userId} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
+      allow create: if isAdmin() || (
+        isSignedIn() &&
+        request.auth.uid == userId &&
+        request.resource.data.get('approved', false) == false
+      );
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        request.auth.uid == userId &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['approved', 'status', 'role'])
+      );
+      allow delete: if isAdmin();
+    }
+
+    // 10. CONTACTS COLLECTION (Private Phone Contacts Cloud Vault & Storage)
+    match /contacts/{contactId} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() || (
+        isSignedIn() &&
+        isValidContactWrite(request.resource.data)
+      );
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        resource.data.get('ownerUid', request.auth.uid) == request.auth.uid &&
+        isValidContactWrite(request.resource.data)
+      );
+      allow delete: if isAdmin();
+    }
+
+    // 11. USER NOTIFICATIONS SUBCOLLECTION (Per-user notifications)
+    match /users/{userId}/notifications/{notifId} {
+      allow read, delete: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
+      allow create: if isAdmin();
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        request.auth.uid == userId &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read', 'seen', 'seenAt']) &&
+        isValidUserNotificationUpdate(request.resource.data)
+      );
+    }
+
+    // 12. USER CONTROLS COLLECTION (Per-user remote controls)
+    match /userControls/{userId} {
+      allow read: if isAdmin() || (isSignedIn() && request.auth.uid == userId);
+      allow write: if isAdmin();
+    }
+
+    // 13. ADMIN INBOX COLLECTION (Client-submitted events for admin)
+    match /admin_inbox/{eventId} {
+      allow read, update, delete: if isAdmin();
+      allow create: if isAdmin() || (
+        isSignedIn() &&
+        isValidAdminInboxCreate(request.resource.data)
+      );
+    }
+  }
+}
