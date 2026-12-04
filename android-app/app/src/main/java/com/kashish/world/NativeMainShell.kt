@@ -82,33 +82,6 @@ private const val NAVBAR_LOGO_URL =
     "https://res.cloudinary.com/dsfcu9y1h/image/upload/f_auto,q_auto,w_128/v1790940725/Golden_Gaze_in_a_Neon_Circle_hztvx3.png"
 private val SUB_ROOM_TABS = setOf("gallery", "games", "secret-letter", "name-game", "theme", "settings")
 
-private object RemoteMusicSessionTracker {
-    private const val PREFS_NAME = "kashish_remote_music_session"
-    private const val KEY_LAST_SESSION = "last_handled_session_key"
-
-    @Volatile
-    private var inMemoryLastSession: String? = null
-
-    fun getLastHandled(context: android.content.Context): String {
-        inMemoryLastSession?.let { return it }
-        val saved = context.applicationContext
-            .getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
-            .getString(KEY_LAST_SESSION, "")
-            .orEmpty()
-        inMemoryLastSession = saved
-        return saved
-    }
-
-    fun markHandled(context: android.content.Context, sessionKey: String) {
-        inMemoryLastSession = sessionKey
-        context.applicationContext
-            .getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
-            .edit()
-            .putString(KEY_LAST_SESSION, sessionKey)
-            .apply()
-    }
-}
-
 @Composable
 fun NativeMainShell(
     activeTab: String,
@@ -140,6 +113,7 @@ fun NativeMainShell(
     var showLibrarySheet by remember { mutableStateOf(false) }
     var showSendPicSheet by remember { mutableStateOf(false) }
     var showRecordVoiceSheet by remember { mutableStateOf(false) }
+    var lastHandledMusicSession by remember { mutableStateOf("") }
 
     // Ensure initial admin status matches stored credentials
     LaunchedEffect(context) {
@@ -153,29 +127,24 @@ fun NativeMainShell(
         }
     }
 
-    // Sync Admin Panel remote background music push (`settings/config`: musicEnabled, musicUrl, musicVolume, musicSessionId).
-    // Persisted via RemoteMusicSessionTracker so reopening the app after Recent Apps dismissal NEVER replays
-    // an already-handled musicSessionId or stops an actively playing user song!
+    // Sync Admin Panel remote background music push (`settings/config`: musicEnabled, musicUrl, musicVolume, musicSessionId)
     LaunchedEffect(site.musicSessionId, site.musicEnabled, site.musicUrl, site.musicVolume) {
         val url = site.musicUrl.trim()
-        val sessionId = site.musicSessionId.trim()
-        val sessionKey = "$sessionId|${site.musicEnabled}|$url"
+        val sessionKey = "${site.musicSessionId}|${site.musicEnabled}|$url"
         if (site.musicVolume in 0.0..1.0) {
             NativeMusicPlayerEngine.setVolume(site.musicVolume.toFloat())
         }
-        val lastHandled = RemoteMusicSessionTracker.getLastHandled(context)
-        if (sessionId.isNotBlank() && sessionKey != lastHandled) {
-            RemoteMusicSessionTracker.markHandled(context, sessionKey)
+        if (site.musicSessionId.isNotBlank() && sessionKey != lastHandledMusicSession) {
+            lastHandledMusicSession = sessionKey
             if (site.musicEnabled && url.isNotBlank()) {
                 NativeMusicPlayerEngine.playTrack(
                     context = context,
                     videoId = url,
                     title = "Background Music ✨",
                     artist = "Kashish World",
-                    thumbnail = site.lockPhotoUrl,
-                    isRemoteAdmin = true
+                    thumbnail = site.lockPhotoUrl
                 )
-            } else if (!site.musicEnabled && NativeMusicPlayerEngine.isRemoteAdminSession()) {
+            } else if (!site.musicEnabled) {
                 NativeMusicPlayerEngine.stopAndClear(context)
             }
         }
@@ -393,14 +362,10 @@ fun NativeMainShell(
                     AnimatedContent(
                         targetState = activeTab,
                         transitionSpec = {
-                            if (reducedMotion) {
-                                fadeIn(tween(1)) togetherWith fadeOut(tween(1))
-                            } else {
-                                (fadeIn(tween(175)) + scaleIn(
-                                    initialScale = 0.968f,
-                                    animationSpec = KashishMotion.RubberTabSpring
-                                )) togetherWith fadeOut(tween(115))
-                            }
+                            (fadeIn(tween(170)) + scaleIn(
+                                initialScale = 0.972f,
+                                animationSpec = KashishMotion.LivingFlowTabSpring
+                            )) togetherWith fadeOut(tween(115))
                         },
                         label = "native_tab_liquid"
                     ) { tab ->
@@ -771,32 +736,21 @@ private fun BottomNavPillButton(
     onClick: () -> Unit
 ) {
     val t = LocalKashishTheme.current
-    val reducedMotion = LocalReducedMotion.current
     val pillBg by animateColorAsState(
         targetValue = if (selected) t.ytmAccentSoft else Color.Transparent,
-        animationSpec = if (reducedMotion) tween(1) else tween(durationMillis = 160),
+        animationSpec = tween(durationMillis = 140),
         label = "nav_pill_bg"
     )
     val iconScale by animateFloatAsState(
-        targetValue = if (selected) 1.12f else 1.0f,
-        animationSpec = if (reducedMotion) tween(1) else KashishMotion.RubberPressSpring,
+        targetValue = if (selected) 1.10f else 1.0f,
+        animationSpec = KashishMotion.LivingFlowTouchSpring,
         label = "nav_icon_scale"
-    )
-    val pillStretchX by animateFloatAsState(
-        targetValue = if (selected) 1.04f else 0.98f,
-        animationSpec = if (reducedMotion) tween(1) else KashishMotion.RubberCardSpring,
-        label = "nav_pill_stretch"
     )
     Box(
         modifier = Modifier
             .width(72.dp)
             .height(42.dp)
-            .graphicsLayer {
-                if (!reducedMotion) {
-                    scaleX = pillStretchX
-                }
-            }
-            .kashishTouchClickable(pressedScale = 0.93f, onClick = onClick)
+            .kashishTouchClickable(pressedScale = 0.94f, onClick = onClick)
             .clip(RoundedCornerShape(999.dp))
             .background(pillBg),
         contentAlignment = Alignment.Center

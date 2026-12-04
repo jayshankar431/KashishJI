@@ -137,19 +137,11 @@ class KashishMediaSessionService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
-        val keepAlive = player != null && (
-            player.isPlaying ||
-                player.playWhenReady ||
-                player.playbackState == Player.STATE_BUFFERING ||
-                NativeMusicPlayerEngine.hasActivePlaybackSession()
-            )
-        if (!keepAlive) {
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0 || player.playbackState == Player.STATE_ENDED) {
+            // Stop cleanly if the user swiped the app away while paused/idle
             stopSelf()
-            super.onTaskRemoved(rootIntent)
         }
-        // When keepAlive is true, intentionally do NOT call super.onTaskRemoved(rootIntent)
-        // or stopSelf(), keeping the foreground media playback service completely independent
-        // of Activity / Recent Apps task removal.
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {

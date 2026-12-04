@@ -381,9 +381,6 @@ fun NativeHomeScreen(
                             }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                    KashishDeveloperCredit()
                 }
             }
         }
@@ -448,19 +445,14 @@ fun NativeHomeScreen(
                     .background(Color(0xF5050409))
                     .clickable { showHeroLightbox = false }
             ) {
-                KashishRubberDialogSurface(
-                    modifier = Modifier.fillMaxSize(),
-                    slideUpPx = 28f
-                ) {
-                    AsyncImage(
-                        model = resolvedHeroImage,
-                        contentDescription = "${site.name} Photo",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp)
-                    )
-                }
+                AsyncImage(
+                    model = resolvedHeroImage,
+                    contentDescription = "${site.name} Photo",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(16.dp)
+                )
                 IconButton(
                     onClick = { showHeroLightbox = false },
                     modifier = Modifier

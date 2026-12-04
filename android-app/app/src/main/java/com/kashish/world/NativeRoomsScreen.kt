@@ -228,12 +228,6 @@ fun NativeRoomsScreen(
             }
         }
 
-        item(key = "rooms_developer_credit") {
-            KashishDeveloperCredit(
-                modifier = Modifier.padding(vertical = 2.dp)
-            )
-        }
-
         val topSlots = site.dynamicSlots["rooms_top"].orEmpty()
         if (topSlots.isNotEmpty()) {
             item(key = "rooms_top_slots") {
