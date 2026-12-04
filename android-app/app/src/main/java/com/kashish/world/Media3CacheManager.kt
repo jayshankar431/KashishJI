@@ -90,7 +90,7 @@ object Media3CacheManager {
     private fun resolveCacheDir(context: Context): File {
         val appCtx = context.applicationContext
         val baseDir = try {
-            appCtx.noBackupFilesDir ?: appCtx.filesDir ?: appCtx.cacheDir
+            appCtx.noBackupFilesDir
         } catch (_: Exception) {
             appCtx.filesDir ?: appCtx.cacheDir
         }
