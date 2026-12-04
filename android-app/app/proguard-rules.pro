@@ -16,12 +16,29 @@
 -keep class com.kashish.world.BootCompletedReceiver { *; }
 -keep class com.kashish.world.NotificationActionReceiver { *; }
 
-# Keep Room entities/DAOs and Media3/ExoPlayer
+# Keep Room entities, DAOs, and database
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao class * { *; }
 -keepclassmembers class * {
     @androidx.room.* <methods>;
 }
--dontwarn androidx.media3.**
--dontwarn com.google.firebase.**
--dontwarn org.codehaus.mojo.annotations.**
+
+# Keep Firebase classes (Auth, Firestore, FCM, Messaging) used via reflection
+-keep class com.google.firebase.** { *; }
+-keep class com.google.android.gms.** { *; }
+
+# Keep Coil, Media3/ExoPlayer, and Compose runtime classes
+-keep class coil.** { *; }
+-keep class androidx.media3.** { *; }
+-keep class androidx.compose.** { *; }
+-keep class androidx.lifecycle.** { *; }
+
+# Keep Kotlin coroutines and serialization
+-keep class kotlinx.coroutines.** { *; }
+-keep class kotlinx.serialization.** { *; }
+
+# Prevent optimization/obfuscation of release build even if minifyEnabled=false
+-dontobfuscate
+-dontoptimize
+-dontshrink
