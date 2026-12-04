@@ -97,9 +97,7 @@ jobs:
 
       - name: Build Signed Release APK (Kashishhh User)
         env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
         run: |
           set -euo pipefail
           COMMIT_COUNT=$(git rev-list --count HEAD)
@@ -130,7 +128,6 @@ jobs:
           fi
 
           cp "$USER_RELEASE_APK" "$USER_APK_FILE"
-          cp "$USER_RELEASE_APK" "Kashishhh.apk"
 
           echo "USER_APK_FILE=$USER_APK_FILE" >> $GITHUB_ENV
           echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_ENV
@@ -153,7 +150,7 @@ jobs:
           RELEASE_TITLE="Kashishhh User APK v${VERSION_NAME} (versionCode: ${VERSION_CODE})"
           RELEASE_NOTES="Automatic 100% Pure-Native Android build **v${VERSION_NAME}** (versionCode: ${VERSION_CODE}) from commit ${{ github.sha }}.
 
-          💖 **Kashishhh User APK (0% WebView):** Download **${USER_APK_FILE}** (or **Kashishhh.apk**)"
+          💖 **Kashishhh User APK (0% WebView):** Download **${USER_APK_FILE}**"
 
           # Delete any previous 'latest-apk' release so old APKs are completely removed
           gh release delete "$TAG_NAME" --yes --cleanup-tag >/dev/null 2>&1 || true
@@ -163,7 +160,7 @@ jobs:
           git tag -f "$TAG_NAME" "${{ github.sha }}"
           git push origin "$TAG_NAME" --force
 
-          gh release create "$TAG_NAME" "$USER_APK_FILE" "Kashishhh.apk" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest
+          gh release create "$TAG_NAME" "$USER_APK_FILE" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest
 
           echo "### 📱 Pure-Native Android APK — v${VERSION_NAME} (versionCode: ${VERSION_CODE})" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY

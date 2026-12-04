@@ -13,3 +13,6 @@ coverage/
 app/build/
 local.properties
 *.apk
+*.jks
+keystore/
+kashish-signing-key.pem

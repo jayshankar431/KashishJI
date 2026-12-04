@@ -1,4 +1,5 @@
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.FileOutputStream
 import java.security.KeyFactory
 import java.security.KeyStore
@@ -16,12 +17,40 @@ if (file("google-services.json").exists() && file("google-services.json").length
     apply(plugin = "com.google.gms.google-services")
 }
 
-// Existing production PKCS12 keystore (`keystore/release.keystore`) is preserved as-is so every
-// GitHub Actions and local release build uses the exact same certificate (preventing INSTALL_FAILED_UPDATE_INCOMPATIBLE).
-// Supports environment/Gradle property overrides without hardcoding secrets in CI workflows.
+/**
+ * Keystore resolution priority (highest first):
+ * 1. SIGNING_KEY secret (base64-encoded .jks) - decoded to temp file, used for CI
+ * 2. ANDROID_KEYSTORE_PATH env / androidKeystorePath property - explicit file path
+ * 3. Local keystore/release.keystore - committed fallback for local builds
+ * 4. Reconstruct from PEM files - legacy fallback if keystore absent
+ *
+ * This ensures CI always uses the permanent keystore from SIGNING_KEY secret,
+ * while local builds work without any secrets set.
+ */
+val signingKeyBase64 = System.getenv("SIGNING_KEY")?.takeIf { it.isNotBlank() }
+val keystoreFromSecret: File? = if (signingKeyBase64 != null) {
+    // Decode base64 JKS to a temp file in build directory (never committed)
+    val tmpDir = file("$buildDir/tmpSigning").apply { mkdirs() }
+    val ksFile = file(tmpDir, "signing.jks")
+    try {
+        val decoded = Base64.getDecoder().decode(signingKeyBase64)
+        FileOutputStream(ksFile).use { it.write(decoded) }
+        ksFile
+    } catch (e: Exception) {
+        println("WARNING: Failed to decode SIGNING_KEY secret: ${e.message}")
+        null
+    }
+} else null
+
 val keystorePathOverride = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
     ?: project.findProperty("androidKeystorePath")?.toString()?.takeIf { it.isNotBlank() }
-val fixedKeystoreFile = if (keystorePathOverride != null) file(keystorePathOverride) else file("keystore/release.keystore")
+
+val fixedKeystoreFile = when {
+    keystoreFromSecret != null -> keystoreFromSecret
+    keystorePathOverride != null -> file(keystorePathOverride)
+    else -> file("keystore/release.keystore")
+}
+
 val keyPemFile = file("kashish-signing-key.pem")
 val certPemFile = file("kashish-signing-cert.pem")
 val resolvedStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
@@ -34,7 +63,7 @@ val resolvedKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isN
     ?: project.findProperty("androidKeyPassword")?.toString()?.takeIf { it.isNotBlank() }
     ?: resolvedStorePassword
 
-// Never overwrite an existing production keystore; only reconstruct from PEM if keystore is absent.
+// Never overwrite an existing production keystore; only reconstruct from PEM if keystore absent.
 if (!fixedKeystoreFile.exists() && keyPemFile.exists() && certPemFile.exists()) {
     fixedKeystoreFile.parentFile?.mkdirs()
     val keyBase64 = keyPemFile.readText()
