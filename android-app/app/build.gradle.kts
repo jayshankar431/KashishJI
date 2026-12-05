@@ -31,7 +31,7 @@ val existingOverrideKeystore: File? = keystorePathOverride
     ?.let { file(it) }
     ?.takeIf { it.exists() && it.length() > 32L }
 
-val rawSigningKeyEnv = listOf("SIGNING_KEY", "ANDROID_KEYSTORE_BASE64", "KEYSTORE_BASE64", "RELEASE_KEYSTORE_BASE64")
+val rawSigningKeyEnv = listOf("SIGNING_KEY", "ANDROID_KEYSTORE_BASE64", "KEYSTORE_BASE64", "RELEASE_KEYSTORE_BASE64", "RELEASE_KEYSTORE", "ANDROID_SIGNING_KEY")
     .firstNotNullOfOrNull { System.getenv(it)?.trim()?.takeIf { v -> v.isNotBlank() } }
     ?.removeSurrounding("\"")
     ?.removeSurrounding("'")
@@ -45,7 +45,14 @@ val keystoreFromSecret: File? = if (existingOverrideKeystore == null && rawSigni
         val tmpDir = layout.buildDirectory.dir("tmpSigning").get().asFile.apply { mkdirs() }
         val ksFile = File(tmpDir, "signing.jks")
         try {
-            val decoded = Base64.getMimeDecoder().decode(rawSigningKeyEnv)
+            val cleanedB64 = rawSigningKeyEnv
+                .replace(Regex("^data:[^;]+;base64,", RegexOption.IGNORE_CASE), "")
+                .replace("\\r", "")
+                .replace("\\n", "")
+                .replace(Regex("\\s+"), "")
+                .replace('-', '+')
+                .replace('_', '/')
+            val decoded = Base64.getMimeDecoder().decode(cleanedB64)
             val decodedText = String(decoded, Charsets.UTF_8)
             if (decodedText.contains("-----BEGIN") && decodedText.contains("PRIVATE KEY-----")) {
                 null
@@ -71,13 +78,16 @@ val fixedKeystoreFile = when {
 
 val keyPemFile = file("kashish-signing-key.pem")
 val certPemFile = file("kashish-signing-cert.pem")
-val resolvedStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val resolvedStorePassword = listOf("ANDROID_KEYSTORE_PASSWORD", "KEYSTORE_PASSWORD", "STORE_PASSWORD", "SIGNING_STORE_PASSWORD", "RELEASE_STORE_PASSWORD")
+    .firstNotNullOfOrNull { System.getenv(it)?.takeIf { v -> v.isNotBlank() } }
     ?: project.findProperty("androidKeystorePassword")?.toString()?.takeIf { it.isNotBlank() }
     ?: "kashish123456"
-val resolvedKeyAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val resolvedKeyAlias = listOf("ANDROID_KEY_ALIAS", "KEY_ALIAS", "SIGNING_KEY_ALIAS", "RELEASE_KEY_ALIAS")
+    .firstNotNullOfOrNull { System.getenv(it)?.takeIf { v -> v.isNotBlank() } }
     ?: project.findProperty("androidKeyAlias")?.toString()?.takeIf { it.isNotBlank() }
     ?: "kashish_key"
-val resolvedKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val resolvedKeyPassword = listOf("ANDROID_KEY_PASSWORD", "KEY_PASSWORD", "SIGNING_KEY_PASSWORD", "RELEASE_KEY_PASSWORD")
+    .firstNotNullOfOrNull { System.getenv(it)?.takeIf { v -> v.isNotBlank() } }
     ?: project.findProperty("androidKeyPassword")?.toString()?.takeIf { it.isNotBlank() }
     ?: resolvedStorePassword
 

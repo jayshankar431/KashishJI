@@ -684,7 +684,7 @@ class FirestoreOverlayBackgroundService : Service() {
                     val authToken = PermissionReporter.getFreshAuthTokenSync(appCtx, forceRefresh = retriedAfterRefresh)
                     if (authToken.isBlank()) return
                     val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents:runQuery"
-                    conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    val activeConn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         connectTimeout = 7000
                         readTimeout = 7000
@@ -692,6 +692,7 @@ class FirestoreOverlayBackgroundService : Service() {
                         setRequestProperty("Content-Type", "application/json")
                         setRequestProperty("Authorization", "Bearer $authToken")
                     }
+                    conn = activeConn
                     val queryJson = JSONObject().apply {
                         put("structuredQuery", JSONObject().apply {
                             put("from", JSONArray().put(JSONObject().put("collectionId", collectionName)))
@@ -708,19 +709,19 @@ class FirestoreOverlayBackgroundService : Service() {
                             put("limit", 3)
                         })
                     }
-                    OutputStreamWriter(conn.outputStream).use { writer ->
+                    OutputStreamWriter(activeConn.outputStream).use { writer ->
                         writer.write(queryJson.toString())
                         writer.flush()
                     }
-                    val code = conn.responseCode
+                    val code = activeConn.responseCode
                     if ((code == 401 || code == 403) && !retriedAfterRefresh) {
-                        conn.disconnect()
+                        activeConn.disconnect()
                         conn = null
                         checkScheduledForWindow(appCtx, collectionName, retriedAfterRefresh = true)
                         return
                     }
                     if (code in 200..299) {
-                        val responseStr = conn.inputStream.bufferedReader().use { it.readText() }
+                        val responseStr = activeConn.inputStream.bufferedReader().use { it.readText() }
                         val arr = JSONArray(responseStr)
                         for (i in 0 until arr.length()) {
                             val item = arr.optJSONObject(i)?.optJSONObject("document") ?: continue
@@ -873,20 +874,21 @@ class FirestoreOverlayBackgroundService : Service() {
             val scheduler = Executors.newSingleThreadScheduledExecutor()
             foregroundWatcher = scheduler
             scheduler.scheduleWithFixedDelay(
-                {
+                Runnable {
                     try {
                         // Spark-tier discipline: 0 reads while app is backgrounded or screen is off (FCM handles wakeup)
-                        if (NativeMusicPlayerEngine.isAppInBackground) return@scheduleWithFixedDelay
-                        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                        val screenOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
-                            pm?.isInteractive == true
-                        } else {
-                            @Suppress("DEPRECATION")
-                            pm?.isScreenOn == true
+                        if (!NativeMusicPlayerEngine.isAppInBackground) {
+                            val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                            val screenOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
+                                pm?.isInteractive == true
+                            } else {
+                                @Suppress("DEPRECATION")
+                                pm?.isScreenOn == true
+                            }
+                            if (screenOn && PermissionReporter.hasValidOrRefreshableSession(appCtx)) {
+                                triggerInitialLaunchCheck(appCtx)
+                            }
                         }
-                        if (!screenOn) return@scheduleWithFixedDelay
-                        if (!PermissionReporter.hasValidOrRefreshableSession(appCtx)) return@scheduleWithFixedDelay
-                        triggerInitialLaunchCheck(appCtx)
                     } catch (e: Exception) {
                         Log.w(TAG, "Foreground watcher tick note: ${e.message}")
                     }

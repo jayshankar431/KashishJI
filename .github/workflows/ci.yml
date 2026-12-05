@@ -33,6 +33,9 @@ jobs:
   android:
     name: Build Pure-Native User APK
     runs-on: ubuntu-latest
+    concurrency:
+      group: android-apk-${{ github.ref }}
+      cancel-in-progress: true
     permissions:
       contents: write
     steps:
@@ -101,15 +104,35 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE }}
+          ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
           SIGNING_KEY_PEM: ${{ secrets.SIGNING_KEY_PEM }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           export KEYSTORE_DEST="$GITHUB_WORKSPACE/android-app/app/keystore/release.keystore"
           export KEY_PEM_DEST="$GITHUB_WORKSPACE/android-app/app/kashish-signing-key.pem"
+          CERT_PEM="$GITHUB_WORKSPACE/android-app/app/kashish-signing-cert.pem"
           mkdir -p "$(dirname "$KEYSTORE_DEST")"
 
-          STORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-kashish123456}"
+          STORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-${KEYSTORE_PASSWORD:-${STORE_PASSWORD:-${SIGNING_STORE_PASSWORD:-${RELEASE_STORE_PASSWORD:-kashish123456}}}}}"
+          KEY_ALIAS_VAL="${ANDROID_KEY_ALIAS:-${KEY_ALIAS:-${SIGNING_KEY_ALIAS:-${RELEASE_KEY_ALIAS:-kashish_key}}}}"
+          KEY_PASS_VAL="${ANDROID_KEY_PASSWORD:-${KEY_PASSWORD:-${SIGNING_KEY_PASSWORD:-${RELEASE_KEY_PASSWORD:-$STORE_PASS}}}}"
+
+          echo "::add-mask::$STORE_PASS"
+          echo "::add-mask::$KEY_PASS_VAL"
 
           SIGNING_MODE=$(node -e '
             const fs = require("fs");
@@ -122,12 +145,22 @@ jobs:
               }
               return v;
             };
+            const normalizeB64 = (s) =>
+              s
+                .replace(/^data:[^;]+;base64,/i, "")
+                .replace(/\\r/g, "")
+                .replace(/\\n/g, "")
+                .replace(/\s+/g, "")
+                .replace(/-/g, "+")
+                .replace(/_/g, "/");
 
             const rawKeystore = stripQuotes(
               process.env.SIGNING_KEY ||
               process.env.ANDROID_KEYSTORE_BASE64 ||
               process.env.KEYSTORE_BASE64 ||
               process.env.RELEASE_KEYSTORE_BASE64 ||
+              process.env.RELEASE_KEYSTORE ||
+              process.env.ANDROID_SIGNING_KEY ||
               ""
             );
             const rawPem = stripQuotes(process.env.SIGNING_KEY_PEM || "");
@@ -139,7 +172,7 @@ jobs:
                 console.log("secret-pem");
                 process.exit(0);
               }
-              const cleanedB64 = rawKeystore.replace(/\s+/g, "");
+              const cleanedB64 = normalizeB64(rawKeystore);
               const buf = Buffer.from(cleanedB64, "base64");
               const asUtf8 = buf.toString("utf8");
               if (asUtf8.includes("-----BEGIN") && asUtf8.includes("PRIVATE KEY-----")) {
@@ -157,7 +190,7 @@ jobs:
             if (rawPem) {
               let pemText = rawPem.replace(/\\n/g, "\n");
               if (!pemText.includes("-----BEGIN")) {
-                const decoded = Buffer.from(rawPem.replace(/\s+/g, ""), "base64").toString("utf8");
+                const decoded = Buffer.from(normalizeB64(rawPem), "base64").toString("utf8");
                 if (decoded.includes("-----BEGIN")) pemText = decoded;
               }
               if (pemText.includes("-----BEGIN")) {
@@ -175,27 +208,53 @@ jobs:
             console.log("missing");
           ')
 
-          if [ "$SIGNING_MODE" = "secret-jks" ] || [ "$SIGNING_MODE" = "local" ]; then
-            chmod 600 "$KEYSTORE_DEST"
-            if ! keytool -list -keystore "$KEYSTORE_DEST" -storepass "$STORE_PASS" >/dev/null 2>&1; then
-              echo "::error::Decoded release.keystore failed keytool validation. Check that SIGNING_KEY is valid Base64 of your keystore and ANDROID_KEYSTORE_PASSWORD matches."
+          if [ "$SIGNING_MODE" = "secret-pem" ]; then
+            chmod 600 "$KEY_PEM_DEST"
+            if [ ! -f "$CERT_PEM" ]; then
+              echo "::error::Missing $CERT_PEM required to reconstruct release.keystore from PEM signing key."
               exit 1
             fi
-            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_DEST" >> "$GITHUB_ENV"
-            echo "Verified and prepared release.keystore at $KEYSTORE_DEST ($SIGNING_MODE)"
-          elif [ "$SIGNING_MODE" = "secret-pem" ]; then
-            chmod 600 "$KEY_PEM_DEST"
-            echo "Prepared PEM signing key from secret; Gradle will reconstruct $KEYSTORE_DEST"
+            openssl pkcs12 -export \
+              -in "$CERT_PEM" \
+              -inkey "$KEY_PEM_DEST" \
+              -out "$KEYSTORE_DEST" \
+              -name "$KEY_ALIAS_VAL" \
+              -passout "pass:$STORE_PASS"
+            chmod 600 "$KEYSTORE_DEST"
+            SIGNING_MODE="secret-pem-pkcs12"
+          fi
+
+          if [ "$SIGNING_MODE" = "secret-jks" ] || [ "$SIGNING_MODE" = "secret-pem-pkcs12" ] || [ "$SIGNING_MODE" = "local" ]; then
+            chmod 600 "$KEYSTORE_DEST"
+            KEYTOOL_OUT=""
+            if ! KEYTOOL_OUT=$(keytool -list -keystore "$KEYSTORE_DEST" -storepass "$STORE_PASS" 2>&1); then
+              echo "$KEYTOOL_OUT"
+              echo "::error::Decoded release.keystore failed keytool validation (size: $(wc -c < "$KEYSTORE_DEST") bytes). Check that SIGNING_KEY is valid Base64 of your keystore and ANDROID_KEYSTORE_PASSWORD matches."
+              exit 1
+            fi
+
+            # Auto-detect the keystore alias if the configured/default alias is not present
+            if ! keytool -list -keystore "$KEYSTORE_DEST" -storepass "$STORE_PASS" -alias "$KEY_ALIAS_VAL" >/dev/null 2>&1; then
+              DETECTED_ALIAS=$(printf '%s\n' "$KEYTOOL_OUT" | awk -F',' '/PrivateKeyEntry/{gsub(/^[ \t]+|[ \t]+$/, "", $1); print $1; exit}')
+              if [ -n "$DETECTED_ALIAS" ]; then
+                echo "Auto-detected keystore alias: $DETECTED_ALIAS"
+                KEY_ALIAS_VAL="$DETECTED_ALIAS"
+              fi
+            fi
+
+            {
+              echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_DEST"
+              echo "ANDROID_KEYSTORE_PASSWORD=$STORE_PASS"
+              echo "ANDROID_KEY_ALIAS=$KEY_ALIAS_VAL"
+              echo "ANDROID_KEY_PASSWORD=$KEY_PASS_VAL"
+            } >> "$GITHUB_ENV"
+            echo "Verified and prepared release.keystore at $KEYSTORE_DEST ($SIGNING_MODE, alias: $KEY_ALIAS_VAL)"
           else
             echo "::error::Missing Base64 release signing secret. Refusing to generate a random keystore because a mismatched certificate causes package conflicts on update. Add your Base64-encoded release.keystore as the SIGNING_KEY secret in GitHub Repo -> Settings -> Secrets and variables -> Actions."
             exit 1
           fi
 
       - name: Build Signed Release APK (Kashishhh User)
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           COMMIT_COUNT=$(git rev-list --count HEAD)
@@ -213,9 +272,13 @@ jobs:
           fi
 
           # Permanent Zero-Conflict Rule: ALWAYS verify APK signature matches the production certificate SHA-256
-          APKSIGNER=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_DIR/build-tools" ] && [ -d "/usr/local/lib/android/sdk/build-tools" ]; then
+            SDK_DIR="/usr/local/lib/android/sdk"
+          fi
+          APKSIGNER=$(find "$SDK_DIR/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner not found in Android SDK build-tools; cannot verify zero-conflict signing certificate."
+            echo "::error::apksigner not found in Android SDK build-tools ($SDK_DIR); cannot verify zero-conflict signing certificate."
             exit 1
           fi
           VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$USER_RELEASE_APK")
@@ -257,26 +320,44 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          set -euo pipefail
           TAG_NAME="latest-apk"
           RELEASE_TITLE="Kashishhh User APK v${VERSION_NAME} (versionCode: ${VERSION_CODE})"
           RELEASE_NOTES="Automatic 100% Pure-Native Android build **v${VERSION_NAME}** (versionCode: ${VERSION_CODE}) from commit ${{ github.sha }}.
 
           💖 **Kashishhh User APK (0% WebView):** Download **${USER_APK_FILE}**"
 
-          # Delete any previous 'latest-apk' release so old APKs are completely removed
-          gh release delete "$TAG_NAME" --yes --cleanup-tag >/dev/null 2>&1 || true
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            # Remove previous APK assets in-place so the release never hits delete+recreate 422 races
+            OLD_ASSETS=$(gh release view "$TAG_NAME" --json assets --jq '.assets[].name' || true)
+            if [ -n "$OLD_ASSETS" ]; then
+              while IFS= read -r asset; do
+                if [ -n "$asset" ] && [ "$asset" != "$USER_APK_FILE" ]; then
+                  gh release delete-asset "$TAG_NAME" "$asset" --yes || true
+                fi
+              done <<< "$OLD_ASSETS"
+            fi
+            # Update the latest-apk tag ref via GitHub API instead of fragile git push --force
+            gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/${TAG_NAME}" \
+              -f sha="${{ github.sha }}" -F force=true >/dev/null 2>&1 || true
+            gh release upload "$TAG_NAME" "$USER_APK_FILE" --clobber
+            gh release edit "$TAG_NAME" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest
+          else
+            # Remove any orphaned tag before creating the release
+            gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/${TAG_NAME}" >/dev/null 2>&1 || true
+            gh release create "$TAG_NAME" "$USER_APK_FILE" \
+              --target "${{ github.sha }}" \
+              --title "$RELEASE_TITLE" \
+              --notes "$RELEASE_NOTES" \
+              --latest
+          fi
 
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -f "$TAG_NAME" "${{ github.sha }}"
-          git push origin "$TAG_NAME" --force
-
-          gh release create "$TAG_NAME" "$USER_APK_FILE" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest
-
-          echo "### 📱 Pure-Native Android APK — v${VERSION_NAME} (versionCode: ${VERSION_CODE})" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "💖 **[Download Kashishhh User APK (${USER_APK_FILE})](https://github.com/${{ github.repository }}/releases/download/latest-apk/${USER_APK_FILE})**" >> $GITHUB_STEP_SUMMARY
-          echo "" >> $GITHUB_STEP_SUMMARY
-          echo "🔗 Or open the **[GitHub Releases Page](https://github.com/${{ github.repository }}/releases/tag/latest-apk)**" >> $GITHUB_STEP_SUMMARY
+          {
+            echo "### 📱 Pure-Native Android APK — v${VERSION_NAME} (versionCode: ${VERSION_CODE})"
+            echo ""
+            echo "💖 **[Download Kashishhh User APK (${USER_APK_FILE})](https://github.com/${{ github.repository }}/releases/download/latest-apk/${USER_APK_FILE})**"
+            echo ""
+            echo "🔗 Or open the **[GitHub Releases Page](https://github.com/${{ github.repository }}/releases/tag/latest-apk)**"
+          } >> "$GITHUB_STEP_SUMMARY"
 
 
