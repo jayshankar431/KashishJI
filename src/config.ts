@@ -176,4 +176,7 @@ so I let this website speak for my heart.`,
   },
 };
 
+// Export cloudflareWorker as a separate named export for direct imports
+export const cloudflareWorker = CONFIG.cloudflareWorker;
+
 
