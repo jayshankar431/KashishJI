@@ -82,7 +82,7 @@ export const CONFIG = {
     // Cloudflare Worker URL (no trailing slash)
     url: "https://raspy-snowflake-b758.jayshankar431.workers.dev",
     // Admin secret for worker authentication
-    adminSecret: "[kashish@#742]",
+    adminSecret: "Kashish@#742",
   },
 
   // 📜 Personal Message displayed in the Secret Letter
@@ -172,7 +172,7 @@ so I let this website speak for my heart.`,
     // Cloudflare Worker URL (no trailing slash)
     url: "https://raspy-snowflake-b758.jayshankar431.workers.dev",
     // Admin secret for worker authentication
-    adminSecret: "[kashish@#742]",
+    adminSecret: "Kashish@#742",
   },
 };
 
