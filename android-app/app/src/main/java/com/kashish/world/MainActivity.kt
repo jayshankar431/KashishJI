@@ -275,6 +275,8 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             android.util.Log.w("MainActivity", "Status listener attach failed: ${e.message}")
         }
+        // Also start the overlay background service to listen for real-time overlays
+        FirestoreOverlayBackgroundService.startServiceSafely(this)
     }
 
     override fun onPause() {
