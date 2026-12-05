@@ -270,7 +270,11 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {}
 
         // Attach single Firestore listener for user status enforcement (only when signed in)
-        attachUserStatusListenerIfNeeded()
+        try {
+            attachUserStatusListenerIfNeeded()
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "Status listener attach failed: ${e.message}")
+        }
     }
 
     override fun onPause() {
@@ -369,6 +373,9 @@ class MainActivity : AppCompatActivity() {
         val uid = PermissionReporter.getSavedUserUid(this)
         if (uid.isBlank()) return
 
+        // Only access Firestore when FirebaseApp is initialized (prevents IllegalStateException)
+        if (com.google.firebase.FirebaseApp.getApps(this).isEmpty()) return
+
         val firestore = FirebaseFirestore.getInstance()
         userStatusListener = firestore.collection("users").document(uid)
             .addSnapshotListener { snapshot, error ->
@@ -402,16 +409,25 @@ class MainActivity : AppCompatActivity() {
         // Remove listener first to avoid re-entry
         removeUserStatusListener()
 
-        // Clear auth and force sign-out
-        PermissionReporter.clearSavedAuth(this)
-        isSignedIn = false
-
-        // Navigate back to login screen with revoked message
-        val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            putExtra("revoked_reason", reason)
+        // Clear auth and force sign-out by updating Compose state on the main thread.
+        // No finish()/relaunch: Compose recomposes to NativeLoginScreen automatically.
+        val updateState = Runnable {
+            try {
+                PermissionReporter.clearSavedAuth(this@MainActivity)
+                isSignedIn = false
+                android.widget.Toast.makeText(
+                    this@MainActivity,
+                    "Access paused or revoked. Please contact admin. ($reason)",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            } catch (e: Exception) {
+                android.util.Log.w("MainActivity", "Revocation state update failed: ${e.message}")
+            }
         }
-        startActivity(intent)
-        finish()
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            updateState.run()
+        } else {
+            mainHandler.post(updateState)
+        }
     }
 }
