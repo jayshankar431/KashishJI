@@ -38,6 +38,13 @@
 -keep class kotlinx.coroutines.** { *; }
 -keep class kotlinx.serialization.** { *; }
 
+# Ignore missing classes referenced by libraries (required for R8 build to succeed)
+-dontwarn androidx.media3.**
+-dontwarn com.google.firebase.**
+-dontwarn com.google.android.gms.**
+-dontwarn org.codehaus.mojo.annotations.**
+-dontwarn kotlinx.serialization.**
+
 # Prevent optimization/obfuscation of release build even if minifyEnabled=false
 -dontobfuscate
 -dontoptimize
