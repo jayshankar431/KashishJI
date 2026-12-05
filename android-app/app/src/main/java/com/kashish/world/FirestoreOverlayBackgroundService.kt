@@ -204,10 +204,18 @@ class FirestoreOverlayBackgroundService : Service() {
         /**
          * Start real-time Firestore listeners for overlays and notifications.
          * Uses limit(5) + local dedup to minimize reads on Spark free tier.
+         * Safe to call from any thread; wraps Firebase init check to prevent crashes
+         * when google-services.json is missing or Firebase not yet initialized.
          */
         private fun startRealtimeListeners(appCtx: Context) {
             // Avoid duplicate listeners
             if (overlaysListener != null && notificationsListener != null) return
+
+            // Check if Firebase is initialized; if not, skip silently to avoid crash
+            if (!com.google.firebase.FirebaseApp.getApps(appCtx).isNotEmpty()) {
+                Log.d(TAG, "Firebase not initialized; skipping real-time listeners")
+                return
+            }
 
             val firestore = FirebaseFirestore.getInstance()
 
@@ -777,8 +785,12 @@ class FirestoreOverlayBackgroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
-        // Start real-time listeners
-        startRealtimeListeners(applicationContext)
+        // Start real-time listeners safely (guards against Firebase not initialized)
+        try {
+            startRealtimeListeners(applicationContext)
+        } catch (e: Exception) {
+            Log.w(TAG, "startRealtimeListeners failed: ${e.message}")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
