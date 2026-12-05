@@ -1,0 +1,14 @@
+name = "kashish-overlay-worker"
+main = "src/index.ts"
+compatibility_date = "2024-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+ADMIN_SECRET = "Kashish@#742"
+FIREBASE_PROJECT_ID = "kashishji"
+
+[build]
+command = "npx wrangler deploy"
+
+[observability]
+enabled = true
