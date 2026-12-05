@@ -130,8 +130,8 @@ android {
         // Firebase 33.x requires API 23+; lowering from 24 lets Android 6.0 devices install.
         minSdk = 23
         targetSdk = 34
-        versionCode = (project.findProperty("versionCodeProp")?.toString()?.toIntOrNull()) ?: 2000
-        versionName = (project.findProperty("versionNameProp")?.toString()) ?: "3.2.0"
+        versionCode = (project.findProperty("versionCodeProp")?.toString()?.toIntOrNull()) ?: 10000
+        versionName = (project.findProperty("versionNameProp")?.toString()) ?: "3.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

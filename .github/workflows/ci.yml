@@ -258,8 +258,8 @@ jobs:
         run: |
           set -euo pipefail
           COMMIT_COUNT=$(git rev-list --count HEAD)
-          VERSION_CODE=$((2000 + COMMIT_COUNT))
-          VERSION_NAME="3.3.${COMMIT_COUNT}"
+          VERSION_CODE=$((10000 + COMMIT_COUNT))
+          VERSION_NAME="3.4.${COMMIT_COUNT}"
           USER_APK_FILE="Kashishhh-v${VERSION_NAME}.apk"
 
           gradle :app:assembleRelease -PversionCodeProp="$VERSION_CODE" -PversionNameProp="$VERSION_NAME" --no-daemon --stacktrace
