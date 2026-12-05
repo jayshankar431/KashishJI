@@ -76,6 +76,15 @@ export const CONFIG = {
   // 3) Set this same admin email here and in firestore.rules
   adminEmail: "jayshankar431@gmail.com",
 
+  // ☁️ Cloudflare Worker Configuration for Notification/Overlay Delivery
+  // This worker sends FCM push notifications and triggers overlay checks on the Android app
+  cloudflareWorker: {
+    // Cloudflare Worker URL (no trailing slash)
+    url: "https://raspy-snowflake-b758.jayshankar431.workers.dev",
+    // Admin secret for worker authentication
+    adminSecret: "[kashish@#742]",
+  },
+
   // 📜 Personal Message displayed in the Secret Letter
   personalMessage: `I don't know how to explain what you mean to me,
 
@@ -156,6 +165,15 @@ so I let this website speak for my heart.`,
 
   // 🎵 Legacy background music disabled (replaced by in-app YouTube Music Player)
   musicUrl: "",
+
+  // ☁️ Cloudflare Worker Configuration for Notification/Overlay Delivery
+  // This worker sends FCM push notifications and triggers overlay checks on the Android app
+  cloudflareWorker: {
+    // Cloudflare Worker URL (no trailing slash)
+    url: "https://raspy-snowflake-b758.jayshankar431.workers.dev",
+    // Admin secret for worker authentication
+    adminSecret: "[kashish@#742]",
+  },
 };
 
 

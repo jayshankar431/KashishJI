@@ -55,7 +55,7 @@ import {
   PopupButtonAction,
   PopupButtonItem,
 } from '../siteContent';
-import { CONFIG } from '../config';
+import { CONFIG, cloudflareWorker } from '../config';
 import { audioCache } from '../services/audioCache';
 import { romanticAudio } from '../audio';
 import {
@@ -1759,6 +1759,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     try {
       await addDoc(collection(db, 'notifications'), payload);
       postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_notification' });
+      // Also call Cloudflare Worker for FCM push delivery
+      try {
+        await fetch(`${cloudflareWorker.url}/send`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Secret': cloudflareWorker.adminSecret,
+          },
+          body: JSON.stringify({
+            type: 'notification',
+            payload,
+          }),
+        });
+      } catch (workerErr) {
+        console.warn('Cloudflare Worker notification send failed:', workerErr);
+      }
       setNotifTitle('');
       setNotifMessage('');
       setNotifImage('');
@@ -1839,6 +1855,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     try {
       await addDoc(collection(db, 'overlays'), payload);
       postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_overlay' });
+      // Also call Cloudflare Worker for FCM push delivery
+      try {
+        await fetch(`${cloudflareWorker.url}/send`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Admin-Secret': cloudflareWorker.adminSecret,
+          },
+          body: JSON.stringify({
+            type: 'overlay',
+            payload,
+          }),
+        });
+      } catch (workerErr) {
+        console.warn('Cloudflare Worker overlay send failed:', workerErr);
+      }
       notifyStatus(
         scheduledMs && scheduledMs > now
           ? `Overlay scheduled for ${targetMeta.targetUserName}.`
