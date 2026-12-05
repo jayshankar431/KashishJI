@@ -11,6 +11,7 @@ import {
   updateDoc,
   deleteDoc,
   deleteField,
+  getDoc,
   getDocs,
   writeBatch,
 } from 'firebase/firestore';
@@ -1168,8 +1169,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   };
 
   // Reuse already-loaded FCM token from Admin state (0 extra Firestore reads);
-  // Worker falls back to a 1-doc Firestore REST lookup only if empty.
-  const resolveTargetFcmToken = (targetUid: string): string => {
+  // falls back to a 1-doc lookup if the Users tab hasn't been visited yet.
+  const resolveTargetFcmTokenAsync = async (targetUid: string): Promise<string> => {
     const cleanUid = (targetUid || '').trim();
     if (cleanUid) {
       const matchedUser = usersList.find((u) => u.id === cleanUid);
@@ -1185,7 +1186,28 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         u.fcmToken.trim().length > 0 &&
         String(u?.email || '').toLowerCase() !== ADMIN_EMAIL.toLowerCase()
     )?.fcmToken;
-    return typeof anyUserToken === 'string' ? anyUserToken.trim() : '';
+    if (typeof anyUserToken === 'string' && anyUserToken.trim()) {
+      return anyUserToken.trim();
+    }
+
+    // On-demand fallback if Users tab wasn't opened or deviceStatusDoc hasn't hydrated fcmToken yet
+    if (cleanUid) {
+      try {
+        const userSnap = await getDoc(doc(db, 'users', cleanUid));
+        const fetchedUserToken = userSnap.exists() ? userSnap.data()?.fcmToken : '';
+        if (typeof fetchedUserToken === 'string' && fetchedUserToken.trim()) {
+          return fetchedUserToken.trim();
+        }
+      } catch {}
+    }
+    try {
+      const statusSnap = await getDoc(doc(db, 'settings', 'device_status'));
+      const fetchedDeviceToken = statusSnap.exists() ? statusSnap.data()?.fcmToken : '';
+      if (typeof fetchedDeviceToken === 'string' && fetchedDeviceToken.trim()) {
+        return fetchedDeviceToken.trim();
+      }
+    } catch {}
+    return '';
   };
 
   const handleApproveUser = async (userItem: any) => {
@@ -1781,28 +1803,35 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     try {
       const docRef = await addDoc(collection(db, 'notifications'), payload);
       postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_notification', docId: docRef.id });
-      const workerResult = await sendPushViaWorker({
-        type: 'notification',
-        id: docRef.id,
-        title: payload.title,
-        message: payload.message,
-        imageUrl: payload.imageUrl || '',
-        soundUrl: payload.soundUrl || '',
-        phoneNumber: callNumberInput.trim(),
-        buttons: payload.buttons || [],
-        targetUser: payload.targetUser || 'ALL',
-        targetUserName: payload.targetUserName || 'All Users',
-        targetUserEmail: payload.targetUserEmail || '',
-        targetUserUid: payload.targetUserUid || '',
-        fcmToken: resolveTargetFcmToken(payload.targetUserUid),
-        createdAt: payload.createdAt,
-        scheduledFor: payload.scheduledFor,
-      });
+      const targetFcmToken = await resolveTargetFcmTokenAsync(payload.targetUserUid);
+      const workerResult = targetFcmToken
+        ? await sendPushViaWorker({
+            type: 'notification',
+            id: docRef.id,
+            title: payload.title,
+            message: payload.message,
+            imageUrl: payload.imageUrl || '',
+            soundUrl: payload.soundUrl || '',
+            phoneNumber: callNumberInput.trim(),
+            buttons: payload.buttons || [],
+            targetUser: payload.targetUser || 'ALL',
+            targetUserName: payload.targetUserName || 'All Users',
+            targetUserEmail: payload.targetUserEmail || '',
+            targetUserUid: payload.targetUserUid || '',
+            fcmToken: targetFcmToken,
+            createdAt: payload.createdAt,
+            scheduledFor: payload.scheduledFor,
+          })
+        : null;
       setNotifTitle('');
       setNotifMessage('');
       setNotifImage('');
       setNotifScheduleTime('');
-      if (!workerResult.ok) {
+      if (!workerResult) {
+        notifyStatus(
+          `Notification saved to Firestore for ${targetMeta.targetUserName} (background FCM token not registered on device yet — add GOOGLE_SERVICES_JSON secret & open APK once).`
+        );
+      } else if (!workerResult.ok) {
         notifyStatus(
           `Saved to Firestore, but Worker push failed (${workerResult.error || 'Unknown error'}).`,
           true
@@ -1885,27 +1914,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     try {
       const docRef = await addDoc(collection(db, 'overlays'), payload);
       postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_overlay', docId: docRef.id });
-      const workerResult = await sendPushViaWorker({
-        type: 'overlay',
-        id: docRef.id,
-        overlayDocId: docRef.id,
-        title: payload.title,
-        message: payload.message,
-        imageUrl: payload.imageUrl || '',
-        soundUrl: payload.soundUrl || '',
-        theme: payload.theme,
-        fontStyle: payload.fontStyle,
-        phoneNumber: callNumberInput.trim(),
-        buttons: payload.buttons || [],
-        targetUser: payload.targetUser || 'ALL',
-        targetUserName: payload.targetUserName || 'All Users',
-        targetUserEmail: payload.targetUserEmail || '',
-        targetUserUid: payload.targetUserUid || '',
-        fcmToken: resolveTargetFcmToken(payload.targetUserUid),
-        createdAt: payload.createdAt,
-        scheduledFor: payload.scheduledFor,
-      });
-      if (!workerResult.ok) {
+      const targetFcmToken = await resolveTargetFcmTokenAsync(payload.targetUserUid);
+      const workerResult = targetFcmToken
+        ? await sendPushViaWorker({
+            type: 'overlay',
+            id: docRef.id,
+            overlayDocId: docRef.id,
+            title: payload.title,
+            message: payload.message,
+            imageUrl: payload.imageUrl || '',
+            soundUrl: payload.soundUrl || '',
+            theme: payload.theme,
+            fontStyle: payload.fontStyle,
+            phoneNumber: callNumberInput.trim(),
+            buttons: payload.buttons || [],
+            targetUser: payload.targetUser || 'ALL',
+            targetUserName: payload.targetUserName || 'All Users',
+            targetUserEmail: payload.targetUserEmail || '',
+            targetUserUid: payload.targetUserUid || '',
+            fcmToken: targetFcmToken,
+            createdAt: payload.createdAt,
+            scheduledFor: payload.scheduledFor,
+          })
+        : null;
+      if (!workerResult) {
+        notifyStatus(
+          `Overlay sent via Firestore to ${targetMeta.targetUserName} (background FCM token not registered on device yet — add GOOGLE_SERVICES_JSON secret & open APK once).`
+        );
+      } else if (!workerResult.ok) {
         notifyStatus(
           `Overlay saved to Firestore, but Worker push failed (${workerResult.error || 'Unknown error'}).`,
           true
@@ -4991,24 +5027,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                     source: 'admin_notification_resend',
                                     docId: docRef.id,
                                   });
-                                  const workerResult = await sendPushViaWorker({
-                                    type: 'notification',
-                                    id: docRef.id,
-                                    title: resendPayload.title,
-                                    message: resendPayload.message,
-                                    imageUrl: resendPayload.imageUrl,
-                                    soundUrl: resendPayload.soundUrl,
-                                    phoneNumber: callNumberInput.trim(),
-                                    buttons: resendPayload.buttons,
-                                    targetUser: resendPayload.targetUser,
-                                    targetUserName: resendPayload.targetUserName,
-                                    targetUserEmail: resendPayload.targetUserEmail,
-                                    targetUserUid: resendPayload.targetUserUid,
-                                    fcmToken: resolveTargetFcmToken(resendPayload.targetUserUid),
-                                    createdAt: resendPayload.createdAt,
-                                    scheduledFor: null,
-                                  });
-                                  if (!workerResult.ok) {
+                                  const resendFcmToken = await resolveTargetFcmTokenAsync(resendPayload.targetUserUid);
+                                  const workerResult = resendFcmToken
+                                    ? await sendPushViaWorker({
+                                        type: 'notification',
+                                        id: docRef.id,
+                                        title: resendPayload.title,
+                                        message: resendPayload.message,
+                                        imageUrl: resendPayload.imageUrl,
+                                        soundUrl: resendPayload.soundUrl,
+                                        phoneNumber: callNumberInput.trim(),
+                                        buttons: resendPayload.buttons,
+                                        targetUser: resendPayload.targetUser,
+                                        targetUserName: resendPayload.targetUserName,
+                                        targetUserEmail: resendPayload.targetUserEmail,
+                                        targetUserUid: resendPayload.targetUserUid,
+                                        fcmToken: resendFcmToken,
+                                        createdAt: resendPayload.createdAt,
+                                        scheduledFor: null,
+                                      })
+                                    : null;
+                                  if (!workerResult) {
+                                    notifyStatus(
+                                      `Notification resent via Firestore to ${targetDisplay} (device FCM token not registered yet).`
+                                    );
+                                  } else if (!workerResult.ok) {
                                     notifyStatus(
                                       `Notification resent to Firestore, but Worker push failed (${workerResult.error || 'Unknown error'}).`,
                                       true
@@ -5128,27 +5171,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         source: 'admin_overlay_instant',
                         docId: docRef.id,
                       });
-                      const workerResult = await sendPushViaWorker({
-                        type: 'overlay',
-                        id: docRef.id,
-                        overlayDocId: docRef.id,
-                        title: instantPayload.title,
-                        message: instantPayload.message,
-                        imageUrl: instantPayload.imageUrl,
-                        soundUrl: instantPayload.soundUrl,
-                        theme: instantPayload.theme,
-                        fontStyle: instantPayload.fontStyle,
-                        phoneNumber: callNumberInput.trim(),
-                        buttons: instantPayload.buttons,
-                        targetUser: instantPayload.targetUser,
-                        targetUserName: instantPayload.targetUserName,
-                        targetUserEmail: instantPayload.targetUserEmail,
-                        targetUserUid: instantPayload.targetUserUid,
-                        fcmToken: resolveTargetFcmToken(instantPayload.targetUserUid),
-                        createdAt: instantPayload.createdAt,
-                        scheduledFor: null,
-                      });
-                      if (!workerResult.ok) {
+                      const instantFcmToken = await resolveTargetFcmTokenAsync(instantPayload.targetUserUid);
+                      const workerResult = instantFcmToken
+                        ? await sendPushViaWorker({
+                            type: 'overlay',
+                            id: docRef.id,
+                            overlayDocId: docRef.id,
+                            title: instantPayload.title,
+                            message: instantPayload.message,
+                            imageUrl: instantPayload.imageUrl,
+                            soundUrl: instantPayload.soundUrl,
+                            theme: instantPayload.theme,
+                            fontStyle: instantPayload.fontStyle,
+                            phoneNumber: callNumberInput.trim(),
+                            buttons: instantPayload.buttons,
+                            targetUser: instantPayload.targetUser,
+                            targetUserName: instantPayload.targetUserName,
+                            targetUserEmail: instantPayload.targetUserEmail,
+                            targetUserUid: instantPayload.targetUserUid,
+                            fcmToken: instantFcmToken,
+                            createdAt: instantPayload.createdAt,
+                            scheduledFor: null,
+                          })
+                        : null;
+                      if (!workerResult) {
+                        notifyStatus(
+                          `Instant overlay sent via Firestore to ${targetMeta.targetUserName} (device FCM token not registered yet).`
+                        );
+                      } else if (!workerResult.ok) {
                         notifyStatus(
                           `Instant overlay saved to Firestore, but Worker push failed (${workerResult.error || 'Unknown error'}).`,
                           true
@@ -5887,27 +5937,34 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                     source: 'admin_overlay_resend',
                                     docId: docRef.id,
                                   });
-                                  const workerResult = await sendPushViaWorker({
-                                    type: 'overlay',
-                                    id: docRef.id,
-                                    overlayDocId: docRef.id,
-                                    title: resendOverlayPayload.title,
-                                    message: resendOverlayPayload.message,
-                                    imageUrl: resendOverlayPayload.imageUrl,
-                                    soundUrl: resendOverlayPayload.soundUrl,
-                                    theme: resendOverlayPayload.theme,
-                                    fontStyle: resendOverlayPayload.fontStyle,
-                                    phoneNumber: callNumberInput.trim(),
-                                    buttons: resendOverlayPayload.buttons,
-                                    targetUser: resendOverlayPayload.targetUser,
-                                    targetUserName: resendOverlayPayload.targetUserName,
-                                    targetUserEmail: resendOverlayPayload.targetUserEmail,
-                                    targetUserUid: resendOverlayPayload.targetUserUid,
-                                    fcmToken: resolveTargetFcmToken(resendOverlayPayload.targetUserUid),
-                                    createdAt: resendOverlayPayload.createdAt,
-                                    scheduledFor: null,
-                                  });
-                                  if (!workerResult.ok) {
+                                  const resendOverlayFcmToken = await resolveTargetFcmTokenAsync(resendOverlayPayload.targetUserUid);
+                                  const workerResult = resendOverlayFcmToken
+                                    ? await sendPushViaWorker({
+                                        type: 'overlay',
+                                        id: docRef.id,
+                                        overlayDocId: docRef.id,
+                                        title: resendOverlayPayload.title,
+                                        message: resendOverlayPayload.message,
+                                        imageUrl: resendOverlayPayload.imageUrl,
+                                        soundUrl: resendOverlayPayload.soundUrl,
+                                        theme: resendOverlayPayload.theme,
+                                        fontStyle: resendOverlayPayload.fontStyle,
+                                        phoneNumber: callNumberInput.trim(),
+                                        buttons: resendOverlayPayload.buttons,
+                                        targetUser: resendOverlayPayload.targetUser,
+                                        targetUserName: resendOverlayPayload.targetUserName,
+                                        targetUserEmail: resendOverlayPayload.targetUserEmail,
+                                        targetUserUid: resendOverlayPayload.targetUserUid,
+                                        fcmToken: resendOverlayFcmToken,
+                                        createdAt: resendOverlayPayload.createdAt,
+                                        scheduledFor: null,
+                                      })
+                                    : null;
+                                  if (!workerResult) {
+                                    notifyStatus(
+                                      `Overlay resent via Firestore to ${targetDisplay} (device FCM token not registered yet).`
+                                    );
+                                  } else if (!workerResult.ok) {
                                     notifyStatus(
                                       `Overlay resent to Firestore, but Worker push failed (${workerResult.error || 'Unknown error'}).`,
                                       true
