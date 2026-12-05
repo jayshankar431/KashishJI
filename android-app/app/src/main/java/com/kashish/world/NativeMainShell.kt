@@ -113,6 +113,7 @@ fun NativeMainShell(
     var showLibrarySheet by remember { mutableStateOf(false) }
     var showSendPicSheet by remember { mutableStateOf(false) }
     var showRecordVoiceSheet by remember { mutableStateOf(false) }
+    var hugHologramSessionId by remember { mutableStateOf(0) }
     var lastHandledMusicSession by remember { mutableStateOf("") }
 
     // Ensure initial admin status matches stored credentials
@@ -243,13 +244,15 @@ fun NativeMainShell(
 
     // Priority back stack for nested native sheets & modals
     BackHandler(
-        enabled = showEqualizerModal ||
+        enabled = hugHologramSessionId > 0 ||
+            showEqualizerModal ||
             showLibrarySheet ||
             showNowPlayingSheet ||
             showSendPicSheet ||
             showRecordVoiceSheet
     ) {
         when {
+            hugHologramSessionId > 0 -> hugHologramSessionId = 0
             showEqualizerModal -> showEqualizerModal = false
             showLibrarySheet -> showLibrarySheet = false
             showSendPicSheet -> showSendPicSheet = false
@@ -463,6 +466,9 @@ fun NativeMainShell(
                                 onPlayMusicQuery = { query ->
                                     pendingMusicQuery = query
                                     onSelectTab("music")
+                                },
+                                onTriggerHugHologram = {
+                                    hugHologramSessionId += 1
                                 }
                             )
                         }
@@ -498,6 +504,14 @@ fun NativeMainShell(
                     showLibrarySheet = true
                 }
             )
+
+            // Full-Viewport Translucent 3D Hologram Hug Experience (Home Heart Button)
+            if (hugHologramSessionId > 0) {
+                NativeHugHologramOverlay(
+                    sessionId = hugHologramSessionId,
+                    onFinished = { hugHologramSessionId = 0 }
+                )
+            }
 
             // Admin-controlled Native Gates (Maintenance / Mandatory APK Update / Force Lock)
             NativeAdminControlGatesOverlay(

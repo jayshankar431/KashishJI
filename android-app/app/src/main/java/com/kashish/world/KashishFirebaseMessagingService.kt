@@ -1,7 +1,6 @@
 package com.kashish.world
 
 import android.content.Context
-import android.os.Build
 import android.os.PowerManager
 import android.util.Log
 import com.google.firebase.messaging.FirebaseMessagingService
@@ -9,13 +8,48 @@ import com.google.firebase.messaging.RemoteMessage
 
 /**
  * Receives FCM HTTP v1 high-priority DATA messages even when the app is closed.
- * Delegates overlay rendering and screen wake-up to FCM-instant handling.
- * NO dependency on Firestore polling loop — all delivery via FCM payload + 1-on-launch fetch.
+ * Parses `targetUserEmail` from the FCM `data` payload and compares it against the
+ * signed-in FirebaseAuth user's email in SharedPreferences/local state before launching
+ * the Android 14 ForegroundService (`UrgentOverlayWindowService`) for overlays.
  */
 class KashishFirebaseMessagingService : FirebaseMessagingService() {
 
     companion object {
         private const val TAG = "KashishFCMService"
+        private const val PREFS_NAME = "kashish_app_prefs"
+        private const val KEY_USER_EMAIL = "cached_user_email"
+    }
+
+    /**
+     * Reads the currently signed-in FirebaseAuth user's email from SharedPreferences
+     * (`kashish_app_prefs` -> `cached_user_email`), falling back to the cached Firebase Auth
+     * JWT `email` claim via `PermissionReporter.getSavedUserEmail`.
+     */
+    private fun getCurrentLoggedInUserEmail(): String {
+        val prefsEmail = applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_USER_EMAIL, "")
+            ?.trim()
+            .orEmpty()
+        if (prefsEmail.isNotBlank()) return prefsEmail
+        return PermissionReporter.getSavedUserEmail(applicationContext).trim()
+    }
+
+    /**
+     * Normalizes an incoming target email value, treating blank or broadcast/null sentinels
+     * (`ALL`, `All Users`, `null`, `undefined`) as "no specific targetUserEmail".
+     */
+    private fun normalizeTargetEmail(raw: String?): String {
+        val cleaned = raw?.trim().orEmpty()
+        if (cleaned.isBlank() ||
+            cleaned.equals("ALL", ignoreCase = true) ||
+            cleaned.equals("All Users", ignoreCase = true) ||
+            cleaned.equals("null", ignoreCase = true) ||
+            cleaned.equals("undefined", ignoreCase = true)
+        ) {
+            return ""
+        }
+        return cleaned
     }
 
     override fun onNewToken(token: String) {
@@ -58,20 +92,46 @@ class KashishFirebaseMessagingService : FirebaseMessagingService() {
                 ?: data["buttonsJson"]
                 ?: ""
             val scheduledForStr = data["scheduledFor"] ?: ""
-            // Targeting: AdminPanel sends targetUserUid in FCM payload
-            val targetUserUid = data["targetUserUid"] ?: ""
+            // Targeting: AdminPanel sends targetUserUid + targetUserEmail + targetUser in FCM payload
+            val targetUserUid = (data["targetUserUid"] ?: "").trim()
+            val targetUserEmail = normalizeTargetEmail(data["targetUserEmail"])
+            val targetUser = (data["targetUser"] ?: "").trim()
+            val targetUserName = (data["targetUserName"] ?: "").trim()
 
             if (phoneNumber.isNotBlank()) {
                 CallAndOverlayHelper.saveCachedPhoneNumber(applicationContext, phoneNumber)
             }
 
-            // Check user targeting BEFORE displaying
-            if (targetUserUid.isNotBlank()) {
-                val currentUserUid = PermissionReporter.getSavedUserUid(applicationContext).trim()
-                if (!targetUserUid.equals(currentUserUid, ignoreCase = true)) {
-                    Log.d(TAG, "FCM message not for this user (target=$targetUserUid, current=$currentUserUid), skipping")
+            // Explicit targetUserEmail gate: if payload specifies targetUserEmail (or an email in targetUser),
+            // only proceed when it matches the currently signed-in FirebaseAuth user's email in SharedPreferences.
+            // If no targetUserEmail is present, allow broadcast (still verified by isTargetedToCurrentUser below).
+            val effectiveTargetEmail = when {
+                targetUserEmail.isNotBlank() -> targetUserEmail
+                targetUser.contains("@") -> normalizeTargetEmail(targetUser)
+                else -> ""
+            }
+            if (effectiveTargetEmail.isNotBlank()) {
+                val loggedInEmail = getCurrentLoggedInUserEmail()
+                if (loggedInEmail.isBlank() || !loggedInEmail.equals(effectiveTargetEmail, ignoreCase = true)) {
+                    Log.d(
+                        TAG,
+                        "FCM targetUserEmail mismatch (target=$effectiveTargetEmail, loggedIn=$loggedInEmail), skipping ForegroundService launch"
+                    )
                     return
                 }
+            }
+
+            // Full strict user targeting (UID + Email + Username + ALL broadcast) BEFORE displaying
+            if (!PermissionReporter.isTargetedToCurrentUser(
+                    context = applicationContext,
+                    targetUserUid = targetUserUid,
+                    targetUserEmail = effectiveTargetEmail,
+                    targetUser = targetUser,
+                    targetUserName = targetUserName
+                )
+            ) {
+                Log.d(TAG, "FCM message not for this user (targetUid=$targetUserUid, targetEmail=$effectiveTargetEmail, targetUser=$targetUser), skipping")
+                return
             }
 
             // Parse scheduledFor if present (milliseconds)
@@ -103,7 +163,7 @@ class KashishFirebaseMessagingService : FirebaseMessagingService() {
                     }
                 }
 
-                // 1. Handle overlay type
+                // 1. Handle overlay type via Android 14 ForegroundService (specialUse + START_STICKY)
                 if (type == "overlay") {
                     val cachedSoundFile = SoundCacheManager.getOrDownloadSoundFile(applicationContext, soundUrl)
                     val channelId = if (soundUrl.isBlank()) {
@@ -113,8 +173,9 @@ class KashishFirebaseMessagingService : FirebaseMessagingService() {
                         SoundCacheManager.getChannelForSound(applicationContext, soundUrl, cachedSoundFile)
                     }
 
-                    // Display overlay immediately from FCM data
-                    CallAndOverlayHelper.triggerTruecallerOverlay(
+                    // Launch UrgentOverlayWindowService as a sticky ForegroundService so overlays launch
+                    // reliably on Android 14 even when the app is backgrounded or the device is locked.
+                    UrgentOverlayWindowService.startOverlayForegroundService(
                         context = applicationContext,
                         overlayDocId = docId,
                         title = title,
@@ -127,7 +188,9 @@ class KashishFirebaseMessagingService : FirebaseMessagingService() {
                         buttonsJson = buttonsJson,
                         phoneNumber = phoneNumber,
                         channelId = channelId,
-                        targetUserUid = targetUserUid
+                        targetUserUid = targetUserUid,
+                        targetUserEmail = effectiveTargetEmail,
+                        targetUser = targetUser
                     )
                 } else {
                     // Regular notification type
@@ -150,7 +213,9 @@ class KashishFirebaseMessagingService : FirebaseMessagingService() {
                         buttonItemsJson = buttonItemsJson.ifBlank { buttonsJson },
                         phoneNumber = phoneNumber,
                         imageUrl = imageUrl,
-                        targetUserUid = targetUserUid
+                        targetUserUid = targetUserUid,
+                        targetUserEmail = effectiveTargetEmail,
+                        targetUser = targetUser
                     )
                 }
             }

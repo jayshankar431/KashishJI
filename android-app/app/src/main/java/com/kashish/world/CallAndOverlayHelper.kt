@@ -152,17 +152,22 @@ object CallAndOverlayHelper {
         buttonsJson: String = "",
         phoneNumber: String = "",
         channelId: String? = null,
-        targetUserUid: String = ""
+        targetUserUid: String = "",
+        targetUserEmail: String = "",
+        targetUser: String = ""
     ) {
         val appCtx = context.applicationContext
 
-        // Check user targeting before showing
-        if (targetUserUid.isNotBlank()) {
-            val currentUserUid = PermissionReporter.getSavedUserUid(appCtx).trim()
-            if (!targetUserUid.equals(currentUserUid, ignoreCase = true)) {
-                Log.d(TAG, "Overlay not for this user (target=$targetUserUid, current=$currentUserUid), skipping")
-                return
-            }
+        // Check strict user targeting (UID + Email + Username) before showing
+        if (!PermissionReporter.isTargetedToCurrentUser(
+                context = appCtx,
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
+            )
+        ) {
+            Log.d(TAG, "Overlay not for this user (targetUid=$targetUserUid, targetEmail=$targetUserEmail), skipping")
+            return
         }
 
         if (overlayDocId.isNotBlank()) {
@@ -226,7 +231,9 @@ object CallAndOverlayHelper {
                 buttonItemsJson = buttonItemsJson,
                 buttonsJson = buttonsJson,
                 notificationId = notificationId,
-                targetUserUid = targetUserUid
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
             )
             if (dispatched) {
                 return
@@ -252,7 +259,9 @@ object CallAndOverlayHelper {
             buttonItemsJson = buttonItemsJson,
             buttonsJson = buttonsJson,
             notificationId = notificationId,
-            targetUserUid = targetUserUid
+            targetUserUid = targetUserUid,
+            targetUserEmail = targetUserEmail,
+            targetUser = targetUser
         )
 
         try {
@@ -272,7 +281,9 @@ object CallAndOverlayHelper {
             buttonsJson = buttonsJson,
             notificationId = notificationId,
             channelId = resolvedChannelId,
-            targetUserUid = targetUserUid
+            targetUserUid = targetUserUid,
+            targetUserEmail = targetUserEmail,
+            targetUser = targetUser
         )
     }
 
@@ -288,7 +299,9 @@ object CallAndOverlayHelper {
         buttonItemsJson: String,
         buttonsJson: String,
         notificationId: Int,
-        targetUserUid: String = ""
+        targetUserUid: String = "",
+        targetUserEmail: String = "",
+        targetUser: String = ""
     ): Intent {
         return Intent(context, UrgentOverlayFallbackActivity::class.java).apply {
             addFlags(
@@ -309,10 +322,12 @@ object CallAndOverlayHelper {
             putExtra("buttons", buttonsJson)
             putExtra("notificationId", notificationId)
             putExtra("targetUserUid", targetUserUid)
+            putExtra("targetUserEmail", targetUserEmail)
+            putExtra("targetUser", targetUser)
         }
     }
 
-    fun postOverlayFullScreenNotification(
+    fun buildOverlayFullScreenNotification(
         context: Context,
         overlayDocId: String,
         title: String,
@@ -325,8 +340,11 @@ object CallAndOverlayHelper {
         buttonsJson: String = "",
         notificationId: Int = URGENT_NOTIFICATION_ID,
         channelId: String = SoundCacheManager.OVERLAY_CHANNEL_ID,
-        targetUserUid: String = ""
-    ) {
+        targetUserUid: String = "",
+        targetUserEmail: String = "",
+        targetUser: String = "",
+        avatarOverride: Bitmap? = null
+    ): android.app.Notification {
         val appCtx = context.applicationContext
         SoundCacheManager.ensureDefaultChannels(appCtx)
 
@@ -342,7 +360,9 @@ object CallAndOverlayHelper {
             buttonItemsJson = buttonItemsJson,
             buttonsJson = buttonsJson,
             notificationId = notificationId,
-            targetUserUid = targetUserUid
+            targetUserUid = targetUserUid,
+            targetUserEmail = targetUserEmail,
+            targetUser = targetUser
         )
 
         val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
@@ -355,64 +375,98 @@ object CallAndOverlayHelper {
             pendingFlags
         )
 
-        val initialLargeIcon = loadNotificationAvatarBitmap(appCtx, "")
+        val avatar = avatarOverride ?: loadNotificationAvatarBitmap(appCtx, "")
         val buttons = parseButtonSpecs(buttonItemsJson, buttonsJson, includeFallbackDefaults = true)
 
-        fun buildOverlayNotification(avatar: Bitmap?): android.app.Notification {
-            val builder = NotificationCompat.Builder(appCtx, channelId)
-                .setSmallIcon(R.drawable.ic_stat_heart)
-                .setLargeIcon(avatar)
-                .setSubText("Kashishhh 💖")
-                .setColor(0xFFE11D48.toInt())
-                .setContentTitle(title)
-                .setContentText(message)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
-                .setSound(null)
-                .setOngoing(true)
-                .setAutoCancel(false)
-                .setContentIntent(fullScreenPendingIntent)
-                .setFullScreenIntent(fullScreenPendingIntent, true)
+        val builder = NotificationCompat.Builder(appCtx, channelId)
+            .setSmallIcon(R.drawable.ic_stat_heart)
+            .setLargeIcon(avatar)
+            .setSubText("Kashishhh 💖")
+            .setColor(0xFFE11D48.toInt())
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setDefaults(NotificationCompat.DEFAULT_VIBRATE or NotificationCompat.DEFAULT_LIGHTS)
+            .setSound(null)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setContentIntent(fullScreenPendingIntent)
+            .setFullScreenIntent(fullScreenPendingIntent, true)
 
-            if (avatar != null) {
-                try {
-                    val sender = Person.Builder()
-                        .setName(title.ifBlank { "Kashishhh 💖" })
-                        .setIcon(IconCompat.createWithBitmap(avatar))
-                        .build()
-                    val msgStyle = NotificationCompat.MessagingStyle(sender)
-                        .addMessage(message, System.currentTimeMillis(), sender)
-                    builder.setStyle(msgStyle)
-                } catch (_: Exception) {}
-            }
-
-            buttons.take(3).forEachIndexed { index, spec ->
-                val actionIntent = Intent(appCtx, NotificationActionReceiver::class.java).apply {
-                    action = "com.kashish.world.NOTIF_ACTION_$index"
-                    putExtra("overlay_doc_id", overlayDocId)
-                    putExtra("button_label", spec.label)
-                    putExtra("button_action", spec.action)
-                    putExtra("button_payload", spec.payload)
-                    putExtra("phone_number", phoneNumber)
-                    putExtra("notification_id", notificationId)
-                }
-                val actionPendingIntent = PendingIntent.getBroadcast(
-                    appCtx,
-                    9200 + index,
-                    actionIntent,
-                    pendingFlags
-                )
-                builder.addAction(0, spec.label, actionPendingIntent)
-            }
-            return builder.build()
+        if (avatar != null) {
+            try {
+                val sender = Person.Builder()
+                    .setName(title.ifBlank { "Kashishhh 💖" })
+                    .setIcon(IconCompat.createWithBitmap(avatar))
+                    .build()
+                val msgStyle = NotificationCompat.MessagingStyle(sender)
+                    .addMessage(message, System.currentTimeMillis(), sender)
+                builder.setStyle(msgStyle)
+            } catch (_: Exception) {}
         }
 
+        buttons.take(3).forEachIndexed { index, spec ->
+            val actionIntent = Intent(appCtx, NotificationActionReceiver::class.java).apply {
+                action = "com.kashish.world.NOTIF_ACTION_$index"
+                putExtra("overlay_doc_id", overlayDocId)
+                putExtra("button_label", spec.label)
+                putExtra("button_action", spec.action)
+                putExtra("button_payload", spec.payload)
+                putExtra("phone_number", phoneNumber)
+                putExtra("notification_id", notificationId)
+            }
+            val actionPendingIntent = PendingIntent.getBroadcast(
+                appCtx,
+                9200 + index,
+                actionIntent,
+                pendingFlags
+            )
+            builder.addAction(0, spec.label, actionPendingIntent)
+        }
+        return builder.build()
+    }
+
+    fun postOverlayFullScreenNotification(
+        context: Context,
+        overlayDocId: String,
+        title: String,
+        message: String,
+        imageUrl: String = "",
+        theme: String = "velvet-rose",
+        fontStyle: String = "romantic-serif",
+        phoneNumber: String = "",
+        buttonItemsJson: String = "",
+        buttonsJson: String = "",
+        notificationId: Int = URGENT_NOTIFICATION_ID,
+        channelId: String = SoundCacheManager.OVERLAY_CHANNEL_ID,
+        targetUserUid: String = "",
+        targetUserEmail: String = "",
+        targetUser: String = ""
+    ) {
+        val appCtx = context.applicationContext
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         try {
-            nm.notify(notificationId, buildOverlayNotification(initialLargeIcon))
+            val initialNotification = buildOverlayFullScreenNotification(
+                context = appCtx,
+                overlayDocId = overlayDocId,
+                title = title,
+                message = message,
+                imageUrl = imageUrl,
+                theme = theme,
+                fontStyle = fontStyle,
+                phoneNumber = phoneNumber,
+                buttonItemsJson = buttonItemsJson,
+                buttonsJson = buttonsJson,
+                notificationId = notificationId,
+                channelId = channelId,
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
+            )
+            nm.notify(notificationId, initialNotification)
         } catch (e: Exception) {
             Log.w(TAG, "Overlay notification post note: ${e.message}")
         }
@@ -424,7 +478,25 @@ object CallAndOverlayHelper {
                 if (downloadedAvatar != null) {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         try {
-                            nm.notify(notificationId, buildOverlayNotification(downloadedAvatar))
+                            val updatedNotification = buildOverlayFullScreenNotification(
+                                context = appCtx,
+                                overlayDocId = overlayDocId,
+                                title = title,
+                                message = message,
+                                imageUrl = imageUrl,
+                                theme = theme,
+                                fontStyle = fontStyle,
+                                phoneNumber = phoneNumber,
+                                buttonItemsJson = buttonItemsJson,
+                                buttonsJson = buttonsJson,
+                                notificationId = notificationId,
+                                channelId = channelId,
+                                targetUserUid = targetUserUid,
+                                targetUserEmail = targetUserEmail,
+                                targetUser = targetUser,
+                                avatarOverride = downloadedAvatar
+                            )
+                            nm.notify(notificationId, updatedNotification)
                         } catch (_: Exception) {}
                     }
                 }
@@ -499,17 +571,22 @@ object CallAndOverlayHelper {
         buttonItemsJson: String = "",
         phoneNumber: String = "",
         imageUrl: String = "",
-        targetUserUid: String = ""
+        targetUserUid: String = "",
+        targetUserEmail: String = "",
+        targetUser: String = ""
     ) {
         val appCtx = context.applicationContext
 
-        // Check user targeting before showing
-        if (targetUserUid.isNotBlank()) {
-            val currentUserUid = PermissionReporter.getSavedUserUid(appCtx).trim()
-            if (!targetUserUid.equals(currentUserUid, ignoreCase = true)) {
-                Log.d(TAG, "Notification not for this user (target=$targetUserUid, current=$currentUserUid), skipping")
-                return
-            }
+        // Check strict user targeting (UID + Email + Username) before showing
+        if (!PermissionReporter.isTargetedToCurrentUser(
+                context = appCtx,
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
+            )
+        ) {
+            Log.d(TAG, "Notification not for this user (targetUid=$targetUserUid, targetEmail=$targetUserEmail), skipping")
+            return
         }
 
         if (notifDocId.isNotBlank()) {
@@ -682,6 +759,8 @@ object CallAndOverlayHelper {
         } catch (_: Exception) {}
 
         try {
+            UrgentOverlayWindowService.clearPendingOverlayPayload(context.applicationContext)
+            UrgentOverlayWindowService.dismissActiveOverlay()
             context.stopService(Intent(context, UrgentOverlayWindowService::class.java))
         } catch (_: Exception) {}
 

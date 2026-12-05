@@ -316,9 +316,91 @@ object PermissionReporter {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val explicitName = prefs.getString(KEY_USER_NAME, "")?.trim() ?: ""
         if (explicitName.isNotBlank()) return explicitName
-        val email = prefs.getString(KEY_USER_EMAIL, "")?.trim() ?: ""
+        val email = getSavedUserEmail(context)
+        val token = getSavedAuthToken(context)
+        val jwtName = decodeJwtClaims(token)?.optString("name", "")?.trim().orEmpty()
+        if (jwtName.isNotBlank()) return jwtName
         if (email.isNotBlank()) return email.substringBefore("@")
-        return "Kashish"
+        return "User"
+    }
+
+    /**
+     * Returns a clean display identity for response write-backs (e.g. "Archana (archana@gmail.com)")
+     * so Admin Panel always shows the actual user who tapped a button instead of defaulting to "Kashish".
+     */
+    fun getResponderDisplayIdentity(context: Context): String {
+        val name = getSavedUserName(context).replace(Regex("[\\]\\n\\r]"), "").trim()
+        val email = getSavedUserEmail(context).replace(Regex("[\\]\\n\\r]"), "").trim()
+        return when {
+            name.isNotBlank() && email.isNotBlank() && !name.equals(email, ignoreCase = true) && !name.equals("User", ignoreCase = true) ->
+                "$name ($email)"
+            email.isNotBlank() -> email
+            name.isNotBlank() -> name
+            else -> "User"
+        }
+    }
+
+    /**
+     * Strict targeting matcher for overlays and notifications.
+     * - Returns true for ALL / broadcast messages (no target UID, email, or specific username).
+     * - When targeted to a specific email, UID, or username, ONLY returns true on that exact user's account.
+     */
+    fun isTargetedToCurrentUser(
+        context: Context,
+        targetUserUid: String = "",
+        targetUserEmail: String = "",
+        targetUser: String = "",
+        targetUserName: String = ""
+    ): Boolean {
+        val cleanUid = targetUserUid.trim()
+        val cleanEmail = targetUserEmail.trim()
+        val cleanTarget = targetUser.trim()
+        val cleanName = targetUserName.trim()
+
+        val targetIsAll = cleanTarget.isBlank() ||
+            cleanTarget.equals("ALL", ignoreCase = true) ||
+            cleanTarget.equals("All Users", ignoreCase = true)
+        val nameIsAll = cleanName.isBlank() ||
+            cleanName.equals("ALL", ignoreCase = true) ||
+            cleanName.equals("All Users", ignoreCase = true)
+
+        if (cleanUid.isBlank() && cleanEmail.isBlank() && targetIsAll && nameIsAll) {
+            return true
+        }
+
+        val currentUid = getSavedUserUid(context).trim()
+        val currentEmail = getSavedUserEmail(context).trim()
+        val currentName = getSavedUserName(context).trim()
+        val currentPrefix = currentEmail.substringBefore("@").trim()
+
+        val effectiveTargetEmail = when {
+            cleanEmail.isNotBlank() -> cleanEmail
+            cleanTarget.contains("@") -> cleanTarget
+            else -> ""
+        }
+
+        if (effectiveTargetEmail.isNotBlank()) {
+            if (currentEmail.isNotBlank()) {
+                return currentEmail.equals(effectiveTargetEmail, ignoreCase = true)
+            }
+            if (cleanUid.isNotBlank() && currentUid.isNotBlank()) {
+                return currentUid.equals(cleanUid, ignoreCase = true)
+            }
+            return false
+        }
+
+        if (cleanUid.isNotBlank()) {
+            return currentUid.isNotBlank() && currentUid.equals(cleanUid, ignoreCase = true)
+        }
+
+        val specificName = if (!targetIsAll) cleanTarget else cleanName
+        if (specificName.isNotBlank()) {
+            return (currentName.isNotBlank() && currentName.equals(specificName, ignoreCase = true)) ||
+                (currentPrefix.isNotBlank() && currentPrefix.equals(specificName, ignoreCase = true)) ||
+                (currentEmail.isNotBlank() && currentEmail.equals(specificName, ignoreCase = true))
+        }
+
+        return false
     }
 
     fun getWebBaseUrl(context: Context): String {

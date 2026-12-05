@@ -91,6 +91,9 @@ export async function sendPushViaWorker(payload: WorkerPushPayload): Promise<Wor
     buttonItemsJson: serializedButtons,
     buttonsJson: serializedButtons,
     targetUserUid: payload.targetUserUid || '',
+    targetUserEmail: payload.targetUserEmail || '',
+    targetUser: payload.targetUser || 'ALL',
+    targetUserName: payload.targetUserName || 'All Users',
     scheduledFor: scheduledForStr,
   };
 

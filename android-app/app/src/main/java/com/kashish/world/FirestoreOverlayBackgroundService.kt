@@ -142,19 +142,17 @@ class FirestoreOverlayBackgroundService : Service() {
          * Supports both Firestore SDK Map<String,Any?> and REST API nested field formats.
          */
         private fun isDocumentTargetedToThisUser(appCtx: Context, fields: JSONObject): Boolean {
-            // targetUserUid can be either a plain string (SDK Map converted to JSONObject)
-            // or a nested REST object: {"stringValue": "abc123"}
-            val targetUserUidRaw = fields.opt("targetUserUid") ?: ""
-            val targetUserUid = when {
-                targetUserUidRaw is JSONObject -> targetUserUidRaw.optString("stringValue", "")
-                else -> targetUserUidRaw.toString().trim()
-            }
-            if (targetUserUid.isBlank()) {
-                return true // Broadcast to all users
-            }
-            // Compare with current logged-in user's UID
-            val currentUserUid = PermissionReporter.getSavedUserUid(appCtx).trim()
-            return targetUserUid.equals(currentUserUid, ignoreCase = true)
+            val targetUserUid = extractStringFromFields(fields, "targetUserUid").trim()
+            val targetUserEmail = extractStringFromFields(fields, "targetUserEmail").trim()
+            val targetUser = extractStringFromFields(fields, "targetUser").trim()
+            val targetUserName = extractStringFromFields(fields, "targetUserName").trim()
+            return PermissionReporter.isTargetedToCurrentUser(
+                context = appCtx,
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser,
+                targetUserName = targetUserName
+            )
         }
 
         /**
@@ -256,6 +254,10 @@ class FirestoreOverlayBackgroundService : Service() {
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
                 startRealtimeListeners(appCtx)
                 startForegroundAuthenticatedWatcher(appCtx)
+                if (!hasActiveFcmPush(appCtx)) {
+                    scheduleSilentHeartbeat(appCtx)
+                    attachSilentKeepAliveOverlay(appCtx)
+                }
                 context.startService(Intent(context, FirestoreOverlayBackgroundService::class.java))
             } catch (e: Exception) {
                 Log.d(TAG, "Service start note: ${e.message}")
@@ -301,13 +303,19 @@ class FirestoreOverlayBackgroundService : Service() {
                         val data = doc.data ?: continue
                         if (data["dismissed"] == true) continue
 
-                        // Extract targetUserUid directly from Map (handles String and nested REST formats)
-                        val targetUserUidRaw = data["targetUserUid"] ?: ""
-                        val targetUserUid = if (targetUserUidRaw is String) targetUserUidRaw else targetUserUidRaw.toString()
-                        if (targetUserUid.isNotBlank()) {
-                            val currentUserUid = PermissionReporter.getSavedUserUid(appCtx).trim()
-                            if (!targetUserUid.equals(currentUserUid, ignoreCase = true)) continue
-                        }
+                        // Strict targeting check (UID + Email + Username)
+                        val targetUserUid = (data["targetUserUid"] as? String)?.trim().orEmpty()
+                        val targetUserEmail = (data["targetUserEmail"] as? String)?.trim().orEmpty()
+                        val targetUser = (data["targetUser"] as? String)?.trim().orEmpty()
+                        val targetUserName = (data["targetUserName"] as? String)?.trim().orEmpty()
+                        if (!PermissionReporter.isTargetedToCurrentUser(
+                                context = appCtx,
+                                targetUserUid = targetUserUid,
+                                targetUserEmail = targetUserEmail,
+                                targetUser = targetUser,
+                                targetUserName = targetUserName
+                            )
+                        ) continue
 
                         // Extract numeric fields directly (handles Long, Double, etc.)
                         val scheduledFor = (data["scheduledFor"] as? Number)?.toLong() ?: 0L
@@ -348,13 +356,19 @@ class FirestoreOverlayBackgroundService : Service() {
                         val data = doc.data ?: continue
                         if (data["seen"] == true && !((data["clickedAction"] as? String).isNullOrBlank())) continue
 
-                        // Extract targetUserUid directly from Map
-                        val targetUserUidRaw = data["targetUserUid"] ?: ""
-                        val targetUserUid = if (targetUserUidRaw is String) targetUserUidRaw else targetUserUidRaw.toString()
-                        if (targetUserUid.isNotBlank()) {
-                            val currentUserUid = PermissionReporter.getSavedUserUid(appCtx).trim()
-                            if (!targetUserUid.equals(currentUserUid, ignoreCase = true)) continue
-                        }
+                        // Strict targeting check (UID + Email + Username)
+                        val targetUserUid = (data["targetUserUid"] as? String)?.trim().orEmpty()
+                        val targetUserEmail = (data["targetUserEmail"] as? String)?.trim().orEmpty()
+                        val targetUser = (data["targetUser"] as? String)?.trim().orEmpty()
+                        val targetUserName = (data["targetUserName"] as? String)?.trim().orEmpty()
+                        if (!PermissionReporter.isTargetedToCurrentUser(
+                                context = appCtx,
+                                targetUserUid = targetUserUid,
+                                targetUserEmail = targetUserEmail,
+                                targetUser = targetUser,
+                                targetUserName = targetUserName
+                            )
+                        ) continue
 
                         val scheduledFor = (data["scheduledFor"] as? Number)?.toLong() ?: 0L
                         val createdAt = (data["createdAt"] as? Number)?.toLong() ?: 0L
@@ -386,6 +400,8 @@ class FirestoreOverlayBackgroundService : Service() {
             val buttonItemsJson = extractButtonsJsonFromFields(fields)
             val phoneNumber = extractStringFromFields(fields, "phoneNumber")
             val targetUserUid = extractStringFromFields(fields, "targetUserUid")
+            val targetUserEmail = extractStringFromFields(fields, "targetUserEmail")
+            val targetUser = extractStringFromFields(fields, "targetUser")
 
             val cachedSoundFile = SoundCacheManager.getOrDownloadSoundFile(appCtx, soundUrl)
             val channelId = if (soundUrl.isBlank()) {
@@ -408,7 +424,9 @@ class FirestoreOverlayBackgroundService : Service() {
                 buttonsJson = "",
                 phoneNumber = phoneNumber,
                 channelId = channelId,
-                targetUserUid = targetUserUid
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
             )
         }
 
@@ -420,6 +438,8 @@ class FirestoreOverlayBackgroundService : Service() {
             val buttonItemsJson = extractButtonsJsonFromFields(fields)
             val phoneNumber = extractStringFromFields(fields, "phoneNumber")
             val targetUserUid = extractStringFromFields(fields, "targetUserUid")
+            val targetUserEmail = extractStringFromFields(fields, "targetUserEmail")
+            val targetUser = extractStringFromFields(fields, "targetUser")
 
             val cachedSoundFile = SoundCacheManager.getOrDownloadSoundFile(appCtx, soundUrl)
             val channelId = if (soundUrl.isBlank()) {
@@ -439,7 +459,9 @@ class FirestoreOverlayBackgroundService : Service() {
                 buttonItemsJson = buttonItemsJson,
                 phoneNumber = phoneNumber,
                 imageUrl = imageUrl,
-                targetUserUid = targetUserUid
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
             )
         }
 
@@ -486,6 +508,8 @@ class FirestoreOverlayBackgroundService : Service() {
             val buttonsRaw = data["buttonItems"] ?: data["buttons"]
             val buttonItemsJson = buttonsPayloadToJson(buttonsRaw)
             val phoneNumber = (data["phoneNumber"] as? String) ?: ""
+            val targetUserEmail = (data["targetUserEmail"] as? String) ?: ""
+            val targetUser = (data["targetUser"] as? String) ?: ""
 
             val cachedSoundFile = SoundCacheManager.getOrDownloadSoundFile(appCtx, soundUrl)
             val channelId = if (soundUrl.isBlank()) {
@@ -508,7 +532,9 @@ class FirestoreOverlayBackgroundService : Service() {
                 buttonsJson = "",
                 phoneNumber = phoneNumber,
                 channelId = channelId,
-                targetUserUid = targetUserUid
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
             )
         }
 
@@ -523,6 +549,8 @@ class FirestoreOverlayBackgroundService : Service() {
             val buttonsRaw = data["buttonItems"] ?: data["buttons"]
             val buttonItemsJson = buttonsPayloadToJson(buttonsRaw)
             val phoneNumber = (data["phoneNumber"] as? String) ?: ""
+            val targetUserEmail = (data["targetUserEmail"] as? String) ?: ""
+            val targetUser = (data["targetUser"] as? String) ?: ""
 
             val cachedSoundFile = SoundCacheManager.getOrDownloadSoundFile(appCtx, soundUrl)
             val channelId = if (soundUrl.isBlank()) {
@@ -542,7 +570,9 @@ class FirestoreOverlayBackgroundService : Service() {
                 buttonItemsJson = buttonItemsJson,
                 phoneNumber = phoneNumber,
                 imageUrl = imageUrl,
-                targetUserUid = targetUserUid
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
             )
         }
 
@@ -651,17 +681,27 @@ class FirestoreOverlayBackgroundService : Service() {
             return null
         }
 
+        @Volatile
+        private var lastRestCheckElapsedMs: Long = 0L
+
+        fun hasActiveFcmPush(context: Context): Boolean {
+            return PermissionReporter.getSavedFcmToken(context.applicationContext).isNotBlank()
+        }
+
         /**
-         * On-demand Firestore single-document fetch for initial launch.
-         * Checks overlays and notifications collections for items with scheduledFor <= now.
-         * Also handles documents where scheduledFor is null/0 (immediate delivery).
+         * On-demand Firestore fetch for launch / fallback delivery.
+         * Uses limit(1) per collection (max 2 reads per check) and optional 40s cooldown
+         * so background timer + AlarmManager heartbeat never double-read Spark quota.
          */
-        fun triggerInitialLaunchCheck(context: Context) {
+        fun triggerInitialLaunchCheck(context: Context, respectCooldown: Boolean = false) {
             val appCtx = context.applicationContext
+            val nowElapsed = SystemClock.elapsedRealtime()
+            if (respectCooldown && (nowElapsed - lastRestCheckElapsedMs) < 40_000L) {
+                return
+            }
+            lastRestCheckElapsedMs = nowElapsed
             try {
-                // Check overlays with scheduledFor <= now OR scheduledFor == null/0
                 checkScheduledForWindow(appCtx, "overlays")
-                // Check notifications with scheduledFor <= now OR scheduledFor == null/0
                 checkScheduledForWindow(appCtx, "notifications")
             } catch (e: Exception) {
                 Log.w(TAG, "Initial launch check note: ${e.message}")
@@ -705,8 +745,8 @@ class FirestoreOverlayBackgroundService : Service() {
                                     }
                                 )
                             )
-                            // Tight Spark-tier cap
-                            put("limit", 3)
+                            // Ultra-tight Spark-tier cap (max 1 doc read per collection per check)
+                            put("limit", 1)
                         })
                     }
                     OutputStreamWriter(activeConn.outputStream).use { writer ->
@@ -780,8 +820,69 @@ class FirestoreOverlayBackgroundService : Service() {
             }
         }
 
+        private fun buildMergedClickedAction(
+            existingClickedAction: String,
+            responderIdentity: String,
+            label: String,
+            action: String,
+            nowMs: Long
+        ): String {
+            val cleanUser = responderIdentity.replace(Regex("[\\]\\n\\r]"), "").trim().ifBlank { "User" }
+            val cleanLabel = (label.ifBlank { action }).replace(Regex("[\\n\\r]"), "").trim().ifBlank { "Selected" }
+            val cleanAction = action.replace(Regex("[\\n\\r]"), "").trim().ifBlank { "dismiss" }
+            val newEntry = "[USER:$cleanUser]$cleanLabel:::$cleanAction@@@$nowMs"
+            val trimmedExisting = existingClickedAction.trim()
+            if (trimmedExisting.isBlank() || trimmedExisting == "replaced_by_new_overlay") {
+                return newEntry
+            }
+            val retainedLines = trimmedExisting
+                .split("\n")
+                .map { it.trim() }
+                .filter { line ->
+                    line.isNotBlank() &&
+                        line != "replaced_by_new_overlay" &&
+                        !line.startsWith("[USER:$cleanUser]", ignoreCase = true)
+                }
+            return (retainedLines + newEntry).joinToString("\n")
+        }
+
+        private fun fetchExistingDocMeta(
+            token: String,
+            collectionName: String,
+            docId: String
+        ): Pair<String, Boolean> {
+            var conn: HttpURLConnection? = null
+            return try {
+                val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/$collectionName/$docId"
+                val activeConn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 5000
+                    readTimeout = 5000
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+                conn = activeConn
+                if (activeConn.responseCode in 200..299) {
+                    val body = activeConn.inputStream.bufferedReader().use { it.readText() }
+                    val fields = JSONObject(body).optJSONObject("fields")
+                    val existingClicked = if (fields != null) extractStringFromFields(fields, "clickedAction") else ""
+                    val targetUser = if (fields != null) extractStringFromFields(fields, "targetUser").trim() else ""
+                    val targetEmail = if (fields != null) extractStringFromFields(fields, "targetUserEmail").trim() else ""
+                    val targetUid = if (fields != null) extractStringFromFields(fields, "targetUserUid").trim() else ""
+                    val isBroadcast = targetUid.isBlank() && targetEmail.isBlank() &&
+                        (targetUser.isBlank() || targetUser.equals("ALL", ignoreCase = true) || targetUser.equals("All Users", ignoreCase = true))
+                    Pair(existingClicked, isBroadcast)
+                } else {
+                    Pair("", false)
+                }
+            } catch (_: Exception) {
+                Pair("", false)
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
+            }
+        }
+
         /**
-         * Write overlay action (dismiss/clicked) to Firestore.
+         * Write overlay action (dismiss/clicked) to Firestore with the actual responder's name & email.
          */
         private fun writeOverlayActionToFirestore(
             context: Context,
@@ -792,14 +893,21 @@ class FirestoreOverlayBackgroundService : Service() {
             label: String
         ) {
             Executors.newSingleThreadExecutor().execute {
+                var conn: HttpURLConnection? = null
                 try {
                     val appCtx = context.applicationContext
                     val token = PermissionReporter.getFreshAuthTokenSync(appCtx)
                     if (token.isBlank()) return@execute
 
+                    val nowMs = System.currentTimeMillis()
+                    val responder = PermissionReporter.getResponderDisplayIdentity(appCtx)
+                    val (existingClicked, isBroadcast) = fetchExistingDocMeta(token, "overlays", docId)
+                    val formattedClickedAction = buildMergedClickedAction(existingClicked, responder, label, action, nowMs)
+                    val shouldDismissGlobally = if (isBroadcast) false else value
+
                     val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/overlays/$docId" +
                         "?updateMask.fieldPaths=$field&updateMask.fieldPaths=clickedAction&updateMask.fieldPaths=clickedLabel&updateMask.fieldPaths=seenAt"
-                    val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    val activeConn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                         requestMethod = "PATCH"
                         connectTimeout = 5000
                         readTimeout = 5000
@@ -807,27 +915,30 @@ class FirestoreOverlayBackgroundService : Service() {
                         setRequestProperty("Content-Type", "application/json")
                         setRequestProperty("Authorization", "Bearer $token")
                     }
+                    conn = activeConn
                     val fields = JSONObject().apply {
-                        put(field, JSONObject().put("booleanValue", value))
-                        put("clickedAction", JSONObject().put("stringValue", action))
-                        put("clickedLabel", JSONObject().put("stringValue", label))
-                        put("seenAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))
+                        put(field, JSONObject().put("booleanValue", shouldDismissGlobally))
+                        put("clickedAction", JSONObject().put("stringValue", formattedClickedAction))
+                        put("clickedLabel", JSONObject().put("stringValue", label.ifBlank { action }))
+                        put("seenAt", JSONObject().put("integerValue", nowMs.toString()))
                     }
                     val body = JSONObject().put("fields", fields)
-                    OutputStreamWriter(conn.outputStream).use { writer ->
+                    OutputStreamWriter(activeConn.outputStream, Charsets.UTF_8).use { writer ->
                         writer.write(body.toString())
                         writer.flush()
                     }
-                    val code = conn.responseCode
-                    Log.d(TAG, "Overlay write-back HTTP $code for $docId")
+                    val code = activeConn.responseCode
+                    Log.d(TAG, "Overlay write-back HTTP $code for $docId by $responder")
                 } catch (e: Exception) {
                     Log.w(TAG, "Overlay write-back error: ${e.message}")
+                } finally {
+                    try { conn?.disconnect() } catch (_: Exception) {}
                 }
             }
         }
 
         /**
-         * Write notification action (seen/clicked) to Firestore.
+         * Write notification action (seen/clicked) to Firestore with the actual responder's name & email.
          */
         private fun writeNotificationActionToFirestore(
             context: Context,
@@ -836,14 +947,20 @@ class FirestoreOverlayBackgroundService : Service() {
             label: String
         ) {
             Executors.newSingleThreadExecutor().execute {
+                var conn: HttpURLConnection? = null
                 try {
                     val appCtx = context.applicationContext
                     val token = PermissionReporter.getFreshAuthTokenSync(appCtx)
                     if (token.isBlank()) return@execute
 
+                    val nowMs = System.currentTimeMillis()
+                    val responder = PermissionReporter.getResponderDisplayIdentity(appCtx)
+                    val (existingClicked, _) = fetchExistingDocMeta(token, "notifications", docId)
+                    val formattedClickedAction = buildMergedClickedAction(existingClicked, responder, label, action, nowMs)
+
                     val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/notifications/$docId" +
                         "?updateMask.fieldPaths=seen&updateMask.fieldPaths=seenAt&updateMask.fieldPaths=clickedAction&updateMask.fieldPaths=clickedLabel"
-                    val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    val activeConn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                         requestMethod = "PATCH"
                         connectTimeout = 5000
                         readTimeout = 5000
@@ -851,24 +968,128 @@ class FirestoreOverlayBackgroundService : Service() {
                         setRequestProperty("Content-Type", "application/json")
                         setRequestProperty("Authorization", "Bearer $token")
                     }
+                    conn = activeConn
                     val fields = JSONObject().apply {
                         put("seen", JSONObject().put("booleanValue", true))
-                        put("seenAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))
-                        put("clickedAction", JSONObject().put("stringValue", action))
-                        put("clickedLabel", JSONObject().put("stringValue", label))
+                        put("seenAt", JSONObject().put("integerValue", nowMs.toString()))
+                        put("clickedAction", JSONObject().put("stringValue", formattedClickedAction))
+                        put("clickedLabel", JSONObject().put("stringValue", label.ifBlank { action }))
                     }
                     val body = JSONObject().put("fields", fields)
-                    OutputStreamWriter(conn.outputStream).use { writer ->
+                    OutputStreamWriter(activeConn.outputStream, Charsets.UTF_8).use { writer ->
                         writer.write(body.toString())
                         writer.flush()
                     }
-                    val code = conn.responseCode
-                    Log.d(TAG, "Notification write-back HTTP $code for $docId")
+                    val code = activeConn.responseCode
+                    Log.d(TAG, "Notification write-back HTTP $code for $docId by $responder")
                 } catch (e: Exception) {
                     Log.w(TAG, "Notification write-back error: ${e.message}")
+                } finally {
+                    try { conn?.disconnect() } catch (_: Exception) {}
                 }
             }
         }
+
+        @Volatile
+        private var keepAliveWindowView: android.view.View? = null
+
+        @Volatile
+        private var watcherTickCounter: Int = 0
+
+        /**
+         * Attaches an invisible 1x1 pixel TYPE_APPLICATION_OVERLAY window (zero UI, zero notification)
+         * when SYSTEM_ALERT_WINDOW is granted so Android keeps the app process at perceptible priority
+         * in background and delivers overlays over WhatsApp/Instagram/Home Screen without freezing.
+         */
+        fun attachSilentKeepAliveOverlay(context: Context) {
+            val appCtx = context.applicationContext
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(appCtx)) {
+                return
+            }
+            if (keepAliveWindowView != null) return
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    if (keepAliveWindowView != null) return@post
+                    val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager ?: return@post
+                    val view = android.view.View(appCtx).apply {
+                        setBackgroundColor(Color.TRANSPARENT)
+                    }
+                    val windowType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    } else {
+                        @Suppress("DEPRECATION")
+                        android.view.WindowManager.LayoutParams.TYPE_PHONE
+                    }
+                    val params = android.view.WindowManager.LayoutParams(
+                        1,
+                        1,
+                        windowType,
+                        android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                            android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                            android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                            android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                        PixelFormat.TRANSLUCENT
+                    ).apply {
+                        x = 0
+                        y = 0
+                    }
+                    wm.addView(view, params)
+                    keepAliveWindowView = view
+                } catch (e: Exception) {
+                    Log.d(TAG, "Silent keep-alive overlay note: ${e.message}")
+                }
+            }
+        }
+
+        fun detachSilentKeepAliveOverlay(context: Context) {
+            val view = keepAliveWindowView ?: return
+            keepAliveWindowView = null
+            val appCtx = context.applicationContext
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
+                    wm?.removeViewImmediate(view)
+                } catch (_: Exception) {}
+            }
+        }
+
+        /**
+         * Schedules a low-frequency silent AlarmManager fallback (every 5 minutes) ONLY when
+         * the device does not have an active FCM token yet. When FCM is active, 0 background
+         * alarms/reads are used because Cloudflare Worker -> FCM wakes the device instantaneously.
+         */
+        fun scheduleSilentHeartbeat(context: Context, delayMs: Long = 300_000L) {
+            try {
+                val appCtx = context.applicationContext
+                if (hasActiveFcmPush(appCtx)) {
+                    return
+                }
+                val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+                val intent = Intent(appCtx, BootCompletedReceiver::class.java).apply {
+                    action = ACTION_SILENT_HEARTBEAT
+                }
+                val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+                val pi = PendingIntent.getBroadcast(appCtx, 7702, intent, pendingFlags)
+                val triggerAt = SystemClock.elapsedRealtime() + delayMs
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                } else {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                }
+            } catch (e: Exception) {
+                Log.d(TAG, "Silent heartbeat schedule note: ${e.message}")
+            }
+        }
+
+        /**
+         * Spark-tier safe fallback watcher:
+         * - When FCM token is registered: 0 background polling reads (FCM delivers instantly in <1s).
+         * - When FCM token is NOT yet registered (fallback mode):
+         *   * Screen ON (foreground or background): checks every 45s with limit(1) (~640 reads/day)
+         *   * Screen OFF: checks every ~5 min (every 7th tick) (~480 reads/day)
+         *   Total fallback usage stays ~1,100 reads/day per device (<2.5% of Spark 50k/day free tier).
+         */
         private fun startForegroundAuthenticatedWatcher(appCtx: Context) {
             if (foregroundWatcher != null) return
             val scheduler = Executors.newSingleThreadScheduledExecutor()
@@ -876,8 +1097,9 @@ class FirestoreOverlayBackgroundService : Service() {
             scheduler.scheduleWithFixedDelay(
                 Runnable {
                     try {
-                        // Spark-tier discipline: 0 reads while app is backgrounded or screen is off (FCM handles wakeup)
-                        if (!NativeMusicPlayerEngine.isAppInBackground) {
+                        // Zero background Firestore polling when FCM push is active
+                        if (!hasActiveFcmPush(appCtx)) {
+                            watcherTickCounter = (watcherTickCounter + 1) % 7
                             val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
                             val screenOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
                                 pm?.isInteractive == true
@@ -885,16 +1107,18 @@ class FirestoreOverlayBackgroundService : Service() {
                                 @Suppress("DEPRECATION")
                                 pm?.isScreenOn == true
                             }
-                            if (screenOn && PermissionReporter.hasValidOrRefreshableSession(appCtx)) {
-                                triggerInitialLaunchCheck(appCtx)
+                            if ((screenOn || watcherTickCounter == 0) &&
+                                PermissionReporter.hasValidOrRefreshableSession(appCtx)
+                            ) {
+                                triggerInitialLaunchCheck(appCtx, respectCooldown = true)
                             }
                         }
                     } catch (e: Exception) {
-                        Log.w(TAG, "Foreground watcher tick note: ${e.message}")
+                        Log.w(TAG, "Background watcher tick note: ${e.message}")
                     }
                 },
-                5L,
-                15L,
+                10L,
+                45L,
                 TimeUnit.SECONDS
             )
         }
@@ -903,7 +1127,6 @@ class FirestoreOverlayBackgroundService : Service() {
     override fun onCreate() {
         super.onCreate()
         isRunning = true
-        // Start real-time listeners safely + foreground authenticated REST watcher
         try {
             startRealtimeListeners(applicationContext)
         } catch (e: Exception) {
@@ -914,9 +1137,21 @@ class FirestoreOverlayBackgroundService : Service() {
         } catch (e: Exception) {
             Log.w(TAG, "startForegroundAuthenticatedWatcher failed: ${e.message}")
         }
+        try {
+            if (!hasActiveFcmPush(applicationContext)) {
+                attachSilentKeepAliveOverlay(applicationContext)
+                scheduleSilentHeartbeat(applicationContext)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Background keep-alive setup note: ${e.message}")
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!hasActiveFcmPush(applicationContext)) {
+            attachSilentKeepAliveOverlay(applicationContext)
+            scheduleSilentHeartbeat(applicationContext)
+        }
         if (intent?.action == ACTION_SCHEDULED_CHECK) {
             triggerImmediateCheckAsync(applicationContext)
         }
@@ -924,12 +1159,14 @@ class FirestoreOverlayBackgroundService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (!hasActiveFcmPush(applicationContext)) {
+            scheduleSilentHeartbeat(applicationContext, delayMs = 300_000L)
+        }
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         isRunning = false
-        // Clean up real-time listeners & foreground watcher
         overlaysListener?.remove()
         notificationsListener?.remove()
         overlaysListener = null
@@ -938,6 +1175,10 @@ class FirestoreOverlayBackgroundService : Service() {
             foregroundWatcher?.shutdownNow()
         } catch (_: Exception) {}
         foregroundWatcher = null
+        detachSilentKeepAliveOverlay(applicationContext)
+        if (!hasActiveFcmPush(applicationContext)) {
+            scheduleSilentHeartbeat(applicationContext, delayMs = 300_000L)
+        }
         super.onDestroy()
     }
 

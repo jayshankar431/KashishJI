@@ -364,6 +364,10 @@ export default {
       const scheduledForStr =
         Number.isFinite(scheduledNum) && scheduledNum > 0 ? String(Math.floor(scheduledNum)) : '';
 
+      const targetUserEmail = asCleanString(payload.targetUserEmail, 256).trim();
+      const targetUser = asCleanString(payload.targetUser, 128).trim() || 'ALL';
+      const targetUserName = asCleanString(payload.targetUserName, 128).trim();
+
       // Strictly data-only FCM HTTP v1 payload (every value MUST be a string)
       const fcmMessage = {
         message: {
@@ -385,6 +389,9 @@ export default {
             buttonItemsJson: serializedButtons,
             buttonsJson: serializedButtons,
             targetUserUid,
+            targetUserEmail,
+            targetUser,
+            targetUserName,
             scheduledFor: scheduledForStr,
           },
           android: {

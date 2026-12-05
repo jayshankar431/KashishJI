@@ -1914,7 +1914,7 @@ export function parseClickedActionResponses(
   const defaultName =
     fallbackTargetUserName && fallbackTargetUserName !== 'All Users' && fallbackTargetUserName !== 'ALL'
       ? fallbackTargetUserName
-      : 'Kashish';
+      : 'User';
 
   for (const line of lines) {
     let userName = defaultName;

@@ -109,15 +109,23 @@ class UrgentOverlayFallbackActivity : AppCompatActivity() {
         val notificationId = incoming?.getIntExtra("notificationId", CallAndOverlayHelper.URGENT_NOTIFICATION_ID)
             ?: CallAndOverlayHelper.URGENT_NOTIFICATION_ID
         val targetUserUid = incoming?.getStringExtra("targetUserUid") ?: ""
+        val targetUserEmail = incoming?.getStringExtra("targetUserEmail") ?: ""
+        val targetUser = incoming?.getStringExtra("targetUser") ?: ""
 
-        // Check user targeting before rendering
-        if (targetUserUid.isNotBlank()) {
-            val currentUserUid = PermissionReporter.getSavedUserUid(this).trim()
-            if (!targetUserUid.equals(currentUserUid, ignoreCase = true)) {
-                android.util.Log.d("UrgentOverlayFallbackActivity", "Overlay not for this user (target=$targetUserUid, current=$currentUserUid), finishing")
-                finish()
-                return
-            }
+        // Check strict user targeting (UID + Email + Username) before rendering
+        if (!PermissionReporter.isTargetedToCurrentUser(
+                context = this,
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
+            )
+        ) {
+            android.util.Log.d(
+                "UrgentOverlayFallbackActivity",
+                "Overlay not for this user (targetUid=$targetUserUid, targetEmail=$targetUserEmail), finishing"
+            )
+            finish()
+            return
         }
 
         if (phoneNumber.isNotBlank()) {
@@ -170,8 +178,12 @@ class UrgentOverlayFallbackActivity : AppCompatActivity() {
             setPadding(dp(4), dp(8), dp(4), dp(4))
         }
 
+        val recipientLabel = PermissionReporter.getSavedUserName(this)
+            .takeIf { it.isNotBlank() && !it.equals("User", ignoreCase = true) }
+            ?.uppercase()
+            ?: "YOU"
         val kickerView = TextView(this).apply {
-            text = "♥ A SPECIAL NOTE FOR KASHISH ♥"
+            text = "♥ A SPECIAL NOTE FOR $recipientLabel ♥"
             setTextColor(kickerColor)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
             typeface = Typeface.DEFAULT_BOLD

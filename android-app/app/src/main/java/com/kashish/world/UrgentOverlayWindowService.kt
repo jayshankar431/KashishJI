@@ -1,8 +1,11 @@
 package com.kashish.world
 
+import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.PixelFormat
@@ -12,6 +15,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import android.util.TypedValue
@@ -24,22 +28,27 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
 /**
- * Truecaller-Style System Overlay Renderer & Service (SYSTEM_ALERT_WINDOW):
+ * Truecaller-Style System Overlay ForegroundService & Window Renderer (SYSTEM_ALERT_WINDOW):
  * Displays a romantic popup card directly over other apps (Instagram, WhatsApp, YouTube, Home Screen)
- * even when Kashish's World is closed or in the background.
+ * or wakes the lockscreen via FullScreenIntent even when the app is in the background or device is locked.
  *
- * Uses a direct Application-Context WindowManager renderer (`showOverlayDirectly`) so Android 12-14
- * NEVER blocks overlay popups with `BackgroundServiceStartNotAllowedException` when the app is backgrounded.
+ * Runs as an Android 14 `specialUse` ForegroundService returning `START_STICKY` so high-priority FCM
+ * deliveries can reliably launch overlays from background/locked state without OS restrictions.
  */
 class UrgentOverlayWindowService : Service() {
 
     companion object {
         private const val TAG = "UrgentOverlayWindow"
+        private const val PREFS_NAME = "kashish_app_prefs"
+        private const val KEY_PENDING_STICKY_OVERLAY = "pending_sticky_overlay_payload"
         private val ioExecutor = Executors.newSingleThreadExecutor()
         private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -51,6 +60,176 @@ class UrgentOverlayWindowService : Service() {
 
         @Volatile
         private var currentOverlayDocId: String = ""
+
+        /**
+         * Launches UrgentOverlayWindowService as an Android 14 ForegroundService (`specialUse`)
+         * with a sticky intent so the overlay displays even when the app is backgrounded or the
+         * device is locked. Strictly checks targetUserEmail against the logged-in user first.
+         */
+        fun startOverlayForegroundService(
+            context: Context,
+            overlayDocId: String = "",
+            title: String,
+            message: String,
+            imageUrl: String = "",
+            theme: String = "velvet-rose",
+            fontStyle: String = "romantic-serif",
+            soundUrl: String = "",
+            buttonItemsJson: String = "",
+            buttonsJson: String = "",
+            phoneNumber: String = "",
+            channelId: String = SoundCacheManager.OVERLAY_CHANNEL_ID,
+            notificationId: Int = CallAndOverlayHelper.URGENT_NOTIFICATION_ID,
+            targetUserUid: String = "",
+            targetUserEmail: String = "",
+            targetUser: String = ""
+        ) {
+            val appCtx = context.applicationContext
+
+            val effectiveTargetEmail = when {
+                targetUserEmail.trim().isNotBlank() -> targetUserEmail.trim()
+                targetUser.trim().contains("@") -> targetUser.trim()
+                else -> ""
+            }
+            if (effectiveTargetEmail.isNotBlank()) {
+                val loggedInEmail = PermissionReporter.getSavedUserEmail(appCtx).trim()
+                if (loggedInEmail.isBlank() || !loggedInEmail.equals(effectiveTargetEmail, ignoreCase = true)) {
+                    Log.d(
+                        TAG,
+                        "Skipping ForegroundService overlay: targetUserEmail mismatch (target=$effectiveTargetEmail, loggedIn=$loggedInEmail)"
+                    )
+                    return
+                }
+            }
+
+            if (!PermissionReporter.isTargetedToCurrentUser(
+                    context = appCtx,
+                    targetUserUid = targetUserUid,
+                    targetUserEmail = targetUserEmail,
+                    targetUser = targetUser
+                )
+            ) {
+                Log.d(TAG, "Skipping ForegroundService overlay: not targeted to current user")
+                return
+            }
+
+            val serviceIntent = Intent(appCtx, UrgentOverlayWindowService::class.java).apply {
+                putExtra("overlayDocId", overlayDocId)
+                putExtra("title", title)
+                putExtra("message", message)
+                putExtra("imageUrl", imageUrl)
+                putExtra("theme", theme)
+                putExtra("popupColor", theme)
+                putExtra("fontStyle", fontStyle)
+                putExtra("soundUrl", soundUrl)
+                putExtra("phoneNumber", phoneNumber)
+                putExtra("buttonItems", buttonItemsJson)
+                putExtra("buttons", buttonsJson)
+                putExtra("channelId", channelId)
+                putExtra("notificationId", notificationId)
+                putExtra("targetUserUid", targetUserUid)
+                putExtra("targetUserEmail", targetUserEmail)
+                putExtra("targetUser", targetUser)
+            }
+
+            try {
+                ContextCompat.startForegroundService(appCtx, serviceIntent)
+            } catch (e: Exception) {
+                Log.w(TAG, "startForegroundService blocked (${e.javaClass.simpleName}: ${e.message}); falling back to direct trigger")
+                CallAndOverlayHelper.triggerTruecallerOverlay(
+                    context = appCtx,
+                    overlayDocId = overlayDocId,
+                    title = title,
+                    message = message,
+                    imageUrl = imageUrl,
+                    theme = theme,
+                    fontStyle = fontStyle,
+                    soundUrl = soundUrl,
+                    buttonItemsJson = buttonItemsJson,
+                    buttonsJson = buttonsJson,
+                    phoneNumber = phoneNumber,
+                    channelId = channelId,
+                    targetUserUid = targetUserUid,
+                    targetUserEmail = targetUserEmail,
+                    targetUser = targetUser
+                )
+            }
+        }
+
+        private fun savePendingOverlayPayload(
+            context: Context,
+            overlayDocId: String,
+            title: String,
+            message: String,
+            imageUrl: String,
+            theme: String,
+            fontStyle: String,
+            soundUrl: String,
+            phoneNumber: String,
+            buttonItemsJson: String,
+            buttonsJson: String,
+            channelId: String,
+            notificationId: Int,
+            targetUserUid: String,
+            targetUserEmail: String,
+            targetUser: String
+        ) {
+            try {
+                val obj = JSONObject().apply {
+                    put("overlayDocId", overlayDocId)
+                    put("title", title)
+                    put("message", message)
+                    put("imageUrl", imageUrl)
+                    put("theme", theme)
+                    put("fontStyle", fontStyle)
+                    put("soundUrl", soundUrl)
+                    put("phoneNumber", phoneNumber)
+                    put("buttonItems", buttonItemsJson)
+                    put("buttons", buttonsJson)
+                    put("channelId", channelId)
+                    put("notificationId", notificationId)
+                    put("targetUserUid", targetUserUid)
+                    put("targetUserEmail", targetUserEmail)
+                    put("targetUser", targetUser)
+                    put("savedAt", System.currentTimeMillis())
+                }
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_PENDING_STICKY_OVERLAY, obj.toString())
+                    .apply()
+            } catch (_: Exception) {}
+        }
+
+        private fun loadPendingOverlayPayload(context: Context): JSONObject? {
+            return try {
+                val raw = context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .getString(KEY_PENDING_STICKY_OVERLAY, "")
+                    .orEmpty()
+                if (raw.isBlank()) return null
+                val obj = JSONObject(raw)
+                val savedAt = obj.optLong("savedAt", 0L)
+                // Expire stale sticky payloads older than 15 minutes
+                if (savedAt > 0L && (System.currentTimeMillis() - savedAt) > 15 * 60 * 1000L) {
+                    clearPendingOverlayPayload(context)
+                    return null
+                }
+                obj
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun clearPendingOverlayPayload(context: Context) {
+            try {
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(KEY_PENDING_STICKY_OVERLAY)
+                    .apply()
+            } catch (_: Exception) {}
+        }
 
         fun dismissActiveOverlay() {
             val removeAction = Runnable {
@@ -83,18 +262,23 @@ class UrgentOverlayWindowService : Service() {
             buttonsJson: String,
             notificationId: Int,
             targetUserUid: String = "",
+            targetUserEmail: String = "",
+            targetUser: String = "",
             onAttached: (() -> Unit)? = null,
             onBlockedByOem: (() -> Unit)? = null
         ): Boolean {
             val appCtx = context.applicationContext
 
-            // Check user targeting before showing
-            if (targetUserUid.isNotBlank()) {
-                val currentUserUid = PermissionReporter.getSavedUserUid(appCtx).trim()
-                if (!targetUserUid.equals(currentUserUid, ignoreCase = true)) {
-                    Log.d(TAG, "Overlay not for this user (target=$targetUserUid, current=$currentUserUid), skipping")
-                    return false
-                }
+            // Check strict user targeting (UID + Email + Username) before showing
+            if (!PermissionReporter.isTargetedToCurrentUser(
+                    context = appCtx,
+                    targetUserUid = targetUserUid,
+                    targetUserEmail = targetUserEmail,
+                    targetUser = targetUser
+                )
+            ) {
+                Log.d(TAG, "Overlay not for this user (targetUid=$targetUserUid, targetEmail=$targetUserEmail), skipping")
+                return false
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(appCtx)) {
@@ -119,7 +303,9 @@ class UrgentOverlayWindowService : Service() {
                     buttonsJson = buttonsJson,
                     buttons = buttons,
                     notificationId = notificationId,
-                    targetUserUid = targetUserUid
+                    targetUserUid = targetUserUid,
+                    targetUserEmail = targetUserEmail,
+                    targetUser = targetUser
                 )
                 if (attached) {
                     onAttached?.invoke()
@@ -244,7 +430,9 @@ class UrgentOverlayWindowService : Service() {
             buttonsJson: String,
             buttons: List<OverlayButtonSpec>,
             notificationId: Int,
-            targetUserUid: String = ""
+            targetUserUid: String = "",
+            targetUserEmail: String = "",
+            targetUser: String = ""
         ): Boolean {
             if (overlayDocId.isNotBlank() && currentOverlayDocId == overlayDocId && activeOverlayRootView != null) {
                 return true
@@ -313,8 +501,12 @@ class UrgentOverlayWindowService : Service() {
                 setPadding(dp(appCtx, 4), dp(appCtx, 8), dp(appCtx, 4), dp(appCtx, 4))
             }
 
+            val recipientLabel = PermissionReporter.getSavedUserName(appCtx)
+                .takeIf { it.isNotBlank() && !it.equals("User", ignoreCase = true) }
+                ?.uppercase()
+                ?: "YOU"
             val kickerView = TextView(appCtx).apply {
-                text = "♥ A SPECIAL NOTE FOR KASHISH ♥"
+                text = "♥ A SPECIAL NOTE FOR $recipientLabel ♥"
                 setTextColor(palette.kickerColor)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
                 typeface = Typeface.DEFAULT_BOLD
@@ -438,6 +630,7 @@ class UrgentOverlayWindowService : Service() {
                     setPadding(dp(appCtx, 16), dp(appCtx, 12), dp(appCtx, 16), dp(appCtx, 12))
                     setOnClickListener {
                         currentOverlayDocId = ""
+                        clearPendingOverlayPayload(appCtx)
                         removeActiveOverlayViewOnMain()
                         CallAndOverlayHelper.executeButtonSpec(
                             context = appCtx,
@@ -533,7 +726,9 @@ class UrgentOverlayWindowService : Service() {
                     buttonItemsJson = buttonItemsJson,
                     buttonsJson = buttonsJson,
                     notificationId = notificationId,
-                    targetUserUid = targetUserUid
+                    targetUserUid = targetUserUid,
+                    targetUserEmail = targetUserEmail,
+                    targetUser = targetUser
                 )
                 try {
                     appCtx.startActivity(fallbackIntent)
@@ -550,7 +745,9 @@ class UrgentOverlayWindowService : Service() {
                     buttonItemsJson = buttonItemsJson,
                     buttonsJson = buttonsJson,
                     notificationId = notificationId,
-                    targetUserUid = targetUserUid
+                    targetUserUid = targetUserUid,
+                    targetUserEmail = targetUserEmail,
+                    targetUser = targetUser
                 )
                 false
             }
@@ -559,38 +756,23 @@ class UrgentOverlayWindowService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        CallAndOverlayHelper.wakeUpScreenImmediately(this, 18_000L)
-
-        val overlayDocId = intent.getStringExtra("overlayDocId") ?: ""
-        val title = intent.getStringExtra("title") ?: "Thinking of You 💖"
-        val message = intent.getStringExtra("message") ?: "Jay sent you a special note right now!"
-        val imageUrl = intent.getStringExtra("imageUrl") ?: ""
-        val theme = intent.getStringExtra("theme")
-            ?: intent.getStringExtra("popupColor")
-            ?: "velvet-rose"
-        val fontStyle = intent.getStringExtra("fontStyle") ?: "romantic-serif"
-        val phoneNumber = intent.getStringExtra("phoneNumber") ?: ""
-        val buttonItemsJson = intent.getStringExtra("buttonItems")
-            ?: intent.getStringExtra("buttonItemsJson")
-            ?: ""
-        val buttonsJson = intent.getStringExtra("buttons")
-            ?: intent.getStringExtra("buttonsJson")
-            ?: ""
-        val notificationId = intent.getIntExtra("notificationId", CallAndOverlayHelper.URGENT_NOTIFICATION_ID)
-        val targetUserUid = intent.getStringExtra("targetUserUid") ?: ""
-
-        showOverlayDirectly(
+    private fun promoteToForeground(
+        overlayDocId: String,
+        title: String,
+        message: String,
+        imageUrl: String,
+        theme: String,
+        fontStyle: String,
+        phoneNumber: String,
+        buttonItemsJson: String,
+        buttonsJson: String,
+        notificationId: Int,
+        channelId: String,
+        targetUserUid: String,
+        targetUserEmail: String,
+        targetUser: String
+    ) {
+        val fgNotification = CallAndOverlayHelper.buildOverlayFullScreenNotification(
             context = applicationContext,
             overlayDocId = overlayDocId,
             title = title,
@@ -602,15 +784,290 @@ class UrgentOverlayWindowService : Service() {
             buttonItemsJson = buttonItemsJson,
             buttonsJson = buttonsJson,
             notificationId = notificationId,
+            channelId = channelId,
             targetUserUid = targetUserUid,
-            onBlockedByOem = { stopSelf() }
+            targetUserEmail = targetUserEmail,
+            targetUser = targetUser
         )
 
-        return START_NOT_STICKY
+        val fgsType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+
+        try {
+            ServiceCompat.startForeground(this, notificationId, fgNotification, fgsType)
+        } catch (e: Exception) {
+            Log.e(TAG, "ServiceCompat.startForeground error: ${e.message}", e)
+        }
+
+        val cleanImageUrl = imageUrl.trim()
+        if (cleanImageUrl.startsWith("http://") || cleanImageUrl.startsWith("https://")) {
+            ioExecutor.execute {
+                val downloadedAvatar = CallAndOverlayHelper.loadNotificationAvatarBitmap(applicationContext, cleanImageUrl)
+                if (downloadedAvatar != null) {
+                    mainHandler.post {
+                        try {
+                            val updatedNotification = CallAndOverlayHelper.buildOverlayFullScreenNotification(
+                                context = applicationContext,
+                                overlayDocId = overlayDocId,
+                                title = title,
+                                message = message,
+                                imageUrl = imageUrl,
+                                theme = theme,
+                                fontStyle = fontStyle,
+                                phoneNumber = phoneNumber,
+                                buttonItemsJson = buttonItemsJson,
+                                buttonsJson = buttonsJson,
+                                notificationId = notificationId,
+                                channelId = channelId,
+                                targetUserUid = targetUserUid,
+                                targetUserEmail = targetUserEmail,
+                                targetUser = targetUser,
+                                avatarOverride = downloadedAvatar
+                            )
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                            nm?.notify(notificationId, updatedNotification)
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopForegroundAndSelf() {
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {}
+        stopSelf()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Restore sticky payload if Android restarted this START_STICKY service with a null intent
+        val savedPayload = if (intent == null) loadPendingOverlayPayload(applicationContext) else null
+        if (intent == null && savedPayload == null) {
+            // Satisfy Android O+ foreground contract before stopping if started via startForegroundService
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                promoteToForeground(
+                    overlayDocId = "",
+                    title = "Kashishhh 💖",
+                    message = "Alert dismissed",
+                    imageUrl = "",
+                    theme = "velvet-rose",
+                    fontStyle = "romantic-serif",
+                    phoneNumber = "",
+                    buttonItemsJson = "",
+                    buttonsJson = "",
+                    notificationId = CallAndOverlayHelper.URGENT_NOTIFICATION_ID,
+                    channelId = SoundCacheManager.OVERLAY_CHANNEL_ID,
+                    targetUserUid = "",
+                    targetUserEmail = "",
+                    targetUser = ""
+                )
+            }
+            stopForegroundAndSelf()
+            return START_NOT_STICKY
+        }
+
+        val overlayDocId = intent?.getStringExtra("overlayDocId")
+            ?: savedPayload?.optString("overlayDocId", "")
+            ?: ""
+        val title = intent?.getStringExtra("title")
+            ?: savedPayload?.optString("title", "Thinking of You 💖")
+            ?: "Thinking of You 💖"
+        val message = intent?.getStringExtra("message")
+            ?: savedPayload?.optString("message", "Jay sent you a special note right now!")
+            ?: "Jay sent you a special note right now!"
+        val imageUrl = intent?.getStringExtra("imageUrl")
+            ?: savedPayload?.optString("imageUrl", "")
+            ?: ""
+        val theme = intent?.getStringExtra("theme")
+            ?: intent?.getStringExtra("popupColor")
+            ?: savedPayload?.optString("theme", "velvet-rose")
+            ?: "velvet-rose"
+        val fontStyle = intent?.getStringExtra("fontStyle")
+            ?: savedPayload?.optString("fontStyle", "romantic-serif")
+            ?: "romantic-serif"
+        val soundUrl = intent?.getStringExtra("soundUrl")
+            ?: savedPayload?.optString("soundUrl", "")
+            ?: ""
+        val phoneNumber = (intent?.getStringExtra("phoneNumber")
+            ?: savedPayload?.optString("phoneNumber", "")
+            ?: "").ifBlank { CallAndOverlayHelper.getCachedPhoneNumber(applicationContext) }
+        val buttonItemsJson = intent?.getStringExtra("buttonItems")
+            ?: intent?.getStringExtra("buttonItemsJson")
+            ?: savedPayload?.optString("buttonItems", "")
+            ?: ""
+        val buttonsJson = intent?.getStringExtra("buttons")
+            ?: intent?.getStringExtra("buttonsJson")
+            ?: savedPayload?.optString("buttons", "")
+            ?: ""
+        val channelId = (intent?.getStringExtra("channelId")
+            ?: savedPayload?.optString("channelId", "")
+            ?: "").ifBlank { SoundCacheManager.OVERLAY_CHANNEL_ID }
+        val notificationId = intent?.getIntExtra("notificationId", CallAndOverlayHelper.URGENT_NOTIFICATION_ID)
+            ?: savedPayload?.optInt("notificationId", CallAndOverlayHelper.URGENT_NOTIFICATION_ID)
+            ?: CallAndOverlayHelper.URGENT_NOTIFICATION_ID
+        val targetUserUid = (intent?.getStringExtra("targetUserUid")
+            ?: savedPayload?.optString("targetUserUid", "")
+            ?: "").trim()
+        val targetUserEmail = (intent?.getStringExtra("targetUserEmail")
+            ?: savedPayload?.optString("targetUserEmail", "")
+            ?: "").trim()
+        val targetUser = (intent?.getStringExtra("targetUser")
+            ?: savedPayload?.optString("targetUser", "")
+            ?: "").trim()
+
+        // Immediately promote to Android 14 specialUse ForegroundService (with FullScreenIntent notification)
+        // BEFORE any early return to comply strictly with Android 14 foreground service start timing.
+        promoteToForeground(
+            overlayDocId = overlayDocId,
+            title = title,
+            message = message,
+            imageUrl = imageUrl,
+            theme = theme,
+            fontStyle = fontStyle,
+            phoneNumber = phoneNumber,
+            buttonItemsJson = buttonItemsJson,
+            buttonsJson = buttonsJson,
+            notificationId = notificationId,
+            channelId = channelId,
+            targetUserUid = targetUserUid,
+            targetUserEmail = targetUserEmail,
+            targetUser = targetUser
+        )
+
+        // Strict targetUserEmail + multi-field recipient verification inside the ForegroundService
+        val effectiveTargetEmail = when {
+            targetUserEmail.isNotBlank() -> targetUserEmail
+            targetUser.contains("@") -> targetUser
+            else -> ""
+        }
+        val emailMismatch = effectiveTargetEmail.isNotBlank() && run {
+            val loggedInEmail = PermissionReporter.getSavedUserEmail(applicationContext).trim()
+            loggedInEmail.isBlank() || !loggedInEmail.equals(effectiveTargetEmail, ignoreCase = true)
+        }
+        if (emailMismatch || !PermissionReporter.isTargetedToCurrentUser(
+                context = applicationContext,
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
+            )
+        ) {
+            Log.d(TAG, "ForegroundService overlay not for current user (targetEmail=$targetUserEmail, targetUid=$targetUserUid), stopping")
+            clearPendingOverlayPayload(applicationContext)
+            stopForegroundAndSelf()
+            return START_NOT_STICKY
+        }
+
+        // Persist payload so START_STICKY can restore the overlay if Android reclaims the process before reply
+        savePendingOverlayPayload(
+            context = applicationContext,
+            overlayDocId = overlayDocId,
+            title = title,
+            message = message,
+            imageUrl = imageUrl,
+            theme = theme,
+            fontStyle = fontStyle,
+            soundUrl = soundUrl,
+            phoneNumber = phoneNumber,
+            buttonItemsJson = buttonItemsJson,
+            buttonsJson = buttonsJson,
+            channelId = channelId,
+            notificationId = notificationId,
+            targetUserUid = targetUserUid,
+            targetUserEmail = targetUserEmail,
+            targetUser = targetUser
+        )
+
+        if (overlayDocId.isNotBlank()) {
+            FirestoreOverlayBackgroundService.markOverlaySeenLocally(applicationContext, overlayDocId)
+        }
+        if (phoneNumber.isNotBlank()) {
+            CallAndOverlayHelper.saveCachedPhoneNumber(applicationContext, phoneNumber)
+        }
+
+        // Wake the screen, vibrate, and play custom sound (if configured)
+        CallAndOverlayHelper.wakeUpScreenImmediately(applicationContext, 25_000L)
+        CallAndOverlayHelper.vibrateHeartbeat(applicationContext)
+        if (soundUrl.isNotBlank() && soundUrl != "silent") {
+            SoundCacheManager.playSoundUrlAsync(applicationContext, soundUrl, allowDefaultFallback = false)
+        }
+
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isScreenInteractive = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
+                pm?.isInteractive == true
+            } else {
+                @Suppress("DEPRECATION")
+                pm?.isScreenOn == true
+            }
+        } catch (_: Exception) {
+            true
+        }
+        val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        val isKeyguardLocked = try {
+            km?.isKeyguardLocked == true
+        } catch (_: Exception) {
+            false
+        }
+        val canDraw = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)
+
+        if (canDraw && isScreenInteractive && !isKeyguardLocked) {
+            UrgentOverlayFallbackActivity.finishActiveInstance()
+            showOverlayDirectly(
+                context = applicationContext,
+                overlayDocId = overlayDocId,
+                title = title,
+                message = message,
+                imageUrl = imageUrl,
+                theme = theme,
+                fontStyle = fontStyle,
+                phoneNumber = phoneNumber,
+                buttonItemsJson = buttonItemsJson,
+                buttonsJson = buttonsJson,
+                notificationId = notificationId,
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
+            )
+        } else {
+            // Device is locked, screen was off, or overlay permission unavailable:
+            // The ForegroundService notification already carries FullScreenIntent (CATEGORY_CALL / PRIORITY_MAX),
+            // and we also launch UrgentOverlayFallbackActivity directly to wake over the lockscreen.
+            dismissActiveOverlay()
+            val fallbackIntent = CallAndOverlayHelper.buildFallbackOverlayIntent(
+                context = applicationContext,
+                overlayDocId = overlayDocId,
+                title = title,
+                message = message,
+                imageUrl = imageUrl,
+                theme = theme,
+                fontStyle = fontStyle,
+                phoneNumber = phoneNumber,
+                buttonItemsJson = buttonItemsJson,
+                buttonsJson = buttonsJson,
+                notificationId = notificationId,
+                targetUserUid = targetUserUid,
+                targetUserEmail = targetUserEmail,
+                targetUser = targetUser
+            )
+            try {
+                startActivity(fallbackIntent)
+            } catch (e: Exception) {
+                Log.w(TAG, "Lockscreen fallback startActivity note (FullScreenIntent active): ${e.message}")
+            }
+        }
+
+        return START_STICKY
     }
 
     override fun onDestroy() {
         dismissActiveOverlay()
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {}
         super.onDestroy()
     }
 }

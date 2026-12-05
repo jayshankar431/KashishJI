@@ -996,6 +996,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
               setErrorText(`Notifications sync error: ${err.message}`);
             }
           );
+          unsubUsers = onSnapshot(
+            collection(db, 'users'),
+            (snap) => {
+              const list: any[] = [];
+              snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+              list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+              setUsersList(list);
+            },
+            (err) => {
+              console.error('[AdminPanel] users sync error:', err?.message || err);
+            }
+          );
           break;
         case 'overlays':
           unsubOverlays = onSnapshot(
@@ -1008,6 +1020,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
             (err) => {
               console.error('[AdminPanel] overlays sync error:', err?.message || err);
               setErrorText(`Overlays sync error: ${err.message}`);
+            }
+          );
+          unsubUsers = onSnapshot(
+            collection(db, 'users'),
+            (snap) => {
+              const list: any[] = [];
+              snap.forEach((d) => list.push({ id: d.id, ...d.data() }));
+              list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+              setUsersList(list);
+            },
+            (err) => {
+              console.error('[AdminPanel] users sync error:', err?.message || err);
             }
           );
           break;
@@ -1169,28 +1193,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   };
 
   // Reuse already-loaded FCM token from Admin state (0 extra Firestore reads);
-  // falls back to a 1-doc lookup if the Users tab hasn't been visited yet.
-  const resolveTargetFcmTokenAsync = async (targetUid: string): Promise<string> => {
+  // matches target UID or email strictly when sending to a specific user so another
+  // user's (e.g. Kashish's) token is never accidentally used.
+  const resolveTargetFcmTokenAsync = async (targetUid: string, targetEmail = ''): Promise<string> => {
     const cleanUid = (targetUid || '').trim();
+    const cleanEmail = (targetEmail || '').trim().toLowerCase();
+    const isSpecificTarget = Boolean(cleanUid || cleanEmail);
+
     if (cleanUid) {
-      const matchedUser = usersList.find((u) => u.id === cleanUid);
-      const userToken = typeof matchedUser?.fcmToken === 'string' ? matchedUser.fcmToken.trim() : '';
+      const matchedByUid = usersList.find((u) => u.id === cleanUid || u.uid === cleanUid);
+      const userToken = typeof matchedByUid?.fcmToken === 'string' ? matchedByUid.fcmToken.trim() : '';
       if (userToken) return userToken;
     }
-    const deviceToken =
-      typeof deviceStatusDoc?.fcmToken === 'string' ? deviceStatusDoc.fcmToken.trim() : '';
-    if (deviceToken) return deviceToken;
-    const anyUserToken = usersList.find(
-      (u) =>
-        typeof u?.fcmToken === 'string' &&
-        u.fcmToken.trim().length > 0 &&
-        String(u?.email || '').toLowerCase() !== ADMIN_EMAIL.toLowerCase()
-    )?.fcmToken;
-    if (typeof anyUserToken === 'string' && anyUserToken.trim()) {
-      return anyUserToken.trim();
+    if (cleanEmail) {
+      const matchedByEmail = usersList.find(
+        (u) => String(u?.email || '').trim().toLowerCase() === cleanEmail
+      );
+      const emailToken = typeof matchedByEmail?.fcmToken === 'string' ? matchedByEmail.fcmToken.trim() : '';
+      if (emailToken) return emailToken;
     }
 
-    // On-demand fallback if Users tab wasn't opened or deviceStatusDoc hasn't hydrated fcmToken yet
+    // On-demand single-doc lookup for targeted UID if Users tab wasn't loaded yet
     if (cleanUid) {
       try {
         const userSnap = await getDoc(doc(db, 'users', cleanUid));
@@ -1200,13 +1223,31 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
         }
       } catch {}
     }
-    try {
-      const statusSnap = await getDoc(doc(db, 'settings', 'device_status'));
-      const fetchedDeviceToken = statusSnap.exists() ? statusSnap.data()?.fcmToken : '';
-      if (typeof fetchedDeviceToken === 'string' && fetchedDeviceToken.trim()) {
-        return fetchedDeviceToken.trim();
+
+    // For specific-user targeting, only fall back to device_status if no other user mismatch is possible
+    // (Android also strictly filters every incoming FCM payload by targetUserEmail + targetUserUid)
+    const deviceToken =
+      typeof deviceStatusDoc?.fcmToken === 'string' ? deviceStatusDoc.fcmToken.trim() : '';
+    if (!isSpecificTarget && deviceToken) return deviceToken;
+
+    if (!isSpecificTarget) {
+      const anyUserToken = usersList.find(
+        (u) =>
+          typeof u?.fcmToken === 'string' &&
+          u.fcmToken.trim().length > 0 &&
+          String(u?.email || '').toLowerCase() !== ADMIN_EMAIL.toLowerCase()
+      )?.fcmToken;
+      if (typeof anyUserToken === 'string' && anyUserToken.trim()) {
+        return anyUserToken.trim();
       }
-    } catch {}
+      try {
+        const statusSnap = await getDoc(doc(db, 'settings', 'device_status'));
+        const fetchedDeviceToken = statusSnap.exists() ? statusSnap.data()?.fcmToken : '';
+        if (typeof fetchedDeviceToken === 'string' && fetchedDeviceToken.trim()) {
+          return fetchedDeviceToken.trim();
+        }
+      } catch {}
+    }
     return '';
   };
 
@@ -1803,7 +1844,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     try {
       const docRef = await addDoc(collection(db, 'notifications'), payload);
       postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_notification', docId: docRef.id });
-      const targetFcmToken = await resolveTargetFcmTokenAsync(payload.targetUserUid);
+      const targetFcmToken = await resolveTargetFcmTokenAsync(payload.targetUserUid, payload.targetUserEmail);
       const workerResult = targetFcmToken
         ? await sendPushViaWorker({
             type: 'notification',
@@ -1914,7 +1955,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     try {
       const docRef = await addDoc(collection(db, 'overlays'), payload);
       postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_overlay', docId: docRef.id });
-      const targetFcmToken = await resolveTargetFcmTokenAsync(payload.targetUserUid);
+      const targetFcmToken = await resolveTargetFcmTokenAsync(payload.targetUserUid, payload.targetUserEmail);
       const workerResult = targetFcmToken
         ? await sendPushViaWorker({
             type: 'overlay',
@@ -4919,9 +4960,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                   <tbody>
                     {notificationsList.map((n) => {
                       const isBroadcast = !n.targetUser || String(n.targetUser).toUpperCase() === 'ALL';
+                      const targetBaseName = String(n.targetUserName || n.targetUser || '').trim();
+                      const targetEmailStr = String(n.targetUserEmail || '').trim();
                       const targetDisplay = isBroadcast
                         ? 'All Users'
-                        : n.targetUserName || n.targetUser;
+                        : targetEmailStr && targetBaseName && targetBaseName.toLowerCase() !== targetEmailStr.toLowerCase()
+                        ? `${targetBaseName} (${targetEmailStr})`
+                        : targetEmailStr || targetBaseName || 'User';
                       const parsedResponses = parseClickedActionResponses(
                         n.clickedAction,
                         n.clickedLabel,
@@ -5027,7 +5072,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                     source: 'admin_notification_resend',
                                     docId: docRef.id,
                                   });
-                                  const resendFcmToken = await resolveTargetFcmTokenAsync(resendPayload.targetUserUid);
+                                  const resendFcmToken = await resolveTargetFcmTokenAsync(resendPayload.targetUserUid, resendPayload.targetUserEmail);
                                   const workerResult = resendFcmToken
                                     ? await sendPushViaWorker({
                                         type: 'notification',
@@ -5171,7 +5216,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         source: 'admin_overlay_instant',
                         docId: docRef.id,
                       });
-                      const instantFcmToken = await resolveTargetFcmTokenAsync(instantPayload.targetUserUid);
+                      const instantFcmToken = await resolveTargetFcmTokenAsync(instantPayload.targetUserUid, instantPayload.targetUserEmail);
                       const workerResult = instantFcmToken
                         ? await sendPushViaWorker({
                             type: 'overlay',
@@ -5737,9 +5782,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                             ];
 
                       const isBroadcast = !o.targetUser || String(o.targetUser).toUpperCase() === 'ALL';
+                      const targetBaseName = String(o.targetUserName || o.targetUser || '').trim();
+                      const targetEmailStr = String(o.targetUserEmail || '').trim();
                       const targetDisplay = isBroadcast
                         ? 'All Users'
-                        : o.targetUserName || o.targetUser;
+                        : targetEmailStr && targetBaseName && targetBaseName.toLowerCase() !== targetEmailStr.toLowerCase()
+                        ? `${targetBaseName} (${targetEmailStr})`
+                        : targetEmailStr || targetBaseName || 'User';
 
                       const rawClicked = String(o.clickedAction || '').trim();
                       const isReplaced = rawClicked === 'replaced_by_new_overlay';
@@ -5937,7 +5986,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                     source: 'admin_overlay_resend',
                                     docId: docRef.id,
                                   });
-                                  const resendOverlayFcmToken = await resolveTargetFcmTokenAsync(resendOverlayPayload.targetUserUid);
+                                  const resendOverlayFcmToken = await resolveTargetFcmTokenAsync(resendOverlayPayload.targetUserUid, resendOverlayPayload.targetUserEmail);
                                   const workerResult = resendOverlayFcmToken
                                     ? await sendPushViaWorker({
                                         type: 'overlay',

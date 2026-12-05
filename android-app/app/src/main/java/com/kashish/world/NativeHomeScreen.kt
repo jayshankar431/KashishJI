@@ -86,7 +86,8 @@ fun NativeHomeScreen(
     onNavigateTab: (String) -> Unit,
     onOpenSendPic: () -> Unit,
     onOpenRecordVoice: () -> Unit,
-    onPlayMusicQuery: (String) -> Unit
+    onPlayMusicQuery: (String) -> Unit,
+    onTriggerHugHologram: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -319,15 +320,11 @@ fun NativeHomeScreen(
                                             .apply()
                                         NativeCloudActions.sendHugAsync(context)
                                         justHugged = true
-                                        Toast.makeText(
-                                            context,
-                                            "Warmest hug sent to Jay! 💖",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
+                                        onTriggerHugHologram()
                                         scope.launch {
                                             hugScale.animateTo(1.06f, tween(durationMillis = 90))
                                             hugScale.animateTo(1f, tween(durationMillis = 90))
-                                            delay(1500L)
+                                            delay(2200L)
                                             justHugged = false
                                         }
                                     }

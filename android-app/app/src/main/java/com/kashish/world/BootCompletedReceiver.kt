@@ -4,12 +4,19 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import java.util.concurrent.Executors
 
 /**
- * Automatically starts the silent Truecaller-style Firebase Overlay Background Watcher
+ * Automatically wakes the silent Truecaller-style Firebase Overlay Background Watcher
  * whenever the phone boots up, the app is updated, or the silent heartbeat alarm fires.
+ * Uses goAsync() to run the overlay/notification check directly so Android 12-14 background
+ * service restrictions never block background overlay delivery.
  */
 class BootCompletedReceiver : BroadcastReceiver() {
+    companion object {
+        private val receiverExecutor = Executors.newSingleThreadExecutor()
+    }
+
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         if (
@@ -19,8 +26,30 @@ class BootCompletedReceiver : BroadcastReceiver() {
             action == "com.htc.intent.action.QUICKBOOT_POWERON" ||
             action == FirestoreOverlayBackgroundService.ACTION_SILENT_HEARTBEAT
         ) {
-            Log.d("BootCompletedReceiver", "Ensuring silent FirestoreOverlayBackgroundService on $action")
-            FirestoreOverlayBackgroundService.startServiceSafely(context)
+            Log.d("BootCompletedReceiver", "Waking overlay background check on $action")
+            val appCtx = context.applicationContext
+            val hasFcm = FirestoreOverlayBackgroundService.hasActiveFcmPush(appCtx)
+            if (!hasFcm) {
+                FirestoreOverlayBackgroundService.scheduleSilentHeartbeat(appCtx)
+            }
+            FirestoreOverlayBackgroundService.startServiceSafely(appCtx)
+            if (hasFcm && action == FirestoreOverlayBackgroundService.ACTION_SILENT_HEARTBEAT) {
+                return
+            }
+            val pendingResult = goAsync()
+            receiverExecutor.execute {
+                try {
+                    if (PermissionReporter.hasValidOrRefreshableSession(appCtx)) {
+                        FirestoreOverlayBackgroundService.triggerInitialLaunchCheck(appCtx, respectCooldown = true)
+                    }
+                } catch (e: Exception) {
+                    Log.w("BootCompletedReceiver", "Heartbeat check note: ${e.message}")
+                } finally {
+                    try {
+                        pendingResult.finish()
+                    } catch (_: Exception) {}
+                }
+            }
         }
     }
 }
