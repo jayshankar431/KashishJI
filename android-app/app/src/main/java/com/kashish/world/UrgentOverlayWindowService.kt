@@ -581,8 +581,12 @@ class UrgentOverlayWindowService : Service() {
             ?: "velvet-rose"
         val fontStyle = intent.getStringExtra("fontStyle") ?: "romantic-serif"
         val phoneNumber = intent.getStringExtra("phoneNumber") ?: ""
-        val buttonItemsJson = intent.getStringExtra("buttonItems") ?: ""
-        val buttonsJson = intent.getStringExtra("buttons") ?: ""
+        val buttonItemsJson = intent.getStringExtra("buttonItems")
+            ?: intent.getStringExtra("buttonItemsJson")
+            ?: ""
+        val buttonsJson = intent.getStringExtra("buttons")
+            ?: intent.getStringExtra("buttonsJson")
+            ?: ""
         val notificationId = intent.getIntExtra("notificationId", CallAndOverlayHelper.URGENT_NOTIFICATION_ID)
         val targetUserUid = intent.getStringExtra("targetUserUid") ?: ""
 

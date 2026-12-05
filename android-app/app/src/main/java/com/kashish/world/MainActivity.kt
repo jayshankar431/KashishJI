@@ -378,7 +378,12 @@ class MainActivity : AppCompatActivity() {
         // Only access Firestore when FirebaseApp is initialized (prevents IllegalStateException)
         if (com.google.firebase.FirebaseApp.getApps(this).isEmpty()) return
 
-        val firestore = FirebaseFirestore.getInstance()
+        val firestore = try {
+            FirebaseFirestore.getInstance()
+        } catch (e: Exception) {
+            android.util.Log.w("MainActivity", "FirebaseFirestore unavailable: ${e.message}")
+            return
+        }
         userStatusListener = firestore.collection("users").document(uid)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {

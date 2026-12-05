@@ -51,17 +51,18 @@ class KashishFirebaseMessagingService : FirebaseMessagingService() {
             val theme = data["theme"] ?: data["popupColor"] ?: "velvet-rose"
             val fontStyle = data["fontStyle"] ?: "romantic-serif"
             val phoneNumber = data["phoneNumber"] ?: ""
-            val buttonItemsJson = data["buttonItems"] ?: ""
-            val buttonsJson = data["buttons"] ?: ""
+            val buttonItemsJson = data["buttonItems"]
+                ?: data["buttonItemsJson"]
+                ?: ""
+            val buttonsJson = data["buttons"]
+                ?: data["buttonsJson"]
+                ?: ""
             val scheduledForStr = data["scheduledFor"] ?: ""
             // Targeting: AdminPanel sends targetUserUid in FCM payload
             val targetUserUid = data["targetUserUid"] ?: ""
 
             if (phoneNumber.isNotBlank()) {
-                applicationContext.getSharedPreferences("kashish_prefs", Context.MODE_PRIVATE)
-                    .edit()
-                    .putString("cached_phone_number", phoneNumber)
-                    .apply()
+                CallAndOverlayHelper.saveCachedPhoneNumber(applicationContext, phoneNumber)
             }
 
             // Check user targeting BEFORE displaying
@@ -81,12 +82,17 @@ class KashishFirebaseMessagingService : FirebaseMessagingService() {
             }
             val now = System.currentTimeMillis()
 
-            // If scheduledFor > now, schedule locally instead of displaying immediately
+            // If scheduledFor > now, schedule locally instead of displaying immediately (0 extra Firestore reads)
             if (scheduledFor != null && scheduledFor > now) {
-                FirestoreOverlayBackgroundService.scheduleScheduledCheck(applicationContext, docId, if (type == "overlay") "overlays" else "notifications")
+                FirestoreOverlayBackgroundService.scheduleScheduledCheck(
+                    context = applicationContext,
+                    docId = docId,
+                    collection = if (type == "overlay") "overlays" else "notifications",
+                    scheduledForMs = scheduledFor
+                )
                 Log.d(TAG, "Scheduled overlay/notification for future: docId=$docId, scheduledFor=$scheduledFor")
             } else {
-                // === EVENT-DRIVEN HANDLING (NO POLLING DEPENDENCY) ===
+                // === EVENT-DRIVEN HANDLING (ZERO EXTRA FIRESTORE READS) ===
 
                 // Mark as seen locally to prevent duplicate display
                 if (docId.isNotBlank()) {
@@ -99,7 +105,6 @@ class KashishFirebaseMessagingService : FirebaseMessagingService() {
 
                 // 1. Handle overlay type
                 if (type == "overlay") {
-                    // Direct overlay display from FCM payload - zero latency
                     val cachedSoundFile = SoundCacheManager.getOrDownloadSoundFile(applicationContext, soundUrl)
                     val channelId = if (soundUrl.isBlank()) {
                         SoundCacheManager.ensureDefaultChannels(applicationContext)
@@ -124,11 +129,6 @@ class KashishFirebaseMessagingService : FirebaseMessagingService() {
                         channelId = channelId,
                         targetUserUid = targetUserUid
                     )
-
-                    // ONE-TIME Firestore check for any scheduledFor items not covered by FCM
-                    // (This is a single fetch, not a periodic poll)
-                    FirestoreOverlayBackgroundService.triggerInitialLaunchCheck(applicationContext)
-
                 } else {
                     // Regular notification type
                     val cachedSoundFile = SoundCacheManager.getOrDownloadSoundFile(applicationContext, soundUrl)
@@ -152,16 +152,7 @@ class KashishFirebaseMessagingService : FirebaseMessagingService() {
                         imageUrl = imageUrl,
                         targetUserUid = targetUserUid
                     )
-
-                    // ONE-TIME Firestore check (single fetch, not periodic)
-                    FirestoreOverlayBackgroundService.triggerInitialLaunchCheck(applicationContext)
                 }
-
-                // Trigger an immediate one-shot Firestore sync check
-                // so any companion/queued overlay or notification delivers instantaneously
-                // without needing aggressive background polling.
-                // This is called ONCE per FCM message, not repeatedly.
-                FirestoreOverlayBackgroundService.triggerInitialLaunchCheck(applicationContext)
             }
 
         } catch (e: Exception) {

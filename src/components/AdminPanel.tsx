@@ -55,7 +55,8 @@ import {
   PopupButtonAction,
   PopupButtonItem,
 } from '../siteContent';
-import { CONFIG, cloudflareWorker } from '../config';
+import { CONFIG } from '../config';
+import { sendPushViaWorker } from '../services/worker';
 import { audioCache } from '../services/audioCache';
 import { romanticAudio } from '../audio';
 import {
@@ -1166,6 +1167,20 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     };
   };
 
+  // Reuse already-loaded FCM token from Admin state (0 extra Firestore reads);
+  // Worker falls back to a 1-doc Firestore REST lookup only if empty.
+  const resolveTargetFcmToken = (targetUid: string): string => {
+    const cleanUid = (targetUid || '').trim();
+    if (cleanUid) {
+      const matchedUser = usersList.find((u) => u.id === cleanUid);
+      const userToken = typeof matchedUser?.fcmToken === 'string' ? matchedUser.fcmToken.trim() : '';
+      if (userToken) return userToken;
+    }
+    const deviceToken =
+      typeof deviceStatusDoc?.fcmToken === 'string' ? deviceStatusDoc.fcmToken.trim() : '';
+    return deviceToken;
+  };
+
   const handleApproveUser = async (userItem: any) => {
     const uid = userItem.id;
     try {
@@ -1757,49 +1772,41 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     };
 
     try {
-      await addDoc(collection(db, 'notifications'), payload);
-      postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_notification' });
-      // Also call Cloudflare Worker for FCM push delivery
-      try {
-        const workerResponse = await fetch(`${cloudflareWorker.url}/send`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Admin-Secret': cloudflareWorker.adminSecret,
-          },
-          body: JSON.stringify({
-            type: 'notification',
-            title: payload.title,
-            message: payload.message,
-            imageUrl: payload.imageUrl || '',
-            soundUrl: payload.soundUrl || '',
-            buttons: payload.buttons || [],
-            targetUser: payload.targetUser || 'ALL',
-            targetUserName: payload.targetUserName || 'All Users',
-            targetUserEmail: payload.targetUserEmail || '',
-            targetUserUid: payload.targetUserUid || '',
-            createdAt: payload.createdAt,
-            scheduledFor: payload.scheduledFor,
-            status: payload.status || 'sent',
-            seen: false,
-          }),
-        });
-        if (!workerResponse.ok) {
-          const errText = await workerResponse.text();
-          console.warn(`Cloudflare Worker notification send failed: HTTP ${workerResponse.status} - ${errText}`);
-        }
-      } catch (workerErr) {
-        console.warn('Cloudflare Worker notification send failed:', workerErr);
-      }
+      const docRef = await addDoc(collection(db, 'notifications'), payload);
+      postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_notification', docId: docRef.id });
+      const workerResult = await sendPushViaWorker({
+        type: 'notification',
+        id: docRef.id,
+        title: payload.title,
+        message: payload.message,
+        imageUrl: payload.imageUrl || '',
+        soundUrl: payload.soundUrl || '',
+        phoneNumber: callNumberInput.trim(),
+        buttons: payload.buttons || [],
+        targetUser: payload.targetUser || 'ALL',
+        targetUserName: payload.targetUserName || 'All Users',
+        targetUserEmail: payload.targetUserEmail || '',
+        targetUserUid: payload.targetUserUid || '',
+        fcmToken: resolveTargetFcmToken(payload.targetUserUid),
+        createdAt: payload.createdAt,
+        scheduledFor: payload.scheduledFor,
+      });
       setNotifTitle('');
       setNotifMessage('');
       setNotifImage('');
       setNotifScheduleTime('');
-      notifyStatus(
-        scheduledMs
-          ? `Notification scheduled for ${targetMeta.targetUserName}.`
-          : `Notification sent live to ${targetMeta.targetUserName}!`
-      );
+      if (!workerResult.ok) {
+        notifyStatus(
+          `Saved to Firestore, but Worker push failed (${workerResult.error || 'Unknown error'}).`,
+          true
+        );
+      } else {
+        notifyStatus(
+          scheduledMs
+            ? `Notification scheduled for ${targetMeta.targetUserName}.`
+            : `Notification sent live to ${targetMeta.targetUserName}!`
+        );
+      }
     } catch (err: any) {
       notifyStatus(`Notification error: ${err?.message || 'Permission denied'}`, true);
     }
@@ -1869,45 +1876,40 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     };
 
     try {
-      await addDoc(collection(db, 'overlays'), payload);
-      postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_overlay' });
-      // Also call Cloudflare Worker for FCM push delivery
-      try {
-        const workerResponse = await fetch(`${cloudflareWorker.url}/send`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Admin-Secret': cloudflareWorker.adminSecret,
-          },
-          body: JSON.stringify({
-            type: 'overlay',
-            title: payload.title,
-            message: payload.message,
-            imageUrl: payload.imageUrl || '',
-            soundUrl: payload.soundUrl || '',
-            buttons: payload.buttons || [],
-            targetUser: payload.targetUser || 'ALL',
-            targetUserName: payload.targetUserName || 'All Users',
-            targetUserEmail: payload.targetUserEmail || '',
-            targetUserUid: payload.targetUserUid || '',
-            createdAt: payload.createdAt,
-            scheduledFor: payload.scheduledFor,
-            status: payload.status || 'sent',
-            dismissed: false,
-          }),
-        });
-        if (!workerResponse.ok) {
-          const errText = await workerResponse.text();
-          console.warn(`Cloudflare Worker overlay send failed: HTTP ${workerResponse.status} - ${errText}`);
-        }
-      } catch (workerErr) {
-        console.warn('Cloudflare Worker overlay send failed:', workerErr);
+      const docRef = await addDoc(collection(db, 'overlays'), payload);
+      postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_overlay', docId: docRef.id });
+      const workerResult = await sendPushViaWorker({
+        type: 'overlay',
+        id: docRef.id,
+        overlayDocId: docRef.id,
+        title: payload.title,
+        message: payload.message,
+        imageUrl: payload.imageUrl || '',
+        soundUrl: payload.soundUrl || '',
+        theme: payload.theme,
+        fontStyle: payload.fontStyle,
+        phoneNumber: callNumberInput.trim(),
+        buttons: payload.buttons || [],
+        targetUser: payload.targetUser || 'ALL',
+        targetUserName: payload.targetUserName || 'All Users',
+        targetUserEmail: payload.targetUserEmail || '',
+        targetUserUid: payload.targetUserUid || '',
+        fcmToken: resolveTargetFcmToken(payload.targetUserUid),
+        createdAt: payload.createdAt,
+        scheduledFor: payload.scheduledFor,
+      });
+      if (!workerResult.ok) {
+        notifyStatus(
+          `Overlay saved to Firestore, but Worker push failed (${workerResult.error || 'Unknown error'}).`,
+          true
+        );
+      } else {
+        notifyStatus(
+          scheduledMs && scheduledMs > now
+            ? `Overlay scheduled for ${targetMeta.targetUserName}.`
+            : `Live overlay sent to ${targetMeta.targetUserName}!`
+        );
       }
-      notifyStatus(
-        scheduledMs && scheduledMs > now
-          ? `Overlay scheduled for ${targetMeta.targetUserName}.`
-          : `Live overlay sent to ${targetMeta.targetUserName}!`
-      );
     } catch (err: any) {
       notifyStatus(`Overlay error: ${err?.message || 'Permission denied'}`, true);
     }
@@ -5066,7 +5068,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                           ).catch(() => {});
                         })
                       );
-                      await addDoc(collection(db, 'overlays'), {
+                      const instantPayload = {
                         title: ovTitle.trim() || 'Thinking of You, Kashish 💖',
                         message:
                           ovMessage.trim() ||
@@ -5084,8 +5086,42 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                         scheduledFor: null,
                         status: 'sent',
                         dismissed: false,
+                      };
+                      const docRef = await addDoc(collection(db, 'overlays'), instantPayload);
+                      postToAndroidBridge('TRIGGER_OVERLAY_CHECK', {
+                        source: 'admin_overlay_instant',
+                        docId: docRef.id,
                       });
-                      notifyStatus(`Instant Truecaller Wakeup + Overlay popup sent to ${targetMeta.targetUserName}!`);
+                      const workerResult = await sendPushViaWorker({
+                        type: 'overlay',
+                        id: docRef.id,
+                        overlayDocId: docRef.id,
+                        title: instantPayload.title,
+                        message: instantPayload.message,
+                        imageUrl: instantPayload.imageUrl,
+                        soundUrl: instantPayload.soundUrl,
+                        theme: instantPayload.theme,
+                        fontStyle: instantPayload.fontStyle,
+                        phoneNumber: callNumberInput.trim(),
+                        buttons: instantPayload.buttons,
+                        targetUser: instantPayload.targetUser,
+                        targetUserName: instantPayload.targetUserName,
+                        targetUserEmail: instantPayload.targetUserEmail,
+                        targetUserUid: instantPayload.targetUserUid,
+                        fcmToken: resolveTargetFcmToken(instantPayload.targetUserUid),
+                        createdAt: instantPayload.createdAt,
+                        scheduledFor: null,
+                      });
+                      if (!workerResult.ok) {
+                        notifyStatus(
+                          `Instant overlay saved to Firestore, but Worker push failed (${workerResult.error || 'Unknown error'}).`,
+                          true
+                        );
+                      } else {
+                        notifyStatus(
+                          `Instant Truecaller Wakeup + Overlay popup sent to ${targetMeta.targetUserName}!`
+                        );
+                      }
                     } catch (err: any) {
                       notifyStatus(`Overlay error: ${err?.message || 'Permission denied'}`, true);
                     }

@@ -475,6 +475,10 @@ object PermissionReporter {
     fun reportStatusAsync(context: Context, fcmTokenOverride: String? = null) {
         val appContext = context.applicationContext
         try {
+            if (com.google.firebase.FirebaseApp.getApps(appContext).isEmpty()) {
+                syncStatusToFirestore(appContext, fcmTokenOverride ?: getSavedFcmToken(appContext))
+                return
+            }
             FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
                 val resolvedToken = if (task.isSuccessful) {
                     val t = task.result ?: ""

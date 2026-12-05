@@ -185,6 +185,47 @@ class FirestoreOverlayBackgroundService : Service() {
             }
         }
 
+        private fun extractBooleanFromFields(fields: JSONObject, key: String): Boolean {
+            val v = fields.opt(key) ?: return false
+            return when (v) {
+                is JSONObject -> v.optBoolean("booleanValue", false)
+                is Boolean -> v
+                is String -> v.equals("true", ignoreCase = true)
+                else -> false
+            }
+        }
+
+        private fun extractButtonsJsonFromFields(fields: JSONObject): String {
+            val raw = fields.opt("buttonItems") ?: fields.opt("buttons") ?: return ""
+            return try {
+                if (raw is JSONObject) {
+                    if (raw.has("stringValue")) return raw.optString("stringValue", "")
+                    val values = raw.optJSONObject("arrayValue")?.optJSONArray("values") ?: return ""
+                    val out = JSONArray()
+                    for (i in 0 until values.length()) {
+                        val item = values.optJSONObject(i) ?: continue
+                        val mapFields = item.optJSONObject("mapValue")?.optJSONObject("fields")
+                        if (mapFields != null) {
+                            val obj = JSONObject()
+                            obj.put("label", mapFields.optJSONObject("label")?.optString("stringValue", "") ?: "")
+                            obj.put("action", mapFields.optJSONObject("action")?.optString("stringValue", "dismiss") ?: "dismiss")
+                            obj.put("payload", mapFields.optJSONObject("payload")?.optString("stringValue", "") ?: "")
+                            out.put(obj)
+                        } else if (item.has("stringValue")) {
+                            out.put(item.optString("stringValue", ""))
+                        }
+                    }
+                    out.toString()
+                } else if (raw is String) {
+                    raw
+                } else {
+                    ""
+                }
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
         /**
          * On-demand startup: called from Activity/Component when needed.
          * Starts real-time listeners if not already running.
@@ -217,7 +258,12 @@ class FirestoreOverlayBackgroundService : Service() {
                 return
             }
 
-            val firestore = FirebaseFirestore.getInstance()
+            val firestore = try {
+                FirebaseFirestore.getInstance()
+            } catch (e: Exception) {
+                Log.w(TAG, "FirebaseFirestore unavailable: ${e.message}")
+                return
+            }
 
             // Listener for overlays collection
             overlaysListener = firestore.collection("overlays")
@@ -233,6 +279,7 @@ class FirestoreOverlayBackgroundService : Service() {
                     for (doc in snapshots.documents) {
                         val docId = doc.id
                         val data = doc.data ?: continue
+                        if (data["dismissed"] == true) continue
 
                         // Extract targetUserUid directly from Map (handles String and nested REST formats)
                         val targetUserUidRaw = data["targetUserUid"] ?: ""
@@ -258,8 +305,8 @@ class FirestoreOverlayBackgroundService : Service() {
                                     displayOverlayFromMap(appCtx, docId, data, targetUserUid)
                                 }
                             } else if (scheduledFor > now) {
-                                // Schedule for future
-                                scheduleScheduledCheck(appCtx, docId, "overlays")
+                                // Schedule for future without main-thread network call
+                                scheduleScheduledCheck(appCtx, docId, "overlays", scheduledFor)
                             }
                         }
                     }
@@ -279,6 +326,7 @@ class FirestoreOverlayBackgroundService : Service() {
                     for (doc in snapshots.documents) {
                         val docId = doc.id
                         val data = doc.data ?: continue
+                        if (data["seen"] == true && !((data["clickedAction"] as? String).isNullOrBlank())) continue
 
                         // Extract targetUserUid directly from Map
                         val targetUserUidRaw = data["targetUserUid"] ?: ""
@@ -301,7 +349,7 @@ class FirestoreOverlayBackgroundService : Service() {
                                     displayNotificationFromMap(appCtx, docId, data, targetUserUid)
                                 }
                             } else if (scheduledFor > now) {
-                                scheduleScheduledCheck(appCtx, docId, "notifications")
+                                scheduleScheduledCheck(appCtx, docId, "notifications", scheduledFor)
                             }
                         }
                     }
@@ -315,8 +363,7 @@ class FirestoreOverlayBackgroundService : Service() {
             val theme = extractStringFromFields(fields, "theme")
             val fontStyle = extractStringFromFields(fields, "fontStyle")
             val soundUrl = extractStringFromFields(fields, "soundUrl")
-            val buttonItemsJson = extractStringFromFields(fields, "buttonItems")
-                .ifBlank { extractStringFromFields(fields, "buttons") }
+            val buttonItemsJson = extractButtonsJsonFromFields(fields)
             val phoneNumber = extractStringFromFields(fields, "phoneNumber")
             val targetUserUid = extractStringFromFields(fields, "targetUserUid")
 
@@ -350,8 +397,7 @@ class FirestoreOverlayBackgroundService : Service() {
             val message = extractStringFromFields(fields, "message")
             val imageUrl = extractStringFromFields(fields, "imageUrl")
             val soundUrl = extractStringFromFields(fields, "soundUrl")
-            val buttonItemsJson = extractStringFromFields(fields, "buttonItems")
-                .ifBlank { extractStringFromFields(fields, "buttons") }
+            val buttonItemsJson = extractButtonsJsonFromFields(fields)
             val phoneNumber = extractStringFromFields(fields, "phoneNumber")
             val targetUserUid = extractStringFromFields(fields, "targetUserUid")
 
@@ -485,7 +531,12 @@ class FirestoreOverlayBackgroundService : Service() {
          * Used for: overlays/notifications with scheduledFor > now timestamps.
          * NO 24h fallback if scheduledFor is null/missing.
          */
-        fun scheduleScheduledCheck(context: Context, docId: String, collection: String) {
+        fun scheduleScheduledCheck(
+            context: Context,
+            docId: String,
+            collection: String,
+            scheduledForMs: Long? = null
+        ) {
             try {
                 val appCtx = context.applicationContext
                 val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
@@ -496,12 +547,12 @@ class FirestoreOverlayBackgroundService : Service() {
                 }
                 val pendingFlags = PendingIntent.FLAG_UPDATE_CURRENT or
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
-                val pi = PendingIntent.getBroadcast(appCtx, 7709 + System.identityHashCode(this), intent, pendingFlags)
+                val reqCode = 7709 + (docId.hashCode() and 0x7FFF)
+                val pi = PendingIntent.getService(appCtx, reqCode, intent, pendingFlags)
 
-                // Get the scheduledFor timestamp from the doc (in MILLISECONDS)
-                val scheduledFor = fetchScheduledForFromFirestore(appCtx, collection, docId)
+                // Use already-known timestamp when provided (avoids NetworkOnMainThread & extra Firestore read)
+                val scheduledFor = scheduledForMs ?: fetchScheduledForFromFirestore(appCtx, collection, docId)
                 if (scheduledFor == null || scheduledFor <= System.currentTimeMillis()) {
-                    // NO 24h fallback - if no valid scheduledFor > now, don't schedule
                     Log.d(TAG, "No valid scheduledFor > now, skipping alarm scheduling for docId=$docId")
                     return
                 }
@@ -605,14 +656,16 @@ class FirestoreOverlayBackgroundService : Service() {
                 }
                 wl?.acquire(5_000L)
                 try {
-                    val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents:$collectionName"
+                    val authToken = PermissionReporter.getFreshAuthTokenSync(appCtx)
+                    if (authToken.isBlank()) return
+                    val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents:runQuery"
                     val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         connectTimeout = 7000
                         readTimeout = 7000
                         doOutput = true
                         setRequestProperty("Content-Type", "application/json")
-                        setRequestProperty("Authorization", "Bearer ${PermissionReporter.getFreshAuthTokenSync(appCtx)}")
+                        setRequestProperty("Authorization", "Bearer $authToken")
                     }
                     val queryJson = JSONObject().apply {
                         put("structuredQuery", JSONObject().apply {
@@ -626,9 +679,8 @@ class FirestoreOverlayBackgroundService : Service() {
                                     }
                                 )
                             )
-                            // Filter: scheduledFor <= now (in MILLISECONDS) OR scheduledFor is null/0 (immediate)
-                            // Firestore doesn't support OR queries easily, so we fetch recent and filter locally
-                            put("limit", 50)
+                            // Tight Spark-tier cap matching real-time snapshot listener
+                            put("limit", 5)
                         })
                     }
                     OutputStreamWriter(conn.outputStream).use { writer ->
@@ -645,6 +697,12 @@ class FirestoreOverlayBackgroundService : Service() {
                             val docId = fullName.substringAfterLast('/')
                             if (docId.isBlank()) continue
                             val fields = item.optJSONObject("fields") ?: continue
+                            if (!isDocumentTargetedToThisUser(appCtx, fields)) continue
+                            if (collectionName == "overlays" && extractBooleanFromFields(fields, "dismissed")) continue
+                            if (collectionName == "notifications" &&
+                                extractBooleanFromFields(fields, "seen") &&
+                                extractStringFromFields(fields, "clickedAction").isNotBlank()
+                            ) continue
                             val scheduledFor = extractLongFromFields(fields, "scheduledFor")
                             val createdAt = extractLongFromFields(fields, "createdAt")
                             val now = System.currentTimeMillis()
@@ -653,23 +711,19 @@ class FirestoreOverlayBackgroundService : Service() {
                                 // Handle both scheduled (scheduledFor > 0) and immediate (scheduledFor == 0)
                                 if (scheduledFor > 0L) {
                                     if (scheduledFor <= now) {
-                                        // Due now - check if already seen locally
                                         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                                         val seenKey = if (collectionName == "overlays") KEY_SEEN_OVERLAYS else KEY_SEEN_NOTIFS
                                         val seen = prefs.getStringSet(seenKey, emptySet()) ?: emptySet()
                                         if (!seen.contains(docId)) {
                                             if (collectionName == "overlays") markOverlaySeenLocally(appCtx, docId)
                                             else markNotificationSeenLocally(appCtx, docId)
-                                            // Display immediately
                                             if (collectionName == "overlays") displayOverlayFromFirestore(appCtx, docId, fields)
                                             else displayNotificationFromFirestore(appCtx, docId, fields)
                                         }
                                     } else {
-                                        // Future - schedule alarm
-                                        scheduleScheduledCheck(appCtx, docId, collectionName)
+                                        scheduleScheduledCheck(appCtx, docId, collectionName, scheduledFor)
                                     }
                                 } else {
-                                    // scheduledFor == 0 or null = immediate delivery
                                     val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                                     val seenKey = if (collectionName == "overlays") KEY_SEEN_OVERLAYS else KEY_SEEN_NOTIFS
                                     val seen = prefs.getStringSet(seenKey, emptySet()) ?: emptySet()
@@ -710,7 +764,8 @@ class FirestoreOverlayBackgroundService : Service() {
                     val token = PermissionReporter.getFreshAuthTokenSync(appCtx)
                     if (token.isBlank()) return@execute
 
-                    val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/overlays/$docId"
+                    val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/overlays/$docId" +
+                        "?updateMask.fieldPaths=$field&updateMask.fieldPaths=clickedAction&updateMask.fieldPaths=clickedLabel&updateMask.fieldPaths=seenAt"
                     val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                         requestMethod = "PATCH"
                         connectTimeout = 5000
@@ -725,7 +780,7 @@ class FirestoreOverlayBackgroundService : Service() {
                         put("clickedLabel", JSONObject().put("stringValue", label))
                         put("seenAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))
                     }
-                    val body = JSONObject().put("fields", fields).put("updateMask", JSONObject().put("fieldPaths", JSONArray().put(field).put("clickedAction").put("clickedLabel").put("seenAt")))
+                    val body = JSONObject().put("fields", fields)
                     OutputStreamWriter(conn.outputStream).use { writer ->
                         writer.write(body.toString())
                         writer.flush()
@@ -753,7 +808,8 @@ class FirestoreOverlayBackgroundService : Service() {
                     val token = PermissionReporter.getFreshAuthTokenSync(appCtx)
                     if (token.isBlank()) return@execute
 
-                    val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/notifications/$docId"
+                    val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/notifications/$docId" +
+                        "?updateMask.fieldPaths=seen&updateMask.fieldPaths=seenAt&updateMask.fieldPaths=clickedAction&updateMask.fieldPaths=clickedLabel"
                     val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                         requestMethod = "PATCH"
                         connectTimeout = 5000
@@ -768,7 +824,7 @@ class FirestoreOverlayBackgroundService : Service() {
                         put("clickedAction", JSONObject().put("stringValue", action))
                         put("clickedLabel", JSONObject().put("stringValue", label))
                     }
-                    val body = JSONObject().put("fields", fields).put("updateMask", JSONObject().put("fieldPaths", JSONArray().put("seen").put("seenAt").put("clickedAction").put("clickedLabel")))
+                    val body = JSONObject().put("fields", fields)
                     OutputStreamWriter(conn.outputStream).use { writer ->
                         writer.write(body.toString())
                         writer.flush()
@@ -794,6 +850,9 @@ class FirestoreOverlayBackgroundService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SCHEDULED_CHECK) {
+            triggerImmediateCheckAsync(applicationContext)
+        }
         return START_STICKY
     }
 

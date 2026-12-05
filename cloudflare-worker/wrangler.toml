@@ -1,14 +1,14 @@
 name = "kashish-overlay-worker"
 main = "src/index.ts"
-compatibility_date = "2024-01-01"
-compatibility_flags = ["nodejs_compat"]
+compatibility_date = "2024-09-23"
 
 [vars]
-ADMIN_SECRET = "Kashish@#742"
 FIREBASE_PROJECT_ID = "kashishji"
 
-[build]
-command = "npx wrangler deploy"
+# Set sensitive credentials via Wrangler secrets (never commit plaintext secrets):
+#   npx wrangler secret put ADMIN_SECRET
+#   npx wrangler secret put FIREBASE_CLIENT_EMAIL
+#   npx wrangler secret put FIREBASE_PRIVATE_KEY
 
 [observability]
 enabled = true
