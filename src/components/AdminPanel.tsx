@@ -1761,7 +1761,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_notification' });
       // Also call Cloudflare Worker for FCM push delivery
       try {
-        await fetch(`${cloudflareWorker.url}/send`, {
+        const workerResponse = await fetch(`${cloudflareWorker.url}/send`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -1769,9 +1769,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           },
           body: JSON.stringify({
             type: 'notification',
-            payload,
+            title: payload.title,
+            message: payload.message,
+            imageUrl: payload.imageUrl || '',
+            soundUrl: payload.soundUrl || '',
+            buttons: payload.buttons || [],
+            targetUser: payload.targetUser || 'ALL',
+            targetUserName: payload.targetUserName || 'All Users',
+            targetUserEmail: payload.targetUserEmail || '',
+            targetUserUid: payload.targetUserUid || '',
+            createdAt: payload.createdAt,
+            scheduledFor: payload.scheduledFor,
+            status: payload.status || 'sent',
+            seen: false,
           }),
         });
+        if (!workerResponse.ok) {
+          const errText = await workerResponse.text();
+          console.warn(`Cloudflare Worker notification send failed: HTTP ${workerResponse.status} - ${errText}`);
+        }
       } catch (workerErr) {
         console.warn('Cloudflare Worker notification send failed:', workerErr);
       }
@@ -1857,7 +1873,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
       postToAndroidBridge('TRIGGER_OVERLAY_CHECK', { source: 'admin_overlay' });
       // Also call Cloudflare Worker for FCM push delivery
       try {
-        await fetch(`${cloudflareWorker.url}/send`, {
+        const workerResponse = await fetch(`${cloudflareWorker.url}/send`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -1865,9 +1881,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
           },
           body: JSON.stringify({
             type: 'overlay',
-            payload,
+            title: payload.title,
+            message: payload.message,
+            imageUrl: payload.imageUrl || '',
+            soundUrl: payload.soundUrl || '',
+            buttons: payload.buttons || [],
+            targetUser: payload.targetUser || 'ALL',
+            targetUserName: payload.targetUserName || 'All Users',
+            targetUserEmail: payload.targetUserEmail || '',
+            targetUserUid: payload.targetUserUid || '',
+            createdAt: payload.createdAt,
+            scheduledFor: payload.scheduledFor,
+            status: payload.status || 'sent',
+            dismissed: false,
           }),
         });
+        if (!workerResponse.ok) {
+          const errText = await workerResponse.text();
+          console.warn(`Cloudflare Worker overlay send failed: HTTP ${workerResponse.status} - ${errText}`);
+        }
       } catch (workerErr) {
         console.warn('Cloudflare Worker overlay send failed:', workerErr);
       }
