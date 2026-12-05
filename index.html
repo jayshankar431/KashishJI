@@ -88,6 +88,27 @@
           },
           true
         );
+
+        // In Vite dev preview (AI Studio / localhost), clear any stale production Service Worker
+        // that could otherwise intercept /src/main.tsx or serve outdated cached assets.
+        if (
+          document.querySelector('script[src*="/@vite/client"]') &&
+          'serviceWorker' in navigator
+        ) {
+          var hadController = !!navigator.serviceWorker.controller;
+          navigator.serviceWorker
+            .getRegistrations()
+            .then(function (regs) {
+              if (!regs || regs.length === 0) return;
+              return Promise.all(regs.map(function (r) { return r.unregister(); })).then(function () {
+                if (hadController && !sessionStorage.getItem('kashish_dev_sw_cleared')) {
+                  try { sessionStorage.setItem('kashish_dev_sw_cleared', '1'); } catch (e) {}
+                  window.location.reload();
+                }
+              });
+            })
+            .catch(function () {});
+        }
       })();
     </script>
     
@@ -118,7 +139,12 @@
     <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500&display=swap" rel="stylesheet">
   </head>
   <body class="antialiased selection:bg-rose-200 selection:text-rose-900 overflow-x-clip font-sans">
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px;">
+        <div style="font-size:44px;line-height:1;">💖</div>
+        <div style="font-size:15px;font-weight:600;opacity:0.88;">Opening Kashish's World...</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

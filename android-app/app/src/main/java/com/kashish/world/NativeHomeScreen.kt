@@ -49,12 +49,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
@@ -87,7 +90,7 @@ fun NativeHomeScreen(
     onOpenSendPic: () -> Unit,
     onOpenRecordVoice: () -> Unit,
     onPlayMusicQuery: (String) -> Unit,
-    onTriggerHugHologram: () -> Unit = {}
+    onTriggerHugHologram: (Offset?) -> Unit = {}
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -95,6 +98,7 @@ fun NativeHomeScreen(
     val t = LocalKashishTheme.current
 
     var showHeroLightbox by remember { mutableStateOf(false) }
+    var hugButtonCenter by remember { mutableStateOf<Offset?>(null) }
     var hugCount by remember {
         mutableIntStateOf(
             context.getSharedPreferences(HUG_PREFS, Context.MODE_PRIVATE)
@@ -307,6 +311,13 @@ fun NativeHomeScreen(
                                     contentColor = t.accentText,
                                     modifier = Modifier
                                         .weight(1f)
+                                        .onGloballyPositioned { coords ->
+                                            val pos = coords.positionInRoot()
+                                            hugButtonCenter = Offset(
+                                                x = pos.x + coords.size.width * 0.5f,
+                                                y = pos.y + coords.size.height * 0.5f
+                                            )
+                                        }
                                         .graphicsLayer {
                                             scaleX = hugScale.value
                                             scaleY = hugScale.value
@@ -320,7 +331,7 @@ fun NativeHomeScreen(
                                             .apply()
                                         NativeCloudActions.sendHugAsync(context)
                                         justHugged = true
-                                        onTriggerHugHologram()
+                                        onTriggerHugHologram(hugButtonCenter)
                                         scope.launch {
                                             hugScale.animateTo(1.06f, tween(durationMillis = 90))
                                             hugScale.animateTo(1f, tween(durationMillis = 90))

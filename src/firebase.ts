@@ -1,9 +1,15 @@
 import { initializeApp } from "firebase/app";
 import { getAnalytics, isSupported } from "firebase/analytics";
-import { getAuth, GoogleAuthProvider } from "firebase/auth";
+import {
+  getAuth,
+  initializeAuth,
+  inMemoryPersistence,
+  GoogleAuthProvider,
+} from "firebase/auth";
 import {
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
   persistentLocalCache,
   persistentMultipleTabManager,
   setLogLevel,
@@ -21,6 +27,15 @@ export const firebaseConfig = {
 
 export const ADMIN_EMAIL = "jayshankar431@gmail.com";
 
+const isEmbeddedIframe = (() => {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+})();
+
 // Initialize Firebase
 export const app = initializeApp(firebaseConfig);
 
@@ -34,10 +49,35 @@ export const analyticsPromise = typeof window !== "undefined"
   ? isSupported().then((yes) => (yes ? getAnalytics(app) : null)).catch(() => null)
   : Promise.resolve(null);
 
-// Initialize Firebase Authentication & Firestore with persistent offline cache + long-polling fallback for WebView stability
-export const auth = getAuth(app);
+// Initialize Firebase Authentication & Firestore safely across Web, APK WebView, and cross-origin preview iframes
+export const auth = (() => {
+  try {
+    return getAuth(app);
+  } catch {
+    try {
+      return initializeAuth(app, { persistence: inMemoryPersistence });
+    } catch {
+      return getAuth(app);
+    }
+  }
+})();
+
 export const googleProvider = new GoogleAuthProvider();
+
 export const db = (() => {
+  // In embedded cross-origin iframes (like AI Studio preview), IndexedDB / multi-tab locks
+  // can be blocked or stall startup, so prefer in-memory cache with auto-detected long polling.
+  if (isEmbeddedIframe) {
+    try {
+      return initializeFirestore(app, {
+        localCache: memoryLocalCache(),
+        experimentalAutoDetectLongPolling: true,
+      });
+    } catch {
+      return getFirestore(app);
+    }
+  }
+
   try {
     return initializeFirestore(app, {
       localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }),
@@ -46,6 +86,7 @@ export const db = (() => {
   } catch {
     try {
       return initializeFirestore(app, {
+        localCache: memoryLocalCache(),
         experimentalAutoDetectLongPolling: true,
       });
     } catch {

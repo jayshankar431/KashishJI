@@ -55,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -114,6 +115,7 @@ fun NativeMainShell(
     var showSendPicSheet by remember { mutableStateOf(false) }
     var showRecordVoiceSheet by remember { mutableStateOf(false) }
     var hugHologramSessionId by remember { mutableStateOf(0) }
+    var hugHologramOrigin by remember { mutableStateOf<Offset?>(null) }
     var lastHandledMusicSession by remember { mutableStateOf("") }
 
     // Ensure initial admin status matches stored credentials
@@ -467,7 +469,8 @@ fun NativeMainShell(
                                     pendingMusicQuery = query
                                     onSelectTab("music")
                                 },
-                                onTriggerHugHologram = {
+                                onTriggerHugHologram = { origin ->
+                                    hugHologramOrigin = origin
                                     hugHologramSessionId += 1
                                 }
                             )
@@ -505,10 +508,11 @@ fun NativeMainShell(
                 }
             )
 
-            // Full-Viewport Translucent 3D Hologram Hug Experience (Home Heart Button)
+            // Full-Viewport Translucent 3D Heart Hologram Experience (Home Heart Button)
             if (hugHologramSessionId > 0) {
                 NativeHugHologramOverlay(
                     sessionId = hugHologramSessionId,
+                    originOffset = hugHologramOrigin,
                     onFinished = { hugHologramSessionId = 0 }
                 )
             }

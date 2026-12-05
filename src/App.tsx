@@ -4,8 +4,6 @@ import { romanticAudio } from './audio';
 import { BackgroundEffects } from './components/BackgroundEffects';
 import { NostalgicLockScreen } from './components/NostalgicLockScreen';
 import { Navbar, NavTab } from './components/Navbar';
-import { HomeSection } from './components/HomeSection';
-import { NameGameSection } from './components/NameGameSection';
 import { loadProgress, saveProgress, resetProgress, UserProgressData } from './storage';
 import { useGesture } from './hooks/useGesture';
 import {
@@ -36,7 +34,6 @@ import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth
 import { doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db, ADMIN_EMAIL } from './firebase';
 import { LiveOverlaysAndNotifications } from './components/LiveOverlaysAndNotifications';
-import { DarlingMusicPlayer } from './components/DarlingMusicPlayer';
 import {
   AppThemeId,
   ThemeOriginSource,
@@ -45,16 +42,74 @@ import {
   transitionThemeChange,
 } from './utils/themeUtils';
 
-import { GamesSection } from './components/GamesSection';
-import { GallerySection } from './components/GallerySection';
-import { SecretLetterSection } from './components/SecretLetterSection';
-import { CutePicSection } from './components/CutePicSection';
-import { ThemeSection, ThemeModal } from './components/ThemeSection';
+// Code-split HomeSection with a memoized loader so initial boot stays tiny while unlock/idle prefetch stays instant
+let homeSectionPromise: Promise<{
+  default: typeof import('./components/HomeSection').HomeSection;
+}> | null = null;
 
-// Code-split AdminPanel so it only loads into RAM when opened by the owner
+const loadHomeSection = () => {
+  if (!homeSectionPromise) {
+    homeSectionPromise = import('./components/HomeSection').then((m) => ({
+      default: m.HomeSection,
+    }));
+  }
+  return homeSectionPromise;
+};
+
+const HomeSection = lazy(loadHomeSection);
+
+// Code-split heavy sections & music studio so initial preview & lock-screen boot stays ultra-fast
+const DarlingMusicPlayer = lazy(() =>
+  import('./components/DarlingMusicPlayer').then((m) => ({ default: m.DarlingMusicPlayer }))
+);
+const GamesSection = lazy(() =>
+  import('./components/GamesSection').then((m) => ({ default: m.GamesSection }))
+);
+const GallerySection = lazy(() =>
+  import('./components/GallerySection').then((m) => ({ default: m.GallerySection }))
+);
+const SecretLetterSection = lazy(() =>
+  import('./components/SecretLetterSection').then((m) => ({ default: m.SecretLetterSection }))
+);
+const CutePicSection = lazy(() =>
+  import('./components/CutePicSection').then((m) => ({ default: m.CutePicSection }))
+);
+const NameGameSection = lazy(() =>
+  import('./components/NameGameSection').then((m) => ({ default: m.NameGameSection }))
+);
+const ThemeSection = lazy(() =>
+  import('./components/ThemeSection').then((m) => ({ default: m.ThemeSection }))
+);
+const ThemeModal = lazy(() =>
+  import('./components/ThemeSection').then((m) => ({ default: m.ThemeModal }))
+);
 const AdminPanel = lazy(() =>
   import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
 );
+
+function safeHistoryUpdate(
+  mode: 'push' | 'replace',
+  state: unknown,
+  hashOrPath?: string
+) {
+  if (typeof window === 'undefined') return;
+  try {
+    const base = `${window.location.pathname}${window.location.search}`;
+    const targetUrl =
+      !hashOrPath || hashOrPath === window.location.pathname
+        ? base
+        : hashOrPath.startsWith('#')
+          ? `${base}${hashOrPath}`
+          : hashOrPath;
+    if (mode === 'push') {
+      window.history.pushState(state, '', targetUrl);
+    } else {
+      window.history.replaceState(state, '', targetUrl);
+    }
+  } catch {
+    // Gracefully ignore SecurityError in restricted preview iframes
+  }
+}
 
 const SectionSuspenseFallback: React.FC = () => (
   <div className="min-h-[45vh] flex flex-col items-center justify-center gap-3 py-12 select-none">
@@ -62,6 +117,270 @@ const SectionSuspenseFallback: React.FC = () => (
     <span className="text-xs font-semibold tracking-wide text-[var(--text-soft)]">
       Opening...
     </span>
+  </div>
+);
+
+const HomeSectionSkeleton: React.FC<{ variant?: 'home' | 'rooms' }> = ({ variant = 'home' }) => {
+  if (variant === 'rooms') {
+    return (
+      <div
+        role="status"
+        aria-label="Loading rooms"
+        className="space-y-4 pb-4 animate-pulse select-none"
+      >
+        <div
+          style={{
+            backgroundColor: 'var(--card)',
+            borderColor: 'var(--card-border)',
+            boxShadow: '0 6px 24px var(--shadow-color)',
+          }}
+          className="rounded-3xl p-5 sm:p-6 border flex items-center justify-between gap-3"
+        >
+          <div className="space-y-2.5 flex-1">
+            <div
+              style={{ backgroundColor: 'var(--card-subtle)' }}
+              className="h-6 w-48 rounded-xl"
+            />
+            <div
+              style={{ backgroundColor: 'var(--card-subtle)' }}
+              className="h-3.5 w-64 max-w-full rounded-lg opacity-80"
+            />
+          </div>
+          <div
+            style={{ backgroundColor: 'var(--card-subtle)' }}
+            className="h-5 w-16 rounded-full shrink-0"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
+          {[0, 1, 2, 3].map((idx) => (
+            <div
+              key={idx}
+              style={{
+                backgroundColor: 'var(--card)',
+                borderColor: 'var(--card-border)',
+                boxShadow: '0 2px 10px var(--shadow-color)',
+              }}
+              className="p-4 sm:p-5 rounded-2xl border flex items-start gap-4"
+            >
+              <div
+                style={{
+                  backgroundColor: 'var(--card-subtle)',
+                  borderColor: 'var(--card-border)',
+                }}
+                className="w-12 h-12 rounded-xl border shrink-0"
+              />
+              <div className="flex-1 space-y-2 pt-0.5">
+                <div
+                  style={{ backgroundColor: 'var(--card-subtle)' }}
+                  className="h-4 w-3/4 rounded-lg"
+                />
+                <div
+                  style={{ backgroundColor: 'var(--card-subtle)' }}
+                  className="h-3 w-full rounded-md opacity-75"
+                />
+                <div
+                  style={{ backgroundColor: 'var(--card-subtle)' }}
+                  className="h-3 w-2/3 rounded-md opacity-60"
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      role="status"
+      aria-label="Loading home section"
+      className="space-y-6 pb-4 select-none"
+    >
+      {/* Hero Welcome Card Skeleton */}
+      <section
+        style={{
+          backgroundColor: 'var(--card)',
+          borderColor: 'var(--card-border)',
+          boxShadow: '0 6px 24px var(--shadow-color)',
+        }}
+        className="relative overflow-hidden rounded-3xl p-5 sm:p-10 border text-center"
+      >
+        <div className="space-y-4 max-w-2xl mx-auto animate-pulse">
+          {/* Hero Artwork Frame */}
+          <div
+            style={{
+              backgroundColor: 'var(--card-subtle)',
+              borderColor: 'var(--card-border)',
+            }}
+            className="w-full max-w-lg mx-auto aspect-[16/10] rounded-2xl sm:rounded-3xl border"
+          />
+
+          {/* Sanctuary Badge */}
+          <div
+            style={{ backgroundColor: 'var(--card-subtle)' }}
+            className="h-6 w-52 mx-auto rounded-full"
+          />
+
+          {/* Welcome Subtitle */}
+          <div
+            style={{ backgroundColor: 'var(--card-subtle)' }}
+            className="h-3 w-28 mx-auto rounded-full opacity-75"
+          />
+
+          {/* Title Artwork + World Divider */}
+          <div className="space-y-2.5 py-1">
+            <div
+              style={{ backgroundColor: 'var(--card-subtle)' }}
+              className="h-12 sm:h-16 w-56 sm:w-72 mx-auto rounded-2xl"
+            />
+            <div className="flex items-center justify-center gap-3">
+              <span
+                style={{ backgroundColor: 'var(--card-border)' }}
+                className="h-px w-10 sm:w-16"
+              />
+              <div
+                style={{ backgroundColor: 'var(--card-subtle)' }}
+                className="h-3.5 w-16 rounded-full"
+              />
+              <span
+                style={{ backgroundColor: 'var(--card-border)' }}
+                className="h-px w-10 sm:w-16"
+              />
+            </div>
+          </div>
+
+          {/* Home Message Quote */}
+          <div className="space-y-2 max-w-md mx-auto pt-1">
+            <div
+              style={{ backgroundColor: 'var(--card-subtle)' }}
+              className="h-3.5 w-4/5 mx-auto rounded-full opacity-80"
+            />
+            <div
+              style={{ backgroundColor: 'var(--card-subtle)' }}
+              className="h-3.5 w-3/5 mx-auto rounded-full opacity-65"
+            />
+          </div>
+
+          {/* 2x2 Quick Interactive Action Tiles */}
+          <div className="pt-2 flex justify-center">
+            <div className="grid grid-cols-2 gap-2.5 w-full max-w-sm">
+              {[0, 1, 2, 3].map((idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    backgroundColor: 'var(--card-subtle)',
+                    borderColor: 'var(--card-border)',
+                  }}
+                  className="flex flex-col items-center justify-center gap-2 p-3 rounded-2xl border h-[68px]"
+                >
+                  <div
+                    style={{ backgroundColor: 'var(--card-border)' }}
+                    className="w-5 h-5 rounded-full opacity-70"
+                  />
+                  <div
+                    style={{ backgroundColor: 'var(--card-border)' }}
+                    className="h-2.5 w-20 rounded-full opacity-70"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Birthday Countdown Card Skeleton */}
+      <section
+        style={{
+          backgroundColor: 'var(--card)',
+          borderColor: 'var(--card-border)',
+          boxShadow: '0 6px 24px var(--shadow-color)',
+        }}
+        className="rounded-3xl p-5 sm:p-6 border animate-pulse space-y-4"
+      >
+        <div className="flex items-center justify-between gap-3">
+          <div className="space-y-2">
+            <div
+              style={{ backgroundColor: 'var(--card-subtle)' }}
+              className="h-5 w-44 rounded-lg"
+            />
+            <div
+              style={{ backgroundColor: 'var(--card-subtle)' }}
+              className="h-3 w-32 rounded-md opacity-70"
+            />
+          </div>
+          <div
+            style={{ backgroundColor: 'var(--card-subtle)' }}
+            className="w-10 h-10 rounded-xl shrink-0"
+          />
+        </div>
+        <div className="grid grid-cols-4 gap-2 sm:gap-3">
+          {[0, 1, 2, 3].map((idx) => (
+            <div
+              key={idx}
+              style={{
+                backgroundColor: 'var(--card-subtle)',
+                borderColor: 'var(--card-border)',
+              }}
+              className="h-16 sm:h-20 rounded-2xl border flex flex-col items-center justify-center gap-1.5"
+            >
+              <div
+                style={{ backgroundColor: 'var(--card-border)' }}
+                className="h-5 w-8 rounded-md opacity-75"
+              />
+              <div
+                style={{ backgroundColor: 'var(--card-border)' }}
+                className="h-2.5 w-10 rounded-full opacity-60"
+              />
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+};
+
+const HomeShellSkeleton: React.FC = () => (
+  <div
+    style={{ paddingTop: 'calc(3.5rem + env(safe-area-inset-top, 0px))' }}
+    className="relative z-10 w-full max-w-full overflow-x-clip min-h-screen min-h-[100dvh] flex flex-col"
+  >
+    {/* Lightweight Top Navigation Bar Skeleton */}
+    <header
+      style={{
+        backgroundColor: 'var(--card)',
+        borderColor: 'var(--card-border)',
+        paddingTop: 'env(safe-area-inset-top, 0px)',
+      }}
+      className="fixed top-0 left-0 right-0 z-40 border-b backdrop-blur-md"
+    >
+      <div className="max-w-4xl mx-auto h-14 px-4 flex items-center justify-between animate-pulse">
+        <div className="flex items-center gap-2.5">
+          <div
+            style={{ backgroundColor: 'var(--card-subtle)' }}
+            className="w-8 h-8 rounded-full"
+          />
+          <div
+            style={{ backgroundColor: 'var(--card-subtle)' }}
+            className="h-4 w-28 rounded-lg"
+          />
+        </div>
+        <div className="flex items-center gap-2">
+          <div
+            style={{ backgroundColor: 'var(--card-subtle)' }}
+            className="w-8 h-8 rounded-full"
+          />
+          <div
+            style={{ backgroundColor: 'var(--card-subtle)' }}
+            className="w-8 h-8 rounded-full"
+          />
+        </div>
+      </div>
+    </header>
+
+    <main className="flex-1 max-w-4xl mx-auto w-full min-w-0 px-3 sm:px-6 pt-3 sm:pt-4 pb-24 sm:pb-28">
+      <HomeSectionSkeleton variant="home" />
+    </main>
   </div>
 );
 
@@ -91,7 +410,6 @@ export default function App() {
     } catch {}
     return 'loading';
   });
-  const [isLoadingAssets, setIsLoadingAssets] = useState(true);
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
   const [navDirection, setNavDirection] = useState<'neutral' | 'forward' | 'back'>('neutral');
   const [forceLockBypassed, setForceLockBypassed] = useState(false);
@@ -303,7 +621,7 @@ export default function App() {
         if (prev !== 'loading') return prev;
         return auth.currentUser ? 'pending' : 'unauthenticated';
       });
-    }, 2500);
+    }, 1000);
 
     return () => {
       window.clearTimeout(authFallbackTimer);
@@ -312,43 +630,30 @@ export default function App() {
     };
   }, [site.name]);
 
-  // Preload key assets (fonts, lock photo) with a max 2.2s cap
+  // Non-blocking HomeSection chunk prefetch: immediately when unlocked, or during idle time after first paint
   useEffect(() => {
-    let isMounted = true;
-
-    const preloadKeyAssets = async () => {
-      const promises: Promise<any>[] = [];
-
-      // 1. Wait for Google Fonts ready state
-      if (typeof document !== 'undefined' && 'fonts' in document) {
-        promises.push(document.fonts.ready.catch(() => {}));
-      }
-
-      // 2. Preload and decode lock screen photo
-      if (site.lockPhotoUrl) {
-        const img = new Image();
-        img.src = site.lockPhotoUrl;
-        if ('decode' in img) {
-          promises.push(img.decode().catch(() => {}));
-        }
-      }
-
-      // Never block UI for more than 2.2s
-      const timeoutPromise = new Promise((resolve) => setTimeout(resolve, 2200));
-
-      await Promise.race([Promise.all(promises), timeoutPromise]);
-
-      if (isMounted) {
-        setIsLoadingAssets(false);
-      }
+    if (isUnlocked && approvalStatus === 'approved') {
+      void loadHomeSection();
+      return;
+    }
+    if (typeof window === 'undefined') return;
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
     };
-
-    preloadKeyAssets();
-
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(() => {
+        void loadHomeSection();
+      }, { timeout: 2000 });
+      return () => {
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timerId = window.setTimeout(() => {
+      void loadHomeSection();
+    }, 1200);
+    return () => window.clearTimeout(timerId);
+  }, [isUnlocked, approvalStatus]);
 
   // Theme state: 'default' (current dark look), 'glass' (Glassmorphism), 'light' (Soft Blush), or 'pastel' (Modern Feminine)
   const [appTheme, setAppTheme] = useState<AppThemeId>(() => getSavedTheme());
@@ -541,6 +846,7 @@ export default function App() {
   }, []);
 
   const handleUnlock = () => {
+    void loadHomeSection();
     setIsUnlocked(true);
     setApprovalStatus('approved');
     try {
@@ -555,9 +861,9 @@ export default function App() {
       const preserveAdminHash =
         currentHash === '#admin' || currentHash.startsWith('#admin?') || isAdminOpenRef.current;
       if (!preserveAdminHash) {
-        window.history.replaceState({ tab: 'home', isUnlocked: true }, '', window.location.pathname);
+        safeHistoryUpdate('replace', { tab: 'home', isUnlocked: true });
         if (activeTab !== 'home') {
-          window.history.pushState({ tab: activeTab, isUnlocked: true }, '', `#${activeTab}`);
+          safeHistoryUpdate('push', { tab: activeTab, isUnlocked: true }, `#${activeTab}`);
         }
       }
     }
@@ -786,9 +1092,9 @@ export default function App() {
     }
     if (updateHistory && typeof window !== 'undefined') {
       if (tab === 'home') {
-        window.history.pushState({ tab: 'home', isUnlocked: true }, '', window.location.pathname);
+        safeHistoryUpdate('push', { tab: 'home', isUnlocked: true });
       } else {
-        window.history.pushState({ tab, isUnlocked: true }, '', `#${tab}`);
+        safeHistoryUpdate('push', { tab, isUnlocked: true }, `#${tab}`);
       }
     }
 
@@ -919,10 +1225,10 @@ export default function App() {
     const isInitiallyAdmin = initialHash === '#admin' || initialHash.startsWith('#admin?') || isAdminOpenRef.current;
     if (!isInitiallyAdmin) {
       if (currentTab !== 'home') {
-        window.history.replaceState({ tab: 'home', isUnlocked: true }, '', window.location.pathname);
-        window.history.pushState({ tab: currentTab, isUnlocked: true }, '', `#${currentTab}`);
+        safeHistoryUpdate('replace', { tab: 'home', isUnlocked: true });
+        safeHistoryUpdate('push', { tab: currentTab, isUnlocked: true }, `#${currentTab}`);
       } else {
-        window.history.replaceState({ tab: 'home', isUnlocked: true }, '', window.location.pathname);
+        safeHistoryUpdate('replace', { tab: 'home', isUnlocked: true });
       }
     }
 
@@ -930,7 +1236,7 @@ export default function App() {
       // 0. Block history pop dismissal while a compulsory overlay requires a button response
       if ((window as any).__kashishCompulsoryOverlayOpen === true) {
         triggerHaptic(35);
-        window.history.pushState({ tab: activeTabRef.current, isUnlocked: true }, '', `#${activeTabRef.current}`);
+        safeHistoryUpdate('push', { tab: activeTabRef.current, isUnlocked: true }, `#${activeTabRef.current}`);
         return;
       }
 
@@ -940,21 +1246,21 @@ export default function App() {
           return;
         }
         if (typeof window.__kashishConsumeAdminBack === 'function' && window.__kashishConsumeAdminBack()) {
-          window.history.pushState({ tab: activeTabRef.current, isUnlocked: true, admin: true }, '', '#admin');
+          safeHistoryUpdate('push', { tab: activeTabRef.current, isUnlocked: true, admin: true }, '#admin');
           return;
         }
         closeAdminPanel({ reason: 'popstate_back' });
-        window.history.pushState({ tab: activeTabRef.current, isUnlocked: true }, '', `#${activeTabRef.current}`);
+        safeHistoryUpdate('push', { tab: activeTabRef.current, isUnlocked: true }, `#${activeTabRef.current}`);
         return;
       }
       if (isThemeModalOpenRef.current) {
         setIsThemeModalOpen(false);
-        window.history.pushState({ tab: activeTabRef.current, isUnlocked: true }, '', `#${activeTabRef.current}`);
+        safeHistoryUpdate('push', { tab: activeTabRef.current, isUnlocked: true }, `#${activeTabRef.current}`);
         return;
       }
       const consumeMusicBack = (window as any).__kashishConsumeMusicPlayerBack;
       if (typeof consumeMusicBack === 'function' && consumeMusicBack() === true) {
-        window.history.pushState({ tab: activeTabRef.current, isUnlocked: true }, '', `#${activeTabRef.current}`);
+        safeHistoryUpdate('push', { tab: activeTabRef.current, isUnlocked: true }, `#${activeTabRef.current}`);
         return;
       }
 
@@ -1147,54 +1453,25 @@ export default function App() {
 
   const isHomeTab = activeTab === 'home';
   const isRoomsTab = activeTab === 'rooms';
+  const isMelodiesTab = activeTab === 'melodies';
   const hasVisitedHomeRef = useRef<boolean>(isHomeTab);
   const hasVisitedRoomsRef = useRef<boolean>(isRoomsTab);
+  const hasVisitedMelodiesRef = useRef<boolean>(isMelodiesTab);
   if (isHomeTab) hasVisitedHomeRef.current = true;
   if (isRoomsTab) hasVisitedRoomsRef.current = true;
+  if (isMelodiesTab) hasVisitedMelodiesRef.current = true;
 
   return (
     <div
       style={{ backgroundColor: 'var(--bg)', color: 'var(--text)' }}
       className="min-h-screen min-h-[100dvh] relative font-sans selection:bg-rose-200 selection:text-rose-900"
     >
-      {/* Background Floating Hearts, Rose Petals and Twinkling Stars (unmounted on Melodies & paused while full-screen modals/loaders are open) */}
+      {/* Background Floating Hearts, Rose Petals and Twinkling Stars (unmounted on Melodies & paused while full-screen modals/skeleton are active) */}
       {activeTab !== 'melodies' && (
         <BackgroundEffects
           isDarkMode={isDarkMode}
-          isPaused={isAdminOpen || isThemeModalOpen || isLoadingAssets || approvalStatus === 'loading'}
+          isPaused={isAdminOpen || isThemeModalOpen || approvalStatus === 'loading'}
         />
-      )}
-
-      {/* Heart-beat Loading Screen during initial asset preload & auth session restore */}
-      {(isLoadingAssets || approvalStatus === 'loading') && (
-        <div
-          role="status"
-          aria-label="Loading assets"
-          style={{
-            backgroundColor: 'var(--bg)',
-            transition: 'opacity 0.4s cubic-bezier(0.65, 0, 0.35, 1)',
-            transform: 'translateZ(0)',
-          }}
-          className="fixed inset-0 z-50 flex flex-col items-center justify-center select-none"
-        >
-          <div className="relative flex items-center justify-center">
-            <div
-              className="absolute w-40 h-40 rounded-full pointer-events-none opacity-45 animate-pulse"
-              style={{
-                background:
-                  'radial-gradient(circle, rgba(244, 114, 182, 0.45) 0%, rgba(251, 191, 36, 0.18) 42%, transparent 72%)',
-              }}
-            />
-            <Heart className="w-14 h-14 text-rose-500 fill-rose-500 animate-heartbeat drop-shadow-[0_0_16px_rgba(244,114,182,0.85)]" />
-          </div>
-
-          <p
-            style={{ fontFamily: "'Caveat', cursive", color: 'var(--text)' }}
-            className="text-2xl mt-4 font-bold tracking-wide"
-          >
-            Opening {site.name}'s World...
-          </p>
-        </div>
       )}
 
       {/* Floating Success Banner when update is confirmed */}
@@ -1449,8 +1726,11 @@ export default function App() {
         </div>
       )}
 
-      {/* Lock Page: Mounts NostalgicLockScreen when locked, unapproved, or when forceLock is active for non-admin */}
+      {/* Initial Auth Skeleton OR Lock Page OR Main Website */}
       {(() => {
+        if (approvalStatus === 'loading') {
+          return <HomeShellSkeleton />;
+        }
         const isForceLockedForUser = Boolean(
           site.forceLock &&
             !forceLockBypassed &&
@@ -1506,15 +1786,19 @@ export default function App() {
                 : 'flex-1 max-w-4xl mx-auto w-full min-w-0 px-3 sm:px-6 pt-3 sm:pt-4 pb-24 sm:pb-28'
             }
           >
-            {/* Full-Page Persistent In-App YouTube Music & Video Studio (visible as full page on Melodies tab, stays alive in background on other tabs) */}
-            <DarlingMusicPlayer
-              activeTab={activeTab}
-              recipientName={site.name}
-              userId={authUser?.uid || 'guest'}
-              currentTheme={appTheme}
-            />
+            {/* Full-Page Persistent In-App YouTube Music & Video Studio (lazy-loaded only once Melodies is opened; stays alive in background afterwards) */}
+            {hasVisitedMelodiesRef.current && (
+              <Suspense fallback={activeTab === 'melodies' ? <SectionSuspenseFallback /> : null}>
+                <DarlingMusicPlayer
+                  activeTab={activeTab}
+                  recipientName={site.name}
+                  userId={authUser?.uid || 'guest'}
+                  currentTheme={appTheme}
+                />
+              </Suspense>
+            )}
 
-            {/* Persistent Home & Rooms views (kept mounted once visited for 0ms instant bottom-nav switching) */}
+            {/* Persistent Code-Split Home & Rooms views with dedicated Skeleton Fallbacks */}
             {hasVisitedHomeRef.current && (
               <div
                 style={{
@@ -1532,18 +1816,20 @@ export default function App() {
                     : ''
                 }
               >
-                <HomeSection
-                  name={site.name}
-                  birthday={site.birthday}
-                  favouriteSong={site.favouriteSong}
-                  favouriteColour={site.favouriteColour}
-                  onNavigate={handleTabSelect}
-                  isDarkMode={isDarkMode}
-                  hugCount={progress.hugCount}
-                  onSendHug={handleSendHug}
-                  viewMode="home"
-                  isActive={isHomeTab}
-                />
+                <Suspense fallback={<HomeSectionSkeleton variant="home" />}>
+                  <HomeSection
+                    name={site.name}
+                    birthday={site.birthday}
+                    favouriteSong={site.favouriteSong}
+                    favouriteColour={site.favouriteColour}
+                    onNavigate={handleTabSelect}
+                    isDarkMode={isDarkMode}
+                    hugCount={progress.hugCount}
+                    onSendHug={handleSendHug}
+                    viewMode="home"
+                    isActive={isHomeTab}
+                  />
+                </Suspense>
               </div>
             )}
 
@@ -1564,18 +1850,20 @@ export default function App() {
                     : ''
                 }
               >
-                <HomeSection
-                  name={site.name}
-                  birthday={site.birthday}
-                  favouriteSong={site.favouriteSong}
-                  favouriteColour={site.favouriteColour}
-                  onNavigate={handleTabSelect}
-                  isDarkMode={isDarkMode}
-                  hugCount={progress.hugCount}
-                  onSendHug={handleSendHug}
-                  viewMode="rooms"
-                  isActive={isRoomsTab}
-                />
+                <Suspense fallback={<HomeSectionSkeleton variant="rooms" />}>
+                  <HomeSection
+                    name={site.name}
+                    birthday={site.birthday}
+                    favouriteSong={site.favouriteSong}
+                    favouriteColour={site.favouriteColour}
+                    onNavigate={handleTabSelect}
+                    isDarkMode={isDarkMode}
+                    hugCount={progress.hugCount}
+                    onSendHug={handleSendHug}
+                    viewMode="rooms"
+                    isActive={isRoomsTab}
+                  />
+                </Suspense>
               </div>
             )}
 
@@ -1590,6 +1878,7 @@ export default function App() {
                       : 'section-fade-slide'
                 }
               >
+              <Suspense fallback={<SectionSuspenseFallback />}>
               {activeTab === 'gallery' && (
                 <GallerySection
                   name={site.name}
@@ -1664,6 +1953,7 @@ export default function App() {
                   recipientName={site.name}
                 />
               )}
+              </Suspense>
 
             {activeTab.startsWith('custom_tab_') && (() => {
               const tabMeta = (site.customTabs || []).find((t) => t.id === activeTab);
@@ -1827,15 +2117,17 @@ export default function App() {
         );
       })()}
 
-      {/* Theme Settings Popup Modal (directly bundled, mounted only when opened) */}
+      {/* Theme Settings Popup Modal (lazy-loaded, mounted only when opened) */}
       {isThemeModalOpen && (
-        <ThemeModal
-          isOpen={isThemeModalOpen}
-          onClose={() => setIsThemeModalOpen(false)}
-          currentTheme={appTheme}
-          onSelectTheme={handleSelectThemeSmooth}
-          recipientName={site.name}
-        />
+        <Suspense fallback={null}>
+          <ThemeModal
+            isOpen={isThemeModalOpen}
+            onClose={() => setIsThemeModalOpen(false)}
+            currentTheme={appTheme}
+            onSelectTheme={handleSelectThemeSmooth}
+            recipientName={site.name}
+          />
+        </Suspense>
       )}
 
       {/* Full-Screen Kashish Control Center (owner email on Web & APK, lazy-loaded & mounted only when open) */}

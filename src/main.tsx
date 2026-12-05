@@ -1,3 +1,4 @@
+import React from 'react';
 import { createRoot } from 'react-dom/client';
 import App from './App.tsx';
 import { SiteContentProvider } from './siteContent';
@@ -45,8 +46,77 @@ if (isInsideAndroidWebView || import.meta.env.DEV) {
   });
 }
 
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: unknown) {
+    return {
+      hasError: true,
+      message: error instanceof Error ? error.message : String(error || 'Unexpected error'),
+    };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error('[AppErrorBoundary]', error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          style={{
+            minHeight: '100dvh',
+            backgroundColor: '#140c1e',
+            color: '#fdf2f4',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '24px',
+            textAlign: 'center',
+            fontFamily: 'system-ui, -apple-system, sans-serif',
+          }}
+        >
+          <div style={{ fontSize: '40px', marginBottom: '12px' }}>💖</div>
+          <h1 style={{ fontSize: '20px', fontWeight: 700, marginBottom: '8px' }}>
+            Kashish&apos;s World encountered a temporary error
+          </h1>
+          <p style={{ fontSize: '13px', opacity: 0.78, maxWidth: '380px', marginBottom: '20px' }}>
+            {this.state.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            style={{
+              backgroundColor: '#f43f5e',
+              color: '#ffffff',
+              border: 'none',
+              borderRadius: '9999px',
+              padding: '10px 22px',
+              fontSize: '14px',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Reload App
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 createRoot(document.getElementById('root')!).render(
-  <SiteContentProvider>
-    <App />
-  </SiteContentProvider>
+  <AppErrorBoundary>
+    <SiteContentProvider>
+      <App />
+    </SiteContentProvider>
+  </AppErrorBoundary>
 );
