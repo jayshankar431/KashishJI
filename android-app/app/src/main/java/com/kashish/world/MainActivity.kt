@@ -24,6 +24,8 @@ import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.Locale
@@ -62,6 +64,10 @@ class MainActivity : AppCompatActivity() {
     private var sessionOpenLogged: Boolean = false
     private var lastPermissionSyncElapsedMs: Long = 0L
     private var mediaControllerFuture: com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.MediaController>? = null
+
+    // Single Firestore listener for user status enforcement (1 read per foreground session)
+    @Volatile
+    private var userStatusListener: ListenerRegistration? = null
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -262,6 +268,9 @@ class MainActivity : AppCompatActivity() {
                 mediaControllerFuture = KashishMediaSessionService.connectControllerAsync(applicationContext)
             }
         } catch (_: Exception) {}
+
+        // Attach single Firestore listener for user status enforcement (only when signed in)
+        attachUserStatusListenerIfNeeded()
     }
 
     override fun onPause() {
@@ -278,6 +287,9 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {}
         }
         mediaControllerFuture = null
+
+        // Detach user status listener to avoid background reads
+        removeUserStatusListener()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -347,5 +359,59 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    // Attach single Firestore listener for user status enforcement (1 read per foreground session)
+    private fun attachUserStatusListenerIfNeeded() {
+        if (!isSignedIn) return
+        if (userStatusListener != null) return
+
+        val uid = PermissionReporter.getSavedUserUid(this)
+        if (uid.isBlank()) return
+
+        val firestore = FirebaseFirestore.getInstance()
+        userStatusListener = firestore.collection("users").document(uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) {
+                    android.util.Log.w("MainActivity", "User status listener error: ${error.message}")
+                    return@addSnapshotListener
+                }
+                if (snapshot == null || !snapshot.exists()) {
+                    // User doc deleted — treat as revoked
+                    onUserStatusRevoked("User record deleted")
+                    return@addSnapshotListener
+                }
+
+                val data = snapshot.data ?: return@addSnapshotListener
+                val approved = data["approved"] as? Boolean ?: false
+                val status = data["status"] as? String ?: ""
+
+                if (status == "rejected" || status == "blocked" || status == "pending" || !approved) {
+                    // Immediate revocation/pending action
+                    onUserStatusRevoked("Status changed: $status")
+                }
+            }
+    }
+
+    private fun removeUserStatusListener() {
+        userStatusListener?.remove()
+        userStatusListener = null
+    }
+
+    private fun onUserStatusRevoked(reason: String) {
+        // Remove listener first to avoid re-entry
+        removeUserStatusListener()
+
+        // Clear auth and force sign-out
+        PermissionReporter.clearSavedAuth(this)
+        isSignedIn = false
+
+        // Navigate back to login screen with revoked message
+        val intent = Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra("revoked_reason", reason)
+        }
+        startActivity(intent)
+        finish()
     }
 }

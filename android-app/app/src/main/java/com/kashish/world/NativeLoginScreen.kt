@@ -254,20 +254,23 @@ object NativeFirebaseAuth {
                 if (docName.isNotBlank()) {
                     PermissionReporter.saveUserInfo(context, uid, docName, email)
                 }
+                // Check for rejected/blocked FIRST, then pending, then approved
                 when {
-                    status == "blocked" -> {
+                    status == "rejected" || status == "blocked" -> {
                         PermissionReporter.clearSavedAuth(context)
-                        NativeAuthResult.Blocked("Access for this account is currently paused.")
+                        NativeAuthResult.Blocked("Access for this account has been revoked.")
                     }
-                    approved || status == "approved" -> NativeAuthResult.Approved
+                    status == "pending" || !approved -> NativeAuthResult.PendingApproval(email, docName)
+                    status == "approved" && approved -> NativeAuthResult.Approved
                     else -> NativeAuthResult.PendingApproval(email, docName)
                 }
             } else {
-                // If user doc cannot be read transiently after successful auth, allow approved returning session
+                // If user doc cannot be read transiently after successful auth, treat as pending
                 NativeAuthResult.PendingApproval(email, name)
             }
         } catch (_: Exception) {
-            NativeAuthResult.Approved
+            // On any error, fail safely to PendingApproval — never auto-approve
+            NativeAuthResult.PendingApproval(email, name)
         } finally {
             try { conn?.disconnect() } catch (_: Exception) {}
         }
