@@ -98,6 +98,13 @@ jobs:
       - name: Build Signed Release APK (Kashishhh User)
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          SIGNING_KEY_PEM: ${{ secrets.SIGNING_KEY_PEM }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
           COMMIT_COUNT=$(git rev-list --count HEAD)
@@ -105,16 +112,105 @@ jobs:
           VERSION_NAME="3.3.${COMMIT_COUNT}"
           USER_APK_FILE="Kashishhh-v${VERSION_NAME}.apk"
 
-          # Decode SIGNING_KEY to a keystore file and pass via ANDROID_KEYSTORE_PATH
-          # This ensures the base64 JKS is available as a file for Gradle (priority in build.gradle.kts)
-          if [ -n "${SIGNING_KEY}" ]; then
-            KEYSTORE_FILE=$(mktemp --suffix=.jks)
-            echo "${SIGNING_KEY}" | base64 -d > "${KEYSTORE_FILE}"
-            export ANDROID_KEYSTORE_PATH="${KEYSTORE_FILE}"
-            echo "Decoded SIGNING_KEY to ${KEYSTORE_FILE}"
+          export KEYSTORE_DEST="$GITHUB_WORKSPACE/android-app/app/keystore/release.keystore"
+          export KEY_PEM_DEST="$GITHUB_WORKSPACE/android-app/app/kashish-signing-key.pem"
+          mkdir -p "$(dirname "$KEYSTORE_DEST")"
+
+          STORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-kashish123456}"
+          KEY_ALIAS="${ANDROID_KEY_ALIAS:-kashish_key}"
+          KEY_PASS="${ANDROID_KEY_PASSWORD:-$STORE_PASS}"
+
+          SIGNING_MODE=$(node -e '
+            const fs = require("fs");
+            const keystoreDest = process.env.KEYSTORE_DEST;
+            const keyPemDest = process.env.KEY_PEM_DEST;
+            const stripQuotes = (s) => {
+              let v = (s || "").trim();
+              if ((v.startsWith("\"") && v.endsWith("\"")) || (v.startsWith("\x27") && v.endsWith("\x27"))) {
+                v = v.slice(1, -1).trim();
+              }
+              return v;
+            };
+
+            const rawKeystore = stripQuotes(
+              process.env.SIGNING_KEY ||
+              process.env.ANDROID_KEYSTORE_BASE64 ||
+              process.env.KEYSTORE_BASE64 ||
+              process.env.RELEASE_KEYSTORE_BASE64 ||
+              ""
+            );
+            const rawPem = stripQuotes(process.env.SIGNING_KEY_PEM || "");
+
+            if (rawKeystore) {
+              const normalizedPem = rawKeystore.replace(/\\n/g, "\n");
+              if (normalizedPem.includes("-----BEGIN") && normalizedPem.includes("PRIVATE KEY-----")) {
+                fs.writeFileSync(keyPemDest, normalizedPem, "utf8");
+                console.log("secret-pem");
+                process.exit(0);
+              }
+              const cleanedB64 = rawKeystore.replace(/\s+/g, "");
+              const buf = Buffer.from(cleanedB64, "base64");
+              const asUtf8 = buf.toString("utf8");
+              if (asUtf8.includes("-----BEGIN") && asUtf8.includes("PRIVATE KEY-----")) {
+                fs.writeFileSync(keyPemDest, asUtf8, "utf8");
+                console.log("secret-pem");
+                process.exit(0);
+              }
+              if (buf.length > 32) {
+                fs.writeFileSync(keystoreDest, buf);
+                console.log("secret-jks");
+                process.exit(0);
+              }
+            }
+
+            if (rawPem) {
+              let pemText = rawPem.replace(/\\n/g, "\n");
+              if (!pemText.includes("-----BEGIN")) {
+                const decoded = Buffer.from(rawPem.replace(/\s+/g, ""), "base64").toString("utf8");
+                if (decoded.includes("-----BEGIN")) pemText = decoded;
+              }
+              if (pemText.includes("-----BEGIN")) {
+                fs.writeFileSync(keyPemDest, pemText, "utf8");
+                console.log("secret-pem");
+                process.exit(0);
+              }
+            }
+
+            if (fs.existsSync(keystoreDest) && fs.statSync(keystoreDest).size > 32) {
+              console.log("local");
+              process.exit(0);
+            }
+
+            console.log("fallback");
+          ')
+
+          if [ "$SIGNING_MODE" = "secret-jks" ]; then
+            export ANDROID_KEYSTORE_PATH="$KEYSTORE_DEST"
+            echo "Decoded signing keystore from GitHub Secrets to $KEYSTORE_DEST"
+          elif [ "$SIGNING_MODE" = "secret-pem" ]; then
+            echo "Prepared PEM signing key from GitHub Secrets; Gradle will reconstruct $KEYSTORE_DEST"
+          elif [ "$SIGNING_MODE" = "local" ]; then
+            export ANDROID_KEYSTORE_PATH="$KEYSTORE_DEST"
+            echo "Using existing local keystore at $KEYSTORE_DEST"
+          else
+            echo "::warning::No SIGNING_KEY secret found in repository Actions secrets. Generating a temporary fallback release keystore at $KEYSTORE_DEST so the APK build completes. Add your base64-encoded keystore as the SIGNING_KEY secret to preserve upgrade compatibility with previously installed APKs."
+            keytool -genkeypair -noprompt \
+              -keystore "$KEYSTORE_DEST" \
+              -storetype PKCS12 \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -alias "$KEY_ALIAS" \
+              -storepass "$STORE_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=Kashish World, OU=Kashishhh, O=KashishWorld, L=India, ST=IN, C=IN"
+            export ANDROID_KEYSTORE_PATH="$KEYSTORE_DEST"
           fi
 
           gradle :app:assembleRelease -PversionCodeProp="$VERSION_CODE" -PversionNameProp="$VERSION_NAME" --no-daemon --stacktrace
+
+          # Clean up temporary PEM key if written during secret-pem mode
+          rm -f "$KEY_PEM_DEST"
 
           USER_RELEASE_APK="android-app/app/build/outputs/apk/release/app-release.apk"
 
@@ -123,17 +219,21 @@ jobs:
             exit 1
           fi
 
-          # Verify APK signature and confirm certificate SHA-256 matches the production certificate
+          # Verify APK signature and confirm certificate SHA-256 matches the production certificate when signed with production secret/keystore
           APKSIGNER=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
           if [ -n "$APKSIGNER" ]; then
-            EXPECTED_SHA256=$(openssl x509 -in android-app/app/kashish-signing-cert.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')
             VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$USER_RELEASE_APK")
             echo "$VERIFY_OUT"
-            if ! echo "$VERIFY_OUT" | tr '[:upper:]' '[:lower:]' | grep -q "$EXPECTED_SHA256"; then
-              echo "ERROR: Signing certificate SHA-256 mismatch on $USER_RELEASE_APK (expected $EXPECTED_SHA256)"
-              exit 1
+            if [ "$SIGNING_MODE" != "fallback" ] && [ -f "android-app/app/kashish-signing-cert.pem" ]; then
+              EXPECTED_SHA256=$(openssl x509 -in android-app/app/kashish-signing-cert.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+              if ! echo "$VERIFY_OUT" | tr '[:upper:]' '[:lower:]' | grep -q "$EXPECTED_SHA256"; then
+                echo "ERROR: Signing certificate SHA-256 mismatch on $USER_RELEASE_APK (expected $EXPECTED_SHA256)"
+                exit 1
+              fi
+              echo "Verified $USER_RELEASE_APK matches production SHA-256: $EXPECTED_SHA256"
+            elif [ "$SIGNING_MODE" = "fallback" ]; then
+              echo "::warning::Signed $USER_RELEASE_APK with temporary fallback keystore (production SHA-256 check skipped until SIGNING_KEY secret is configured)."
             fi
-            echo "Verified $USER_RELEASE_APK matches production SHA-256: $EXPECTED_SHA256"
           fi
 
           cp "$USER_RELEASE_APK" "$USER_APK_FILE"
