@@ -95,7 +95,7 @@ jobs:
             }
           '
 
-      - name: Build Signed Release APK (Kashishhh User)
+      - name: Recreate release.keystore from Base64 Secret
         env:
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -103,22 +103,13 @@ jobs:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           SIGNING_KEY_PEM: ${{ secrets.SIGNING_KEY_PEM }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          COMMIT_COUNT=$(git rev-list --count HEAD)
-          VERSION_CODE=$((2000 + COMMIT_COUNT))
-          VERSION_NAME="3.3.${COMMIT_COUNT}"
-          USER_APK_FILE="Kashishhh-v${VERSION_NAME}.apk"
-
           export KEYSTORE_DEST="$GITHUB_WORKSPACE/android-app/app/keystore/release.keystore"
           export KEY_PEM_DEST="$GITHUB_WORKSPACE/android-app/app/kashish-signing-key.pem"
           mkdir -p "$(dirname "$KEYSTORE_DEST")"
 
           STORE_PASS="${ANDROID_KEYSTORE_PASSWORD:-kashish123456}"
-          KEY_ALIAS="${ANDROID_KEY_ALIAS:-kashish_key}"
-          KEY_PASS="${ANDROID_KEY_PASSWORD:-$STORE_PASS}"
 
           SIGNING_MODE=$(node -e '
             const fs = require("fs");
@@ -144,7 +135,7 @@ jobs:
             if (rawKeystore) {
               const normalizedPem = rawKeystore.replace(/\\n/g, "\n");
               if (normalizedPem.includes("-----BEGIN") && normalizedPem.includes("PRIVATE KEY-----")) {
-                fs.writeFileSync(keyPemDest, normalizedPem, "utf8");
+                fs.writeFileSync(keyPemDest, normalizedPem, { encoding: "utf8", mode: 0o600 });
                 console.log("secret-pem");
                 process.exit(0);
               }
@@ -152,12 +143,12 @@ jobs:
               const buf = Buffer.from(cleanedB64, "base64");
               const asUtf8 = buf.toString("utf8");
               if (asUtf8.includes("-----BEGIN") && asUtf8.includes("PRIVATE KEY-----")) {
-                fs.writeFileSync(keyPemDest, asUtf8, "utf8");
+                fs.writeFileSync(keyPemDest, asUtf8, { encoding: "utf8", mode: 0o600 });
                 console.log("secret-pem");
                 process.exit(0);
               }
               if (buf.length > 32) {
-                fs.writeFileSync(keystoreDest, buf);
+                fs.writeFileSync(keystoreDest, buf, { mode: 0o600 });
                 console.log("secret-jks");
                 process.exit(0);
               }
@@ -170,7 +161,7 @@ jobs:
                 if (decoded.includes("-----BEGIN")) pemText = decoded;
               }
               if (pemText.includes("-----BEGIN")) {
-                fs.writeFileSync(keyPemDest, pemText, "utf8");
+                fs.writeFileSync(keyPemDest, pemText, { encoding: "utf8", mode: 0o600 });
                 console.log("secret-pem");
                 process.exit(0);
               }
@@ -181,36 +172,38 @@ jobs:
               process.exit(0);
             }
 
-            console.log("fallback");
+            console.log("missing");
           ')
 
-          if [ "$SIGNING_MODE" = "secret-jks" ]; then
-            export ANDROID_KEYSTORE_PATH="$KEYSTORE_DEST"
-            echo "Decoded signing keystore from GitHub Secrets to $KEYSTORE_DEST"
+          if [ "$SIGNING_MODE" = "secret-jks" ] || [ "$SIGNING_MODE" = "local" ]; then
+            chmod 600 "$KEYSTORE_DEST"
+            if ! keytool -list -keystore "$KEYSTORE_DEST" -storepass "$STORE_PASS" >/dev/null 2>&1; then
+              echo "::error::Decoded release.keystore failed keytool validation. Check that SIGNING_KEY is valid Base64 of your keystore and ANDROID_KEYSTORE_PASSWORD matches."
+              exit 1
+            fi
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_DEST" >> "$GITHUB_ENV"
+            echo "Verified and prepared release.keystore at $KEYSTORE_DEST ($SIGNING_MODE)"
           elif [ "$SIGNING_MODE" = "secret-pem" ]; then
-            echo "Prepared PEM signing key from GitHub Secrets; Gradle will reconstruct $KEYSTORE_DEST"
-          elif [ "$SIGNING_MODE" = "local" ]; then
-            export ANDROID_KEYSTORE_PATH="$KEYSTORE_DEST"
-            echo "Using existing local keystore at $KEYSTORE_DEST"
+            chmod 600 "$KEY_PEM_DEST"
+            echo "Prepared PEM signing key from secret; Gradle will reconstruct $KEYSTORE_DEST"
           else
-            echo "::warning::No SIGNING_KEY secret found in repository Actions secrets. Generating a temporary fallback release keystore at $KEYSTORE_DEST so the APK build completes. Add your base64-encoded keystore as the SIGNING_KEY secret to preserve upgrade compatibility with previously installed APKs."
-            keytool -genkeypair -noprompt \
-              -keystore "$KEYSTORE_DEST" \
-              -storetype PKCS12 \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -alias "$KEY_ALIAS" \
-              -storepass "$STORE_PASS" \
-              -keypass "$KEY_PASS" \
-              -dname "CN=Kashish World, OU=Kashishhh, O=KashishWorld, L=India, ST=IN, C=IN"
-            export ANDROID_KEYSTORE_PATH="$KEYSTORE_DEST"
+            echo "::error::Missing Base64 release signing secret. Refusing to generate a random keystore because a mismatched certificate causes package conflicts on update. Add your Base64-encoded release.keystore as the SIGNING_KEY secret in GitHub Repo -> Settings -> Secrets and variables -> Actions."
+            exit 1
           fi
 
-          gradle :app:assembleRelease -PversionCodeProp="$VERSION_CODE" -PversionNameProp="$VERSION_NAME" --no-daemon --stacktrace
+      - name: Build Signed Release APK (Kashishhh User)
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          COMMIT_COUNT=$(git rev-list --count HEAD)
+          VERSION_CODE=$((2000 + COMMIT_COUNT))
+          VERSION_NAME="3.3.${COMMIT_COUNT}"
+          USER_APK_FILE="Kashishhh-v${VERSION_NAME}.apk"
 
-          # Clean up temporary PEM key if written during secret-pem mode
-          rm -f "$KEY_PEM_DEST"
+          gradle :app:assembleRelease -PversionCodeProp="$VERSION_CODE" -PversionNameProp="$VERSION_NAME" --no-daemon --stacktrace
 
           USER_RELEASE_APK="android-app/app/build/outputs/apk/release/app-release.apk"
 
@@ -219,28 +212,37 @@ jobs:
             exit 1
           fi
 
-          # Verify APK signature and confirm certificate SHA-256 matches the production certificate when signed with production secret/keystore
+          # Permanent Zero-Conflict Rule: ALWAYS verify APK signature matches the production certificate SHA-256
           APKSIGNER=$(find "${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}/build-tools" -name "apksigner" 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -n "$APKSIGNER" ]; then
-            VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$USER_RELEASE_APK")
-            echo "$VERIFY_OUT"
-            if [ "$SIGNING_MODE" != "fallback" ] && [ -f "android-app/app/kashish-signing-cert.pem" ]; then
-              EXPECTED_SHA256=$(openssl x509 -in android-app/app/kashish-signing-cert.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')
-              if ! echo "$VERIFY_OUT" | tr '[:upper:]' '[:lower:]' | grep -q "$EXPECTED_SHA256"; then
-                echo "ERROR: Signing certificate SHA-256 mismatch on $USER_RELEASE_APK (expected $EXPECTED_SHA256)"
-                exit 1
-              fi
-              echo "Verified $USER_RELEASE_APK matches production SHA-256: $EXPECTED_SHA256"
-            elif [ "$SIGNING_MODE" = "fallback" ]; then
-              echo "::warning::Signed $USER_RELEASE_APK with temporary fallback keystore (production SHA-256 check skipped until SIGNING_KEY secret is configured)."
-            fi
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in Android SDK build-tools; cannot verify zero-conflict signing certificate."
+            exit 1
           fi
+          VERIFY_OUT=$("$APKSIGNER" verify --print-certs "$USER_RELEASE_APK")
+          echo "$VERIFY_OUT"
+          if [ ! -f "android-app/app/kashish-signing-cert.pem" ]; then
+            echo "::error::Missing android-app/app/kashish-signing-cert.pem; cannot verify zero-conflict signing certificate."
+            exit 1
+          fi
+          EXPECTED_SHA256=$(openssl x509 -in android-app/app/kashish-signing-cert.pem -noout -fingerprint -sha256 | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          if ! echo "$VERIFY_OUT" | tr '[:upper:]' '[:lower:]' | grep -q "$EXPECTED_SHA256"; then
+            echo "::error::Signing certificate SHA-256 mismatch on $USER_RELEASE_APK (expected $EXPECTED_SHA256). Build aborted to prevent package update conflicts on installed devices."
+            exit 1
+          fi
+          echo "Verified $USER_RELEASE_APK matches permanent production SHA-256: $EXPECTED_SHA256"
 
           cp "$USER_RELEASE_APK" "$USER_APK_FILE"
 
-          echo "USER_APK_FILE=$USER_APK_FILE" >> $GITHUB_ENV
-          echo "VERSION_NAME=$VERSION_NAME" >> $GITHUB_ENV
-          echo "VERSION_CODE=$VERSION_CODE" >> $GITHUB_ENV
+          echo "USER_APK_FILE=$USER_APK_FILE" >> "$GITHUB_ENV"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
+
+      - name: Clean Up Temporary Signing Files
+        if: always()
+        run: |
+          rm -f "$GITHUB_WORKSPACE/android-app/app/keystore/release.keystore" \
+                "$GITHUB_WORKSPACE/android-app/app/kashish-signing-key.pem" \
+                "$GITHUB_WORKSPACE/android-app/app/google-services.json"
 
       - name: Upload User APK Artifact
         uses: actions/upload-artifact@v4

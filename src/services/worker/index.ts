@@ -62,23 +62,59 @@ export async function sendPushViaWorker(payload: WorkerPushPayload): Promise<Wor
         }))
     : [];
 
-  const body = {
+  const cleanToken = (payload.fcmToken || '').trim();
+  const docId = (payload.overlayDocId || payload.id || '').trim();
+  const serializedButtons = JSON.stringify(normalizedButtons);
+  const scheduledForStr =
+    payload.scheduledFor !== null &&
+    payload.scheduledFor !== undefined &&
+    Number.isFinite(Number(payload.scheduledFor)) &&
+    Number(payload.scheduledFor) > 0
+      ? String(Math.floor(Number(payload.scheduledFor)))
+      : '';
+
+  // Nested string-only `data` map required by the live Cloudflare Worker (`const { token, data } = await request.json()`)
+  const fcmData: Record<string, string> = {
     type: payload.type,
-    id: payload.id,
-    overlayDocId: payload.overlayDocId || payload.id,
-    title: payload.title,
-    message: payload.message,
+    id: docId,
+    overlayDocId: docId,
+    title: payload.title || (payload.type === 'overlay' ? 'Thinking of You 💖' : 'Message from Jay 💖'),
+    message: payload.message || 'Tap to open Kashishhh 💖',
     imageUrl: payload.imageUrl || '',
     soundUrl: payload.soundUrl || '',
+    sound: payload.soundUrl || '',
     theme: payload.theme || 'velvet-rose',
     fontStyle: payload.fontStyle || 'romantic-serif',
     phoneNumber: payload.phoneNumber || '',
+    buttonItems: serializedButtons,
+    buttons: serializedButtons,
+    buttonItemsJson: serializedButtons,
+    buttonsJson: serializedButtons,
+    targetUserUid: payload.targetUserUid || '',
+    scheduledFor: scheduledForStr,
+  };
+
+  const body = {
+    token: cleanToken,
+    fcmToken: cleanToken,
+    data: fcmData,
+    type: payload.type,
+    id: docId,
+    overlayDocId: docId,
+    title: fcmData.title,
+    message: fcmData.message,
+    imageUrl: fcmData.imageUrl,
+    soundUrl: fcmData.soundUrl,
+    sound: fcmData.sound,
+    theme: fcmData.theme,
+    fontStyle: fcmData.fontStyle,
+    phoneNumber: fcmData.phoneNumber,
     buttons: normalizedButtons,
+    buttonItems: normalizedButtons,
     targetUser: payload.targetUser || 'ALL',
     targetUserName: payload.targetUserName || 'All Users',
     targetUserEmail: payload.targetUserEmail || '',
     targetUserUid: payload.targetUserUid || '',
-    fcmToken: (payload.fcmToken || '').trim(),
     createdAt: payload.createdAt,
     scheduledFor: payload.scheduledFor ?? null,
   };
@@ -104,6 +140,7 @@ export async function sendPushViaWorker(payload: WorkerPushPayload): Promise<Wor
     if (!response.ok) {
       const detail =
         (parsed && typeof parsed.error === 'string' && parsed.error) ||
+        (parsed && typeof parsed.error?.message === 'string' && parsed.error.message) ||
         rawText.slice(0, 180) ||
         response.statusText ||
         'Request rejected';
@@ -117,7 +154,12 @@ export async function sendPushViaWorker(payload: WorkerPushPayload): Promise<Wor
     return {
       ok: true,
       status: response.status,
-      messageId: typeof parsed?.messageId === 'string' ? parsed.messageId : undefined,
+      messageId:
+        typeof parsed?.messageId === 'string'
+          ? parsed.messageId
+          : typeof parsed?.name === 'string'
+          ? parsed.name
+          : undefined,
     };
   } catch (workerErr: unknown) {
     const errMsg =

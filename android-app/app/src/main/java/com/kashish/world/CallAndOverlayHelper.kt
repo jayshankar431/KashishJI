@@ -411,7 +411,11 @@ object CallAndOverlayHelper {
         }
 
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(notificationId, buildOverlayNotification(initialLargeIcon))
+        try {
+            nm.notify(notificationId, buildOverlayNotification(initialLargeIcon))
+        } catch (e: Exception) {
+            Log.w(TAG, "Overlay notification post note: ${e.message}")
+        }
 
         val cleanImageUrl = imageUrl.trim()
         if (cleanImageUrl.startsWith("http://") || cleanImageUrl.startsWith("https://")) {
@@ -580,7 +584,11 @@ object CallAndOverlayHelper {
             }
 
             val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            nm.notify(notificationId, builder.build())
+            try {
+                nm.notify(notificationId, builder.build())
+            } catch (e: Exception) {
+                Log.w(TAG, "Banner notification post note: ${e.message}")
+            }
         }
 
         val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())

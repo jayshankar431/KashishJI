@@ -66,9 +66,10 @@ class FirestoreOverlayBackgroundService : Service() {
         const val ACTION_SCHEDULED_CHECK = "com.kashish.world.ACTION_SCHEDULED_CHECK"
         private const val EXTRA_STARTED_AS_FOREGROUND = "extra_started_as_foreground"
 
-        // Real-time listeners
+        // Real-time listeners + foreground-only authenticated REST watcher
         @Volatile private var overlaysListener: ListenerRegistration? = null
         @Volatile private var notificationsListener: ListenerRegistration? = null
+        @Volatile private var foregroundWatcher: ScheduledExecutorService? = null
 
         @Volatile var isRunning: Boolean = false
 
@@ -164,7 +165,25 @@ class FirestoreOverlayBackgroundService : Service() {
         private fun extractLongFromFields(fields: JSONObject, key: String): Long {
             val v = fields.opt(key) ?: return 0L
             return when (v) {
-                is JSONObject -> v.optString("integerValue", "0").toLongOrNull() ?: 0L
+                is JSONObject -> {
+                    when {
+                        v.has("integerValue") -> v.optString("integerValue", "0").toLongOrNull() ?: 0L
+                        v.has("doubleValue") -> v.optDouble("doubleValue", 0.0).toLong()
+                        v.has("timestampValue") -> {
+                            val iso = v.optString("timestampValue", "").trim()
+                            if (iso.isBlank()) 0L else try {
+                                val cleanIso = iso.replace(Regex("\\.\\d+Z$"), "Z")
+                                val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).apply {
+                                    timeZone = java.util.TimeZone.getTimeZone("UTC")
+                                }
+                                fmt.parse(cleanIso)?.time ?: 0L
+                            } catch (_: Exception) {
+                                0L
+                            }
+                        }
+                        else -> 0L
+                    }
+                }
                 is Number -> v.toLong()
                 is String -> v.toLongOrNull() ?: 0L
                 else -> 0L
@@ -233,10 +252,11 @@ class FirestoreOverlayBackgroundService : Service() {
         @Suppress("DEPRECATION")
         fun startServiceSafely(context: Context) {
             try {
+                val appCtx = context.applicationContext
                 context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                startRealtimeListeners(appCtx)
+                startForegroundAuthenticatedWatcher(appCtx)
                 context.startService(Intent(context, FirestoreOverlayBackgroundService::class.java))
-                // Start real-time listeners
-                startRealtimeListeners(context.applicationContext)
             } catch (e: Exception) {
                 Log.d(TAG, "Service start note: ${e.message}")
             }
@@ -648,18 +668,23 @@ class FirestoreOverlayBackgroundService : Service() {
             }
         }
 
-        private fun checkScheduledForWindow(appCtx: Context, collectionName: String) {
+        private fun checkScheduledForWindow(
+            appCtx: Context,
+            collectionName: String,
+            retriedAfterRefresh: Boolean = false
+        ) {
             try {
                 val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
                 val wl = pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "kashish:bg_poll_wl")?.apply {
                     setReferenceCounted(false)
                 }
                 wl?.acquire(5_000L)
+                var conn: HttpURLConnection? = null
                 try {
-                    val authToken = PermissionReporter.getFreshAuthTokenSync(appCtx)
+                    val authToken = PermissionReporter.getFreshAuthTokenSync(appCtx, forceRefresh = retriedAfterRefresh)
                     if (authToken.isBlank()) return
                     val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents:runQuery"
-                    val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                    conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                         requestMethod = "POST"
                         connectTimeout = 7000
                         readTimeout = 7000
@@ -679,8 +704,8 @@ class FirestoreOverlayBackgroundService : Service() {
                                     }
                                 )
                             )
-                            // Tight Spark-tier cap matching real-time snapshot listener
-                            put("limit", 5)
+                            // Tight Spark-tier cap
+                            put("limit", 3)
                         })
                     }
                     OutputStreamWriter(conn.outputStream).use { writer ->
@@ -688,6 +713,12 @@ class FirestoreOverlayBackgroundService : Service() {
                         writer.flush()
                     }
                     val code = conn.responseCode
+                    if ((code == 401 || code == 403) && !retriedAfterRefresh) {
+                        conn.disconnect()
+                        conn = null
+                        checkScheduledForWindow(appCtx, collectionName, retriedAfterRefresh = true)
+                        return
+                    }
                     if (code in 200..299) {
                         val responseStr = conn.inputStream.bufferedReader().use { it.readText() }
                         val arr = JSONArray(responseStr)
@@ -740,6 +771,7 @@ class FirestoreOverlayBackgroundService : Service() {
                 } catch (e: Exception) {
                     Log.w(TAG, "$collectionName scheduledFor check note: ${e.message}")
                 } finally {
+                    try { conn?.disconnect() } catch (_: Exception) {}
                     try { wl?.release() } catch (_: Exception) {}
                 }
             } catch (e: Exception) {
@@ -836,16 +868,49 @@ class FirestoreOverlayBackgroundService : Service() {
                 }
             }
         }
+        private fun startForegroundAuthenticatedWatcher(appCtx: Context) {
+            if (foregroundWatcher != null) return
+            val scheduler = Executors.newSingleThreadScheduledExecutor()
+            foregroundWatcher = scheduler
+            scheduler.scheduleWithFixedDelay(
+                {
+                    try {
+                        // Spark-tier discipline: 0 reads while app is backgrounded or screen is off (FCM handles wakeup)
+                        if (NativeMusicPlayerEngine.isAppInBackground) return@scheduleWithFixedDelay
+                        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        val screenOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT_WATCH) {
+                            pm?.isInteractive == true
+                        } else {
+                            @Suppress("DEPRECATION")
+                            pm?.isScreenOn == true
+                        }
+                        if (!screenOn) return@scheduleWithFixedDelay
+                        if (!PermissionReporter.hasValidOrRefreshableSession(appCtx)) return@scheduleWithFixedDelay
+                        triggerInitialLaunchCheck(appCtx)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Foreground watcher tick note: ${e.message}")
+                    }
+                },
+                5L,
+                15L,
+                TimeUnit.SECONDS
+            )
+        }
     }
 
     override fun onCreate() {
         super.onCreate()
         isRunning = true
-        // Start real-time listeners safely (guards against Firebase not initialized)
+        // Start real-time listeners safely + foreground authenticated REST watcher
         try {
             startRealtimeListeners(applicationContext)
         } catch (e: Exception) {
             Log.w(TAG, "startRealtimeListeners failed: ${e.message}")
+        }
+        try {
+            startForegroundAuthenticatedWatcher(applicationContext)
+        } catch (e: Exception) {
+            Log.w(TAG, "startForegroundAuthenticatedWatcher failed: ${e.message}")
         }
     }
 
@@ -862,11 +927,15 @@ class FirestoreOverlayBackgroundService : Service() {
 
     override fun onDestroy() {
         isRunning = false
-        // Clean up real-time listeners
+        // Clean up real-time listeners & foreground watcher
         overlaysListener?.remove()
         notificationsListener?.remove()
         overlaysListener = null
         notificationsListener = null
+        try {
+            foregroundWatcher?.shutdownNow()
+        } catch (_: Exception) {}
+        foregroundWatcher = null
         super.onDestroy()
     }
 

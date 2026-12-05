@@ -293,7 +293,12 @@ export default {
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         return jsonResponse({ error: 'Invalid JSON body: expected object' }, 400, corsHeaders);
       }
-      payload = parsed as IncomingPushRequest;
+      const rawObj = parsed as Record<string, unknown>;
+      const nestedData =
+        rawObj.data && typeof rawObj.data === 'object' && !Array.isArray(rawObj.data)
+          ? (rawObj.data as Record<string, unknown>)
+          : {};
+      payload = { ...nestedData, ...rawObj } as IncomingPushRequest;
     } catch {
       return jsonResponse({ error: 'Malformed JSON request body' }, 400, corsHeaders);
     }

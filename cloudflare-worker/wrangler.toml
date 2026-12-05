@@ -1,4 +1,4 @@
-name = "kashish-overlay-worker"
+name = "raspy-snowflake-b758"
 main = "src/index.ts"
 compatibility_date = "2024-09-23"
 

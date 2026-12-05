@@ -1178,7 +1178,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     }
     const deviceToken =
       typeof deviceStatusDoc?.fcmToken === 'string' ? deviceStatusDoc.fcmToken.trim() : '';
-    return deviceToken;
+    if (deviceToken) return deviceToken;
+    const anyUserToken = usersList.find(
+      (u) =>
+        typeof u?.fcmToken === 'string' &&
+        u.fcmToken.trim().length > 0 &&
+        String(u?.email || '').toLowerCase() !== ADMIN_EMAIL.toLowerCase()
+    )?.fcmToken;
+    return typeof anyUserToken === 'string' ? anyUserToken.trim() : '';
   };
 
   const handleApproveUser = async (userItem: any) => {
@@ -4965,7 +4972,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                             <button
                               onClick={async () => {
                                 try {
-                                  await addDoc(collection(db, 'notifications'), {
+                                  const resendPayload = {
                                     title: n.title,
                                     message: n.message,
                                     imageUrl: n.imageUrl || '',
@@ -4978,8 +4985,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                     createdAt: Date.now(),
                                     status: 'sent',
                                     seen: false,
+                                  };
+                                  const docRef = await addDoc(collection(db, 'notifications'), resendPayload);
+                                  postToAndroidBridge('TRIGGER_OVERLAY_CHECK', {
+                                    source: 'admin_notification_resend',
+                                    docId: docRef.id,
                                   });
-                                  notifyStatus(`Notification resent to ${targetDisplay}.`);
+                                  const workerResult = await sendPushViaWorker({
+                                    type: 'notification',
+                                    id: docRef.id,
+                                    title: resendPayload.title,
+                                    message: resendPayload.message,
+                                    imageUrl: resendPayload.imageUrl,
+                                    soundUrl: resendPayload.soundUrl,
+                                    phoneNumber: callNumberInput.trim(),
+                                    buttons: resendPayload.buttons,
+                                    targetUser: resendPayload.targetUser,
+                                    targetUserName: resendPayload.targetUserName,
+                                    targetUserEmail: resendPayload.targetUserEmail,
+                                    targetUserUid: resendPayload.targetUserUid,
+                                    fcmToken: resolveTargetFcmToken(resendPayload.targetUserUid),
+                                    createdAt: resendPayload.createdAt,
+                                    scheduledFor: null,
+                                  });
+                                  if (!workerResult.ok) {
+                                    notifyStatus(
+                                      `Notification resent to Firestore, but Worker push failed (${workerResult.error || 'Unknown error'}).`,
+                                      true
+                                    );
+                                  } else {
+                                    notifyStatus(`Notification resent live to ${targetDisplay}!`);
+                                  }
                                 } catch (err: any) {
                                   notifyStatus(`Resend error: ${err?.message || 'Permission denied'}`, true);
                                 }
@@ -5825,7 +5861,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                   })
                                 );
                                 try {
-                                  await addDoc(collection(db, 'overlays'), {
+                                  const resendOverlayPayload = {
                                     title: o.title,
                                     message: o.message,
                                     imageUrl: o.imageUrl || '',
@@ -5837,7 +5873,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                         : ovSoundUrl === 'silent'
                                         ? ''
                                         : ovSoundUrl,
-                                    buttons: o.buttons || [],
+                                    buttons: Array.isArray(o.buttons) ? o.buttons : [],
                                     targetUser: o.targetUser || 'ALL',
                                     targetUserName: o.targetUserName || 'All Users',
                                     targetUserEmail: o.targetUserEmail || '',
@@ -5845,8 +5881,40 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                                     createdAt: Date.now(),
                                     status: 'sent',
                                     dismissed: false,
+                                  };
+                                  const docRef = await addDoc(collection(db, 'overlays'), resendOverlayPayload);
+                                  postToAndroidBridge('TRIGGER_OVERLAY_CHECK', {
+                                    source: 'admin_overlay_resend',
+                                    docId: docRef.id,
                                   });
-                                  notifyStatus(`Overlay resent to ${targetDisplay}.`);
+                                  const workerResult = await sendPushViaWorker({
+                                    type: 'overlay',
+                                    id: docRef.id,
+                                    overlayDocId: docRef.id,
+                                    title: resendOverlayPayload.title,
+                                    message: resendOverlayPayload.message,
+                                    imageUrl: resendOverlayPayload.imageUrl,
+                                    soundUrl: resendOverlayPayload.soundUrl,
+                                    theme: resendOverlayPayload.theme,
+                                    fontStyle: resendOverlayPayload.fontStyle,
+                                    phoneNumber: callNumberInput.trim(),
+                                    buttons: resendOverlayPayload.buttons,
+                                    targetUser: resendOverlayPayload.targetUser,
+                                    targetUserName: resendOverlayPayload.targetUserName,
+                                    targetUserEmail: resendOverlayPayload.targetUserEmail,
+                                    targetUserUid: resendOverlayPayload.targetUserUid,
+                                    fcmToken: resolveTargetFcmToken(resendOverlayPayload.targetUserUid),
+                                    createdAt: resendOverlayPayload.createdAt,
+                                    scheduledFor: null,
+                                  });
+                                  if (!workerResult.ok) {
+                                    notifyStatus(
+                                      `Overlay resent to Firestore, but Worker push failed (${workerResult.error || 'Unknown error'}).`,
+                                      true
+                                    );
+                                  } else {
+                                    notifyStatus(`Overlay resent live to ${targetDisplay}!`);
+                                  }
                                 } catch (err: any) {
                                   notifyStatus(`Resend error: ${err?.message || 'Permission denied'}`, true);
                                 }

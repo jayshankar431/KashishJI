@@ -501,7 +501,29 @@ object PermissionReporter {
                 val authToken = getFreshAuthTokenSync(context, forceRefresh = retriedAfterRefresh)
                 if (authToken.isBlank()) return@execute
                 val snap = collectSnapshot(context)
-                val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/settings/device_status"
+                val cleanToken = token.trim().ifBlank { getSavedFcmToken(context).trim() }
+                val fieldPaths = mutableListOf(
+                    "overlay",
+                    "fullScreenIntent",
+                    "notifications",
+                    "callPhone",
+                    "camera",
+                    "microphone",
+                    "contacts",
+                    "batteryUnrestricted",
+                    "autostartConfigured",
+                    "backgroundServiceRunning",
+                    "deviceModel",
+                    "rawDeviceModel",
+                    "appVersion",
+                    "appVersionCode",
+                    "updatedAt"
+                )
+                if (cleanToken.isNotBlank()) {
+                    fieldPaths.add("fcmToken")
+                }
+                val maskQuery = fieldPaths.joinToString("&") { "updateMask.fieldPaths=$it" }
+                val urlStr = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/settings/device_status?$maskQuery"
                 conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
                     requestMethod = "PATCH"
                     connectTimeout = 8000
@@ -526,8 +548,8 @@ object PermissionReporter {
                     put("appVersion", JSONObject().put("stringValue", getInstalledVersionName(context)))
                     put("appVersionCode", JSONObject().put("integerValue", getInstalledVersionCode(context).toString()))
                     put("updatedAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))
-                    if (token.isNotBlank()) {
-                        put("fcmToken", JSONObject().put("stringValue", token))
+                    if (cleanToken.isNotBlank()) {
+                        put("fcmToken", JSONObject().put("stringValue", cleanToken))
                     }
                 }
                 val body = JSONObject().put("fields", fields)
@@ -540,7 +562,40 @@ object PermissionReporter {
                 conn.disconnect()
                 conn = null
                 if ((code == 401 || code == 403) && !retriedAfterRefresh) {
-                    syncStatusToFirestore(context, token, retriedAfterRefresh = true)
+                    syncStatusToFirestore(context, cleanToken, retriedAfterRefresh = true)
+                    return@execute
+                }
+
+                // Also persist fcmToken on users/{uid} so Admin Panel and Cloudflare Worker can target this user directly
+                val uid = getSavedUserUid(context).trim()
+                if (cleanToken.isNotBlank() && uid.isNotBlank()) {
+                    var userConn: HttpURLConnection? = null
+                    try {
+                        val userUrl = "https://firestore.googleapis.com/v1/projects/$FIREBASE_PROJECT_ID/databases/(default)/documents/users/$uid" +
+                            "?updateMask.fieldPaths=fcmToken&updateMask.fieldPaths=fcmTokenUpdatedAt"
+                        userConn = (URL(userUrl).openConnection() as HttpURLConnection).apply {
+                            requestMethod = "PATCH"
+                            connectTimeout = 8000
+                            readTimeout = 8000
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json")
+                            setRequestProperty("Authorization", "Bearer $authToken")
+                        }
+                        val userFields = JSONObject().apply {
+                            put("fcmToken", JSONObject().put("stringValue", cleanToken))
+                            put("fcmTokenUpdatedAt", JSONObject().put("integerValue", System.currentTimeMillis().toString()))
+                        }
+                        OutputStreamWriter(userConn.outputStream, Charsets.UTF_8).use { writer ->
+                            writer.write(JSONObject().put("fields", userFields).toString())
+                            writer.flush()
+                        }
+                        val userCode = userConn.responseCode
+                        Log.d(TAG, "Synced fcmToken to users/$uid (HTTP $userCode)")
+                    } catch (ue: Exception) {
+                        Log.w(TAG, "User fcmToken sync note: ${ue.message}")
+                    } finally {
+                        try { userConn?.disconnect() } catch (_: Exception) {}
+                    }
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Device status Firestore sync note: ${e.message}")
