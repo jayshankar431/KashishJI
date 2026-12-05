@@ -165,15 +165,6 @@ so I let this website speak for my heart.`,
 
   // 🎵 Legacy background music disabled (replaced by in-app YouTube Music Player)
   musicUrl: "",
-
-  // ☁️ Cloudflare Worker Configuration for Notification/Overlay Delivery
-  // This worker sends FCM push notifications and triggers overlay checks on the Android app
-  cloudflareWorker: {
-    // Cloudflare Worker URL (no trailing slash)
-    url: "https://raspy-snowflake-b758.jayshankar431.workers.dev",
-    // Admin secret for worker authentication
-    adminSecret: "Kashish@#742",
-  },
 };
 
 // Export cloudflareWorker as a separate named export for direct imports
