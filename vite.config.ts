@@ -139,10 +139,17 @@ export default defineConfig(() => {
     },
     optimizeDeps: {
       include: [
+        'react',
+        'react-dom',
+        'react-dom/client',
+        'react/jsx-runtime',
+        'react/jsx-dev-runtime',
         'firebase/app',
         'firebase/auth',
         'firebase/firestore',
         'firebase/analytics',
+        'lucide-react',
+        'framer-motion',
       ],
     },
     build: {

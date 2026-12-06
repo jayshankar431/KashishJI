@@ -1,10 +1,9 @@
-import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense, lazy, startTransition } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, Suspense, lazy } from 'react';
 import { useSite } from './siteContent';
 import { romanticAudio } from './audio';
 import { BackgroundEffects } from './components/BackgroundEffects';
-import { NostalgicLockScreen } from './components/NostalgicLockScreen';
 import { Navbar, NavTab } from './components/Navbar';
-import { loadProgress, saveProgress, resetProgress, UserProgressData } from './storage';
+import { loadProgress, saveProgress, UserProgressData } from './storage';
 import { useGesture } from './hooks/useGesture';
 import {
   triggerHaptic,
@@ -28,12 +27,10 @@ import {
   postToAndroidBridge,
   subscribeAndroidBridgeMessages,
 } from './androidBridge';
-import { Heart, Home, Music, LayoutGrid, Download, RefreshCw, CheckCircle2, Sparkles, ShieldCheck } from 'lucide-react';
-import { DynamicSlot } from './components/DynamicSlot';
+import { Heart, Home, Music, LayoutGrid, Download, RefreshCw, CheckCircle2 } from 'lucide-react';
 import { onAuthStateChanged, signOut, User as FirebaseUser } from 'firebase/auth';
 import { doc, onSnapshot, setDoc, serverTimestamp } from 'firebase/firestore';
-import { auth, db, ADMIN_EMAIL } from './firebase';
-import { LiveOverlaysAndNotifications } from './components/LiveOverlaysAndNotifications';
+import { auth, db, ADMIN_EMAIL, isAiStudioPreviewEnv } from './firebase';
 import {
   AppThemeId,
   ThemeOriginSource,
@@ -56,9 +53,34 @@ const loadHomeSection = () => {
   return homeSectionPromise;
 };
 
+// Kick off HomeSection chunk load in parallel if already unlocked or in AI Studio preview environment
+if (typeof window !== 'undefined') {
+  try {
+    const manualPreviewLock = window.sessionStorage.getItem('kashish_preview_manual_lock') === 'true';
+    if (
+      (isAiStudioPreviewEnv() && !manualPreviewLock) ||
+      window.localStorage.getItem('kashish_unlocked_persist') === 'true' ||
+      window.sessionStorage.getItem('kashishUnlocked') === 'true'
+    ) {
+      void loadHomeSection();
+    }
+  } catch {}
+}
+
 const HomeSection = lazy(loadHomeSection);
 
-// Code-split heavy sections & music studio so initial preview & lock-screen boot stays ultra-fast
+// Code-split heavy sections, lock screen, overlays & music studio so initial preview boot stays ultra-fast
+const NostalgicLockScreen = lazy(() =>
+  import('./components/NostalgicLockScreen').then((m) => ({ default: m.NostalgicLockScreen }))
+);
+const LiveOverlaysAndNotifications = lazy(() =>
+  import('./components/LiveOverlaysAndNotifications').then((m) => ({
+    default: m.LiveOverlaysAndNotifications,
+  }))
+);
+const DynamicSlot = lazy(() =>
+  import('./components/DynamicSlot').then((m) => ({ default: m.DynamicSlot }))
+);
 const DarlingMusicPlayer = lazy(() =>
   import('./components/DarlingMusicPlayer').then((m) => ({ default: m.DarlingMusicPlayer }))
 );
@@ -391,12 +413,17 @@ export default function App() {
   const site = useSite();
   const [isUnlocked, setIsUnlocked] = useState<boolean>(() => {
     try {
+      const manualPreviewLock =
+        window.sessionStorage.getItem('kashish_preview_manual_lock') === 'true';
+      if (isAiStudioPreviewEnv() && !manualPreviewLock) {
+        return true;
+      }
       return (
         window.localStorage.getItem('kashish_unlocked_persist') === 'true' ||
         window.sessionStorage.getItem('kashishUnlocked') === 'true'
       );
     } catch {
-      return false;
+      return isAiStudioPreviewEnv();
     }
   });
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(() => auth.currentUser);
@@ -404,13 +431,18 @@ export default function App() {
     'loading' | 'approved' | 'pending' | 'rejected' | 'unauthenticated'
   >(() => {
     try {
+      const manualPreviewLock =
+        window.sessionStorage.getItem('kashish_preview_manual_lock') === 'true';
       if (
+        (isAiStudioPreviewEnv() && !manualPreviewLock) ||
         window.localStorage.getItem('kashish_unlocked_persist') === 'true' ||
         window.sessionStorage.getItem('kashishUnlocked') === 'true'
       ) {
         return 'approved';
       }
-    } catch {}
+    } catch {
+      if (isAiStudioPreviewEnv()) return 'approved';
+    }
     return 'loading';
   });
   const [isKeyboardOpen, setIsKeyboardOpen] = useState(false);
@@ -504,6 +536,23 @@ export default function App() {
       setAuthUser(user);
 
       if (!user) {
+        try {
+          const manualPreviewLock =
+            window.sessionStorage.getItem('kashish_preview_manual_lock') === 'true';
+          if (isAiStudioPreviewEnv() && !manualPreviewLock) {
+            setApprovalStatus('approved');
+            prevApprovalRef.current = 'approved';
+            setIsUnlocked(true);
+            return;
+          }
+        } catch {
+          if (isAiStudioPreviewEnv()) {
+            setApprovalStatus('approved');
+            prevApprovalRef.current = 'approved';
+            setIsUnlocked(true);
+            return;
+          }
+        }
         setApprovalStatus('unauthenticated');
         prevApprovalRef.current = 'unauthenticated';
         setIsUnlocked(false);
@@ -855,6 +904,7 @@ export default function App() {
     setApprovalStatus('approved');
     try {
       if (typeof window !== 'undefined') {
+        window.sessionStorage.removeItem('kashish_preview_manual_lock');
         window.localStorage.setItem('kashish_unlocked_persist', 'true');
         window.sessionStorage.setItem('kashishUnlocked', 'true');
       }
@@ -935,7 +985,7 @@ export default function App() {
   const handleOpenAdmin = useCallback((source = 'open_handler') => {
     const email = auth.currentUser?.email?.toLowerCase();
     if (email && email !== ADMIN_EMAIL.toLowerCase()) return;
-    if (!email && !isNativeApp()) return;
+    if (!email && !isNativeApp() && !isAiStudioPreviewEnv()) return;
     setIsAdminOpen(true);
     isAdminOpenRef.current = true;
     if (typeof window !== 'undefined' && !isAdminHashActive()) {
@@ -958,7 +1008,8 @@ export default function App() {
       if (typeof window === 'undefined') return;
       const onAdminHash = isAdminHashActive();
       const email = authUser?.email?.toLowerCase();
-      const canOpenAdmin = email === ADMIN_EMAIL.toLowerCase() || (!email && isNativeApp());
+      const canOpenAdmin =
+        email === ADMIN_EMAIL.toLowerCase() || (!email && (isNativeApp() || isAiStudioPreviewEnv()));
 
       if (onAdminHash && canOpenAdmin) {
         if (!isAdminOpenRef.current) {
@@ -1066,6 +1117,7 @@ export default function App() {
     setApprovalStatus('unauthenticated');
     try {
       if (typeof window !== 'undefined') {
+        window.sessionStorage.setItem('kashish_preview_manual_lock', 'true');
         window.localStorage.removeItem('kashish_unlocked_persist');
         window.sessionStorage.removeItem('kashishUnlocked');
       }
@@ -1751,28 +1803,31 @@ export default function App() {
             authUser?.email?.toLowerCase() !== ADMIN_EMAIL.toLowerCase()
         );
         return !isUnlocked || approvalStatus !== 'approved' || isForceLockedForUser ? (
-          <NostalgicLockScreen
-            name={site.name}
-            lockPhotoUrl={site.lockPhotoUrl}
-            expectedPassword={site.entryPassword}
-            expectedHash={site.entryLockHash}
-            hintText={site.entryLockHint}
-            placeholder={site.entryPlaceholder}
-            onUnlock={handleUnlock}
-            isDarkMode={isDarkMode}
-            onToggleDarkMode={handleToggleDarkMode}
-            approvalStatus={approvalStatus}
-            currentUserEmail={authUser?.email}
-            currentUserName={authUser?.displayName}
-            onSignOutUser={handleLockAgain}
-            onShowAdmin={
-              authUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()
-                ? handleOpenAdmin
-                : undefined
-            }
-            isForceLocked={isForceLockedForUser}
-            onForceLockPasscodeUnlock={() => setForceLockBypassed(true)}
-          />
+          <Suspense fallback={<HomeShellSkeleton />}>
+            <NostalgicLockScreen
+              name={site.name}
+              lockPhotoUrl={site.lockPhotoUrl}
+              expectedPassword={site.entryPassword}
+              expectedHash={site.entryLockHash}
+              hintText={site.entryLockHint}
+              placeholder={site.entryPlaceholder}
+              onUnlock={handleUnlock}
+              isDarkMode={isDarkMode}
+              onToggleDarkMode={handleToggleDarkMode}
+              approvalStatus={approvalStatus}
+              currentUserEmail={authUser?.email}
+              currentUserName={authUser?.displayName}
+              onSignOutUser={handleLockAgain}
+              onShowAdmin={
+                authUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() ||
+                isAiStudioPreviewEnv()
+                  ? handleOpenAdmin
+                  : undefined
+              }
+              isForceLocked={isForceLockedForUser}
+              onForceLockPasscodeUnlock={() => setForceLockBypassed(true)}
+            />
+          </Suspense>
         ) : (
         /* Main Website: Created only after correct unlock */
         <div
@@ -1998,11 +2053,13 @@ export default function App() {
                       )}
                     </div>
                   )}
-                  <DynamicSlot
-                    slotId={activeTab}
-                    onNavigate={handleTabSelect}
-                    isDarkMode={isDarkMode}
-                  />
+                  <Suspense fallback={<SectionSuspenseFallback />}>
+                    <DynamicSlot
+                      slotId={activeTab}
+                      onNavigate={handleTabSelect}
+                      isDarkMode={isDarkMode}
+                    />
+                  </Suspense>
                 </div>
               );
             })()}
@@ -2129,10 +2186,12 @@ export default function App() {
           })()}
 
           {/* Real-Time Notifications & Truecaller-Style Overlay Popups */}
-          <LiveOverlaysAndNotifications
-            onNavigate={handleTabSelect}
-            defaultCallNumber={site.callPhoneNumber || '9817905531'}
-          />
+          <Suspense fallback={null}>
+            <LiveOverlaysAndNotifications
+              onNavigate={handleTabSelect}
+              defaultCallNumber={site.callPhoneNumber || '9817905531'}
+            />
+          </Suspense>
         </div>
         );
       })()}
@@ -2153,7 +2212,7 @@ export default function App() {
       {/* Full-Screen Kashish Control Center (owner email on Web & APK, lazy-loaded & mounted only when open) */}
       {isAdminOpen &&
         (authUser?.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase() ||
-          (!authUser && isNativeApp() && approvalStatus !== 'loading')) && (
+          (!authUser && (isNativeApp() || isAiStudioPreviewEnv()) && approvalStatus !== 'loading')) && (
           <Suspense fallback={<SectionSuspenseFallback />}>
             <AdminPanel
               isOpen={isAdminOpen}

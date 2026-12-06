@@ -113,6 +113,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -484,15 +485,20 @@ object NativeNeetExamStore {
     }
 }
 
-private fun buildNeetSystemPrompt(subjectLabel: String): String {
-    return "You are an official NTA NEET UG paper setter. Generate strictly NEET-UG level MCQs for $subjectLabel strictly from NCERT Class 11 & 12 rationalised syllabus. Zero out-of-syllabus or non-NEET questions. Return ONLY a valid JSON array: [{\"id\": 1, \"question\": \"\", \"options\": [\"\", \"\", \"\", \"\"], \"correctIndex\": 0, \"explanation\": \"\"}]"
+private fun sanitizeGeminiApiKey(rawKey: String): String {
+    return rawKey
+        .replace(Regex("[\\r\\n\\t]+"), "")
+        .trim()
+        .replace(Regex("^['\"`]+|['\"`]+$"), "")
+        .replace(Regex("^Bearer\\s+", RegexOption.IGNORE_CASE), "")
+        .trim()
 }
 
-private fun parseGeminiNeetQuestionsJson(
-    rawText: String,
-    startId: Int,
-    subjectTag: String
-): List<NativeNeetQuestion> {
+private fun buildNeetSystemPrompt(subjectLabel: String): String {
+    return "You are an official NTA NEET UG paper setter. Generate strictly NEET-UG level MCQs for $subjectLabel strictly from NCERT Class 11 & 12 rationalised syllabus. Zero out-of-syllabus or non-NEET questions. Use plain Unicode symbols (like Δ, θ, λ, α, β, γ, μ, Ω, π, →, ×, ÷, ², ³, ⁻¹) instead of LaTeX backslash commands. Return ONLY a valid JSON array: [{\"id\": 1, \"question\": \"\", \"options\": [\"\", \"\", \"\", \"\"], \"correctIndex\": 0, \"explanation\": \"\"}]"
+}
+
+private fun sanitizeRawGeminiJsonText(rawText: String): String {
     var cleaned = rawText.trim()
     if (cleaned.startsWith("```")) {
         cleaned = cleaned
@@ -500,13 +506,116 @@ private fun parseGeminiNeetQuestionsJson(
             .replace(Regex("```$"), "")
             .trim()
     }
+
     val firstBracket = cleaned.indexOf('[')
     val lastBracket = cleaned.lastIndexOf(']')
     if (firstBracket != -1 && lastBracket > firstBracket) {
         cleaned = cleaned.substring(firstBracket, lastBracket + 1)
+    } else if (firstBracket != -1) {
+        val sub = cleaned.substring(firstBracket)
+        val lastBrace = sub.lastIndexOf('}')
+        if (lastBrace != -1) {
+            cleaned = sub.substring(0, lastBrace + 1) + "]"
+        }
     }
 
-    val arr = JSONArray(cleaned)
+    // Replace common LaTeX commands before JSON parsing so \f, \t, \b, \r or invalid escapes never corrupt JSONArray
+    cleaned = cleaned
+        .replace("\\\\", "\\")
+        .replace(Regex("\\\\frac\\s*\\{([^{}]+)\\}\\s*\\{([^{}]+)\\}"), "($1)/($2)")
+        .replace(Regex("\\\\sqrt\\s*\\{([^{}]+)\\}"), "√($1)")
+        .replace(Regex("\\\\text\\s*\\{([^{}]+)\\}"), "$1")
+        .replace(Regex("\\\\mathrm\\s*\\{([^{}]+)\\}"), "$1")
+        .replace(Regex("\\\\mathbf\\s*\\{([^{}]+)\\}"), "$1")
+        .replace(Regex("\\\\vec\\s*\\{([^{}]+)\\}"), "$1")
+        .replace(Regex("\\\\hat\\s*\\{([^{}]+)\\}"), "$1")
+        .replace(Regex("\\\\bar\\s*\\{([^{}]+)\\}"), "$1")
+        .replace("\\rightarrow", "→")
+        .replace("\\leftarrow", "←")
+        .replace("\\rightleftharpoons", "⇌")
+        .replace("\\times", "×")
+        .replace("\\div", "÷")
+        .replace("\\pm", "±")
+        .replace("\\cdot", "·")
+        .replace("\\leq", "≤")
+        .replace("\\geq", "≥")
+        .replace("\\neq", "≠")
+        .replace("\\approx", "≈")
+        .replace("\\infty", "∞")
+        .replace("\\propto", "∝")
+        .replace("\\partial", "∂")
+        .replace("\\Delta", "Δ")
+        .replace("\\delta", "δ")
+        .replace("\\theta", "θ")
+        .replace("\\Theta", "Θ")
+        .replace("\\lambda", "λ")
+        .replace("\\Lambda", "Λ")
+        .replace("\\alpha", "α")
+        .replace("\\beta", "β")
+        .replace("\\gamma", "γ")
+        .replace("\\Gamma", "Γ")
+        .replace("\\sigma", "σ")
+        .replace("\\Sigma", "Σ")
+        .replace("\\omega", "ω")
+        .replace("\\Omega", "Ω")
+        .replace("\\mu", "μ")
+        .replace("\\nu", "ν")
+        .replace("\\pi", "π")
+        .replace("\\rho", "ρ")
+        .replace("\\tau", "τ")
+        .replace("\\phi", "φ")
+        .replace("\\Phi", "Φ")
+        .replace("\\psi", "ψ")
+        .replace("\\epsilon", "ε")
+        .replace("\\varepsilon", "ε")
+        .replace("\\eta", "η")
+        .replace("\\degree", "°")
+        .replace("\\circ", "°")
+
+    // Escape any remaining invalid JSON backslash sequences
+    val sb = StringBuilder(cleaned.length + 32)
+    var i = 0
+    while (i < cleaned.length) {
+        val c = cleaned[i]
+        if (c == '\\' && i + 1 < cleaned.length) {
+            val next = cleaned[i + 1]
+            val validHex = next == 'u' && i + 5 < cleaned.length &&
+                cleaned.substring(i + 2, i + 6).all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }
+            if (next == '"' || next == '\\' || next == '/' || next == 'n' || validHex) {
+                sb.append(c).append(next)
+                i += 2
+                continue
+            } else {
+                // Skip stray backslash before letter/symbol so JSONArray doesn't throw JSONException
+                i += 1
+                continue
+            }
+        }
+        sb.append(c)
+        i += 1
+    }
+
+    return sb.toString().replace(Regex(",\\s*([}\\]])"), "$1")
+}
+
+private fun parseGeminiNeetQuestionsJson(
+    rawText: String,
+    startId: Int,
+    subjectTag: String
+): List<NativeNeetQuestion> {
+    val cleaned = sanitizeRawGeminiJsonText(rawText)
+    val arr: JSONArray = try {
+        JSONArray(cleaned)
+    } catch (firstErr: Exception) {
+        val firstBracket = cleaned.indexOf('[')
+        val lastBrace = cleaned.lastIndexOf('}')
+        if (firstBracket != -1 && lastBrace > firstBracket) {
+            JSONArray(cleaned.substring(firstBracket, lastBrace + 1) + "]")
+        } else {
+            throw firstErr
+        }
+    }
+
     val result = ArrayList<NativeNeetQuestion>(arr.length())
     val optionPrefixRegex = Regex("^[A-D][).:\\-\\s]+", RegexOption.IGNORE_CASE)
 
@@ -546,6 +655,69 @@ private fun parseGeminiNeetQuestionsJson(
     return result
 }
 
+private val GEMINI_MODEL_CANDIDATES = listOf(
+    "gemini-2.5-flash",
+    "gemini-2.0-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-1.5-flash"
+)
+
+private fun buildNeetResponseSchema(): JSONObject {
+    return JSONObject().apply {
+        put("type", "ARRAY")
+        put(
+            "items",
+            JSONObject().apply {
+                put("type", "OBJECT")
+                put(
+                    "properties",
+                    JSONObject().apply {
+                        put("id", JSONObject().apply { put("type", "INTEGER") })
+                        put("question", JSONObject().apply { put("type", "STRING") })
+                        put(
+                            "options",
+                            JSONObject().apply {
+                                put("type", "ARRAY")
+                                put("items", JSONObject().apply { put("type", "STRING") })
+                            }
+                        )
+                        put("correctIndex", JSONObject().apply { put("type", "INTEGER") })
+                        put("explanation", JSONObject().apply { put("type", "STRING") })
+                    }
+                )
+                put(
+                    "required",
+                    JSONArray().apply {
+                        put("id")
+                        put("question")
+                        put("options")
+                        put("correctIndex")
+                        put("explanation")
+                    }
+                )
+            }
+        )
+    }
+}
+
+private fun isGenuineApiKeyError(status: Int, errStatus: String, errMsg: String): Boolean {
+    val lower = errMsg.lowercase()
+    if (status == 401 || status == 403 || errStatus == "PERMISSION_DENIED" || errStatus == "UNAUTHENTICATED") {
+        return true
+    }
+    if (lower.contains("api key not valid") ||
+        lower.contains("api_key_invalid") ||
+        lower.contains("invalid api key") ||
+        lower.contains("key expired") ||
+        lower.contains("pass a valid api key") ||
+        lower.contains("api key is missing") ||
+        lower.contains("unregistered callers")
+    ) {
+        return true
+    }
+    return false
+}
+
 private suspend fun fetchNeetBatchFromGeminiRest(
     apiKey: String,
     subjectLabel: String,
@@ -555,116 +727,152 @@ private suspend fun fetchNeetBatchFromGeminiRest(
     startId: Int,
     avoidSamples: List<String>
 ): List<NativeNeetQuestion> = withContext(Dispatchers.IO) {
-    val endpoint =
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent"
+    val cleanKey = sanitizeGeminiApiKey(apiKey)
+    if (cleanKey.isEmpty()) {
+        throw GeminiApiBatchException(
+            "Please enter a valid Gemini API key.",
+            isInvalidKey = true
+        )
+    }
+
     val systemPrompt = buildNeetSystemPrompt(subjectLabel)
     val avoidText = if (avoidSamples.isNotEmpty()) {
         "\nDo NOT repeat any of these previously generated questions:\n- " +
-            avoidSamples.takeLast(16).joinToString("\n- ")
+            avoidSamples.takeLast(14).joinToString("\n- ")
     } else ""
 
     val userPrompt =
         "Generate batch ${batchIndex + 1} of $totalBatches containing exactly $count unique, high-yield NTA NEET UG compulsory MCQs for $subjectLabel strictly from NCERT Class 11 & 12 rationalised syllabus. " +
             "Include conceptual, statement-based, assertion-reason, and numerical questions matching the latest NTA NEET UG difficulty. " +
-            "Start question \"id\" from $startId. Each item MUST have exactly 4 clear options (without A/B/C/D prefixes), a 0-based \"correctIndex\" (0, 1, 2, or 3), and a concise NCERT reference \"explanation\"." +
+            "Use plain Unicode characters (Δ, θ, λ, α, β, μ, Ω, π, →, ×, ², ³) instead of LaTeX backslashes. " +
+            "Start question \"id\" from $startId. Each item MUST have exactly 4 clear options (without A/B/C/D prefixes), a 0-based \"correctIndex\" (0, 1, 2, or 3), and a concise 1-2 sentence NCERT reference \"explanation\"." +
             avoidText
 
-    val payload = JSONObject().apply {
-        put(
-            "systemInstruction",
-            JSONObject().apply {
-                put(
-                    "parts",
-                    JSONArray().apply {
-                        put(JSONObject().apply { put("text", systemPrompt) })
-                    }
-                )
-            }
-        )
-        put(
-            "contents",
-            JSONArray().apply {
-                put(
-                    JSONObject().apply {
-                        put("role", "user")
+    var lastException: Exception? = null
+
+    for (modelName in GEMINI_MODEL_CANDIDATES) {
+        val encodedKey = URLEncoder.encode(cleanKey, "UTF-8")
+        val endpoint =
+            "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=$encodedKey"
+        val is25Model = modelName.startsWith("gemini-2.5")
+
+        val payload = JSONObject().apply {
+            put(
+                "systemInstruction",
+                JSONObject().apply {
+                    put(
+                        "parts",
+                        JSONArray().apply {
+                            put(JSONObject().apply { put("text", systemPrompt) })
+                        }
+                    )
+                }
+            )
+            put(
+                "contents",
+                JSONArray().apply {
+                    put(
+                        JSONObject().apply {
+                            put("role", "user")
+                            put(
+                                "parts",
+                                JSONArray().apply {
+                                    put(JSONObject().apply { put("text", userPrompt) })
+                                }
+                            )
+                        }
+                    )
+                }
+            )
+            put(
+                "generationConfig",
+                JSONObject().apply {
+                    put("responseMimeType", "application/json")
+                    put("responseSchema", buildNeetResponseSchema())
+                    put("temperature", 0.35)
+                    put("maxOutputTokens", 8192)
+                    if (is25Model) {
                         put(
-                            "parts",
-                            JSONArray().apply {
-                                put(JSONObject().apply { put("text", userPrompt) })
+                            "thinkingConfig",
+                            JSONObject().apply {
+                                put("thinkingBudget", 0)
                             }
                         )
                     }
-                )
-            }
-        )
-        put(
-            "generationConfig",
-            JSONObject().apply {
-                put("responseMimeType", "application/json")
-                put("temperature", 0.4)
-            }
-        )
-    }
-
-    val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-        requestMethod = "POST"
-        connectTimeout = 25_000
-        readTimeout = 45_000
-        doOutput = true
-        setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-        setRequestProperty("x-goog-api-key", apiKey.trim())
-    }
-
-    try {
-        conn.outputStream.use { os ->
-            os.write(payload.toString().toByteArray(Charsets.UTF_8))
-        }
-
-        val status = conn.responseCode
-        val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-        val bodyText = stream?.let { s ->
-            BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
-        }.orEmpty()
-
-        if (status !in 200..299) {
-            var errMsg = "Gemini API error ($status)"
-            var errStatus = ""
-            try {
-                val errJson = JSONObject(bodyText).optJSONObject("error")
-                if (errJson != null) {
-                    errMsg = errJson.optString("message", errMsg)
-                    errStatus = errJson.optString("status", "")
                 }
-            } catch (_: Exception) {}
-
-            val isInvalidKey = status == 400 ||
-                status == 403 ||
-                errStatus == "INVALID_ARGUMENT" ||
-                errStatus == "PERMISSION_DENIED" ||
-                errMsg.contains("API key", ignoreCase = true) ||
-                errMsg.contains("API_KEY", ignoreCase = true)
-
-            throw GeminiApiBatchException(errMsg, isInvalidKey = isInvalidKey)
+            )
         }
 
-        val root = JSONObject(bodyText)
-        val candidates = root.optJSONArray("candidates")
-        val firstCandidate = candidates?.optJSONObject(0)
-        val parts = firstCandidate?.optJSONObject("content")?.optJSONArray("parts")
-        val sb = StringBuilder()
-        if (parts != null) {
-            for (i in 0 until parts.length()) {
-                sb.append(parts.optJSONObject(i)?.optString("text", "").orEmpty())
+        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 25_000
+            readTimeout = 45_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+        }
+
+        try {
+            conn.outputStream.use { os ->
+                os.write(payload.toString().toByteArray(Charsets.UTF_8))
             }
+
+            val status = conn.responseCode
+            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+            val bodyText = stream?.let { s ->
+                BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
+            }.orEmpty()
+
+            if (status !in 200..299) {
+                var errMsg = "Gemini API error ($status)"
+                var errStatus = ""
+                try {
+                    val errJson = JSONObject(bodyText).optJSONObject("error")
+                    if (errJson != null) {
+                        errMsg = errJson.optString("message", errMsg)
+                        errStatus = errJson.optString("status", "")
+                    }
+                } catch (_: Exception) {}
+
+                val isInvalidKey = isGenuineApiKeyError(status, errStatus, errMsg)
+                if (isInvalidKey) {
+                    throw GeminiApiBatchException(errMsg, isInvalidKey = true)
+                }
+
+                lastException = GeminiApiBatchException(errMsg, isInvalidKey = false)
+                continue
+            }
+
+            val root = JSONObject(bodyText)
+            val candidates = root.optJSONArray("candidates")
+            val firstCandidate = candidates?.optJSONObject(0)
+            val parts = firstCandidate?.optJSONObject("content")?.optJSONArray("parts")
+            val sb = StringBuilder()
+            if (parts != null) {
+                for (i in 0 until parts.length()) {
+                    val partObj = parts.optJSONObject(i) ?: continue
+                    if (partObj.optBoolean("thought", false)) continue
+                    sb.append(partObj.optString("text", ""))
+                }
+            }
+            val rawJsonOut = sb.toString()
+            if (rawJsonOut.isBlank()) {
+                lastException = Exception("Empty response received from $modelName.")
+                continue
+            }
+            return@withContext parseGeminiNeetQuestionsJson(rawJsonOut, startId, subjectLabel)
+        } catch (keyErr: GeminiApiBatchException) {
+            if (keyErr.isInvalidKey) {
+                throw keyErr
+            }
+            lastException = keyErr
+        } catch (e: Exception) {
+            lastException = e
+        } finally {
+            conn.disconnect()
         }
-        val rawJsonOut = sb.toString()
-        if (rawJsonOut.isBlank()) {
-            throw Exception("Empty response received from Gemini 2.5 Flash.")
-        }
-        parseGeminiNeetQuestionsJson(rawJsonOut, startId, subjectLabel)
-    } finally {
-        conn.disconnect()
     }
+
+    throw (lastException ?: Exception("Unable to fetch NEET questions from Gemini API."))
 }
 
 private enum class NativeExamViewMode {
@@ -785,6 +993,10 @@ fun NativePrepareExamScreen(
                     try {
                         for (b in startBatch until totalBatches) {
                             ensureActive()
+                            if (b > startBatch) {
+                                delay(1400L)
+                            }
+                            ensureActive()
                             val remaining = subject.totalQuestions - accumulated.size
                             if (remaining <= 0) break
                             val count = minOf(NEET_BATCH_SIZE, remaining)
@@ -815,12 +1027,6 @@ fun NativePrepareExamScreen(
                         }
                     } catch (ce: CancellationException) {
                         throw ce
-                    } catch (e: GeminiApiBatchException) {
-                        if (e.isInvalidKey && questions.isEmpty()) {
-                            fetchErrorMsg =
-                                "Invalid or unauthorized Gemini API key (400/403). Please update your API key."
-                            fetchErrorInvalidKey = true
-                        }
                     } catch (_: Exception) {
                         // Keep already cached batch playable
                     } finally {
@@ -872,37 +1078,46 @@ fun NativePrepareExamScreen(
 
                 if (accumulated.size < subject.totalQuestions && totalBatches > 1) {
                     isFetchingBackground = true
-                    for (b in 1 until totalBatches) {
-                        ensureActive()
-                        val remaining = subject.totalQuestions - accumulated.size
-                        if (remaining <= 0) break
-                        val count = minOf(NEET_BATCH_SIZE, remaining)
-                        val batchTopic =
-                            subject.batchSubjects.getOrElse(b) { subject.title }
-                        val nextBatch = fetchNeetBatchFromGeminiRest(
-                            apiKey = keyToUse,
-                            subjectLabel = batchTopic,
-                            batchIndex = b,
-                            totalBatches = totalBatches,
-                            count = count,
-                            startId = accumulated.size + 1,
-                            avoidSamples = accumulated.map { it.question }
-                        )
-                        ensureActive()
-                        accumulated.addAll(nextBatch)
-                        if (accumulated.size > subject.totalQuestions) {
-                            accumulated =
-                                accumulated.take(subject.totalQuestions).toMutableList()
+                    try {
+                        for (b in 1 until totalBatches) {
+                            ensureActive()
+                            delay(1400L)
+                            ensureActive()
+                            val remaining = subject.totalQuestions - accumulated.size
+                            if (remaining <= 0) break
+                            val count = minOf(NEET_BATCH_SIZE, remaining)
+                            val batchTopic =
+                                subject.batchSubjects.getOrElse(b) { subject.title }
+                            val nextBatch = fetchNeetBatchFromGeminiRest(
+                                apiKey = keyToUse,
+                                subjectLabel = batchTopic,
+                                batchIndex = b,
+                                totalBatches = totalBatches,
+                                count = count,
+                                startId = accumulated.size + 1,
+                                avoidSamples = accumulated.map { it.question }
+                            )
+                            ensureActive()
+                            accumulated.addAll(nextBatch)
+                            if (accumulated.size > subject.totalQuestions) {
+                                accumulated =
+                                    accumulated.take(subject.totalQuestions).toMutableList()
+                            }
+                            questions = accumulated.toList()
+                            NativeNeetExamStore.saveCachedQuestions(
+                                context,
+                                subject.id,
+                                questions
+                            )
+                            refreshTick += 1
                         }
-                        questions = accumulated.toList()
-                        NativeNeetExamStore.saveCachedQuestions(
-                            context,
-                            subject.id,
-                            questions
-                        )
-                        refreshTick += 1
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Exception) {
+                        // Keep Batch 1+ playable even if a subsequent background batch hits rate limit
+                    } finally {
+                        isFetchingBackground = false
                     }
-                    isFetchingBackground = false
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -911,7 +1126,7 @@ fun NativePrepareExamScreen(
                 isFetchingBackground = false
                 fetchErrorInvalidKey = e.isInvalidKey
                 fetchErrorMsg = if (e.isInvalidKey) {
-                    "Invalid or unauthorized Gemini API key (400/403). Please update your API key."
+                    e.message ?: "Invalid or unauthorized Gemini API key (400/403). Please update your API key."
                 } else {
                     e.message ?: "Unable to fetch NEET questions."
                 }
@@ -1536,7 +1751,7 @@ fun NativePrepareExamScreen(
                                 )
                             }
                     ) {
-                        if (fetchErrorMsg != null) {
+                        if (fetchErrorMsg != null && questions.isEmpty()) {
                             KashishSurfaceCard(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2721,21 +2936,22 @@ fun NativePrepareExamScreen(
                                 .clip(RoundedCornerShape(13.dp))
                                 .background(t.accent)
                                 .kashishTouchClickable(pressedScale = 0.95f) {
-                                    val trimmed = keyInput.trim()
-                                    if (trimmed.isEmpty()) {
+                                    val cleaned = sanitizeGeminiApiKey(keyInput)
+                                    if (cleaned.isEmpty()) {
                                         keyModalError = "Please enter a valid Gemini API key."
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                     } else {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        NativeNeetExamStore.saveApiKey(context, trimmed)
-                                        apiKey = trimmed
+                                        NativeNeetExamStore.saveApiKey(context, cleaned)
+                                        apiKey = cleaned
+                                        keyInput = cleaned
                                         keyModalError = ""
                                         showKeyModal = false
                                         val target = pendingSubject ?: activeSubject
                                         if (target != null) {
                                             startSubjectQuizFlow(
                                                 subject = target,
-                                                keyToUse = trimmed,
+                                                keyToUse = cleaned,
                                                 forceRefresh = questions.isEmpty()
                                             )
                                         }

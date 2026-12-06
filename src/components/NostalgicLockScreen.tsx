@@ -26,7 +26,7 @@ import {
   sendPasswordResetEmail,
 } from 'firebase/auth';
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { auth, db, ADMIN_EMAIL } from '../firebase';
+import { auth, db, ADMIN_EMAIL, isAiStudioPreviewEnv } from '../firebase';
 import { romanticAudio } from '../audio';
 import { triggerHaptic, logNativeActivity, showNativeToast } from '../androidBridge';
 
@@ -983,9 +983,24 @@ export const NostalgicLockScreen: React.FC<NostalgicLockScreenProps> = ({
                     </>
                   )}
                 </button>
+
+                {isAiStudioPreviewEnv() && (
+                  <button
+                    type="button"
+                    disabled={isLoading || isSuccess}
+                    onClick={() => triggerUnlock(name)}
+                    style={{
+                      backgroundColor: 'var(--card-subtle)',
+                      borderColor: 'var(--card-border)',
+                      color: 'var(--accent)',
+                    }}
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-center gap-2 cursor-pointer hover:opacity-90 active:scale-[0.98] transition-all"
+                  >
+                    <Unlock className="w-4 h-4" />
+                    <span>Instant Preview Unlock (AI Studio)</span>
+                  </button>
+                )}
               </form>
-
-
             </>
           )}
         </div>

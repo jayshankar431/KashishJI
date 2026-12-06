@@ -32,8 +32,18 @@ export function usePWAInstall() {
   });
 
   useEffect(() => {
-    // 1. Immediately Register Service Worker if on HTTPS or Localhost
+    // 1. Register Service Worker strictly in production top-level web browsers (never in Vite dev, AI Studio iframe, or APK WebView)
+    const isEmbeddedFrame = (() => {
+      try {
+        return typeof window !== 'undefined' && window.self !== window.top;
+      } catch {
+        return true;
+      }
+    })();
     if (
+      !import.meta.env.DEV &&
+      !isEmbeddedFrame &&
+      !isNativeApp() &&
       typeof window !== 'undefined' &&
       'serviceWorker' in navigator &&
       (window.location.protocol === 'https:' ||

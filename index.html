@@ -89,25 +89,106 @@
           true
         );
 
-        // In Vite dev preview (AI Studio / localhost), clear any stale production Service Worker
-        // that could otherwise intercept /src/main.tsx or serve outdated cached assets.
-        if (
-          document.querySelector('script[src*="/@vite/client"]') &&
-          'serviceWorker' in navigator
-        ) {
-          var hadController = !!navigator.serviceWorker.controller;
-          navigator.serviceWorker
-            .getRegistrations()
-            .then(function (regs) {
-              if (!regs || regs.length === 0) return;
-              return Promise.all(regs.map(function (r) { return r.unregister(); })).then(function () {
-                if (hadController && !sessionStorage.getItem('kashish_dev_sw_cleared')) {
-                  try { sessionStorage.setItem('kashish_dev_sw_cleared', '1'); } catch (e) {}
-                  window.location.reload();
-                }
-              });
-            })
-            .catch(function () {});
+        // Prevent AI Studio _aistudio-iframe.js fetch wrapper from hanging on await bootstrapChannel
+        // for standard app fetches (Firebase, Cloudinary, local APIs, or user-provided Gemini API keys).
+        try {
+          var origDefineProperty = Object.defineProperty;
+          var nativeBrowserFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+          if (nativeBrowserFetch) {
+            Object.defineProperty = function (obj, prop, descriptor) {
+              if (
+                obj === window &&
+                prop === 'fetch' &&
+                descriptor &&
+                typeof descriptor.get === 'function'
+              ) {
+                var aiStudioGetter = descriptor.get;
+                return origDefineProperty.call(Object, obj, prop, {
+                  configurable: true,
+                  enumerable: true,
+                  get: function () {
+                    var aiFetch = aiStudioGetter.call(this);
+                    return function (resource, options) {
+                      try {
+                        var urlStr =
+                          typeof resource === 'string'
+                            ? resource
+                            : (resource && resource.url) || String(resource || '');
+                        var hdrsStr = '';
+                        if (options && options.headers) {
+                          try {
+                            hdrsStr = JSON.stringify(options.headers);
+                          } catch (_e) {}
+                        }
+                        if (
+                          urlStr.indexOf('generativelanguage.googleapis.com') === -1 ||
+                          (urlStr.indexOf('GEMINI_API_KEY') === -1 &&
+                            hdrsStr.indexOf('GEMINI_API_KEY') === -1)
+                        ) {
+                          return nativeBrowserFetch(resource, options);
+                        }
+                        return Promise.race([
+                          aiFetch(resource, options),
+                          new Promise(function (resolve) {
+                            setTimeout(function () {
+                              resolve(nativeBrowserFetch(resource, options));
+                            }, 3500);
+                          }),
+                        ]);
+                      } catch (e) {
+                        return nativeBrowserFetch(resource, options);
+                      }
+                    };
+                  },
+                });
+              }
+              return origDefineProperty.call(Object, obj, prop, descriptor);
+            };
+          }
+        } catch (e) {}
+
+        // In Vite dev or AI Studio preview iframe, silently unregister any stale Service Worker
+        // without triggering a page reload that could interrupt the iframe postMessage handshake.
+        try {
+          var isEmbeddedPreview = window.self !== window.top || /\.run\.app$/i.test(window.location.hostname || '');
+          if (
+            (isEmbeddedPreview || document.querySelector('script[src*="/@vite/client"]')) &&
+            'serviceWorker' in navigator
+          ) {
+            navigator.serviceWorker
+              .getRegistrations()
+              .then(function (regs) {
+                if (!regs || regs.length === 0) return;
+                regs.forEach(function (r) {
+                  r.unregister().catch(function () {});
+                });
+              })
+              .catch(function () {});
+          }
+        } catch (e) {}
+
+        // Inject Google Fonts asynchronously AFTER window.load so external font CDNs never delay
+        // the iframe load event required by AI Studio's preview host.
+        var loadDeferredFonts = function () {
+          try {
+            var fontUrls = [
+              'https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Gothic+A1:wght@700;800&family=Great+Vibes&family=Indie+Flower&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Poppins:wght@400;500;600;700&display=swap',
+              'https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500&display=swap',
+            ];
+            fontUrls.forEach(function (href) {
+              var link = document.createElement('link');
+              link.rel = 'stylesheet';
+              link.href = href;
+              document.head.appendChild(link);
+            });
+          } catch (e) {}
+        };
+        if (document.readyState === 'complete') {
+          setTimeout(loadDeferredFonts, 50);
+        } else {
+          window.addEventListener('load', function () {
+            setTimeout(loadDeferredFonts, 50);
+          });
         }
       })();
     </script>
@@ -117,26 +198,12 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="preconnect" href="https://res.cloudinary.com" crossorigin>
     <link rel="dns-prefetch" href="https://res.cloudinary.com">
-    <link rel="preconnect" href="https://www.youtube.com" crossorigin>
-    <link rel="preconnect" href="https://i.ytimg.com" crossorigin>
-    <link rel="preconnect" href="https://s.ytimg.com" crossorigin>
-    <link rel="preconnect" href="https://pipedapi.ducks.party" crossorigin>
-    <link rel="preconnect" href="https://api.piped.private.coffee" crossorigin>
     <link rel="dns-prefetch" href="https://www.youtube.com">
     <link rel="dns-prefetch" href="https://i.ytimg.com">
     <link rel="dns-prefetch" href="https://s.ytimg.com">
 
-    <!-- Preload local calligraphy font only (avoid starving initial JS/CSS with heavy image preloads) -->
+    <!-- Preload local calligraphy font only -->
     <link rel="preload" href="/fonts/LucySaidOkPersonalUse.ttf" as="font" type="font/ttf" crossorigin />
-    
-    <!-- Non-blocking Google Fonts & decorative fonts so offline/1Mbps cold startup renders in 0ms -->
-    <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Gothic+A1:wght@700;800&family=Great+Vibes&family=Indie+Flower&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
-    <link href="https://fonts.cdnfonts.com/css/my-sunshine" rel="stylesheet" media="print" onload="this.media='all'">
-    <noscript>
-      <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Gothic+A1:wght@700;800&family=Great+Vibes&family=Indie+Flower&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
-      <link href="https://fonts.cdnfonts.com/css/my-sunshine" rel="stylesheet">
-    </noscript>
-    <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500&display=swap" rel="stylesheet">
   </head>
   <body class="antialiased selection:bg-rose-200 selection:text-rose-900 overflow-x-clip font-sans">
     <div id="root">

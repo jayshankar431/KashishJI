@@ -27,7 +27,7 @@ export const firebaseConfig = {
 
 export const ADMIN_EMAIL = "jayshankar431@gmail.com";
 
-const isEmbeddedIframe = (() => {
+export const isEmbeddedIframe = (() => {
   if (typeof window === "undefined") return false;
   try {
     return window.self !== window.top;
@@ -35,6 +35,25 @@ const isEmbeddedIframe = (() => {
     return true;
   }
 })();
+
+export function isAiStudioPreviewEnv(): boolean {
+  if (typeof window === "undefined") return false;
+  const win = window as Window & {
+    isNativeApp?: boolean;
+    AndroidApp?: unknown;
+    KashishNativeBridge?: unknown;
+  };
+  if (win.isNativeApp === true || !!win.AndroidApp || !!win.KashishNativeBridge) {
+    return false;
+  }
+  if (isEmbeddedIframe) return true;
+  const host = (window.location.hostname || "").toLowerCase();
+  return (
+    host.endsWith(".run.app") ||
+    host === "localhost" ||
+    host === "127.0.0.1"
+  );
+}
 
 // Initialize Firebase
 export const app = initializeApp(firebaseConfig);
@@ -44,13 +63,23 @@ try {
   setLogLevel("silent");
 } catch {}
 
-// Initialize Analytics safely in browser environments
-export const analyticsPromise = typeof window !== "undefined"
-  ? isSupported().then((yes) => (yes ? getAnalytics(app) : null)).catch(() => null)
-  : Promise.resolve(null);
+// Initialize Analytics safely in top-level browser environments (skip inside cross-origin preview iframes)
+export const analyticsPromise =
+  typeof window !== "undefined" && !isEmbeddedIframe
+    ? isSupported()
+        .then((yes) => (yes ? getAnalytics(app) : null))
+        .catch(() => null)
+    : Promise.resolve(null);
 
 // Initialize Firebase Authentication & Firestore safely across Web, APK WebView, and cross-origin preview iframes
 export const auth = (() => {
+  if (isEmbeddedIframe) {
+    try {
+      return initializeAuth(app, { persistence: inMemoryPersistence });
+    } catch {
+      return getAuth(app);
+    }
+  }
   try {
     return getAuth(app);
   } catch {

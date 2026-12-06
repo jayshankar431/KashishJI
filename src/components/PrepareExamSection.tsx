@@ -21,6 +21,7 @@ import {
   HeartPulse,
   Dna,
   GraduationCap,
+  Sparkles,
 } from 'lucide-react';
 import { triggerHaptic, showNativeToast, logNativeActivity } from '../androidBridge';
 import { romanticAudio } from '../audio';
@@ -276,15 +277,19 @@ function saveLatestScore(scoreData: SubjectLatestScore): void {
   } catch {}
 }
 
-function buildSystemInstruction(subjectLabel: string): string {
-  return `You are an official NTA NEET UG paper setter. Generate strictly NEET-UG level MCQs for ${subjectLabel} strictly from NCERT Class 11 & 12 rationalised syllabus. Zero out-of-syllabus or non-NEET questions. Return ONLY a valid JSON array: [{"id": 1, "question": "", "options": ["", "", "", ""], "correctIndex": 0, "explanation": ""}]`;
+function sanitizeGeminiApiKey(rawKey: string): string {
+  return rawKey
+    .trim()
+    .replace(/^["'\s]+|["'\s]+$/g, '')
+    .replace(/^Bearer\s+/i, '')
+    .replace(/\s+/g, '');
 }
 
-function parseQuestionsJson(
-  rawText: string,
-  startId: number,
-  subjectTag: string
-): NeetQuestion[] {
+function buildSystemInstruction(subjectLabel: string): string {
+  return `You are an official NTA NEET UG paper setter. Generate strictly NEET-UG level MCQs for ${subjectLabel} strictly from NCERT Class 11 & 12 rationalised syllabus. Zero out-of-syllabus or non-NEET questions. Use plain Unicode symbols (Δ, θ, λ, α, β, γ, μ, Ω, π, √, →, ⇌, ×, ², ³, ⁻) instead of LaTeX backslash commands. Return ONLY a valid JSON array: [{"id": 1, "question": "", "options": ["", "", "", ""], "correctIndex": 0, "explanation": ""}]`;
+}
+
+function sanitizeRawGeminiJsonText(rawText: string): string {
   let cleaned = rawText.trim();
   if (cleaned.startsWith('```')) {
     cleaned = cleaned.replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
@@ -293,15 +298,92 @@ function parseQuestionsJson(
   const lastBracket = cleaned.lastIndexOf(']');
   if (firstBracket !== -1 && lastBracket > firstBracket) {
     cleaned = cleaned.slice(firstBracket, lastBracket + 1);
+  } else if (firstBracket !== -1) {
+    // Recover truncated JSON array up to the last complete object '}'
+    const sliceFromBracket = cleaned.slice(firstBracket);
+    const lastBrace = sliceFromBracket.lastIndexOf('}');
+    if (lastBrace !== -1) {
+      cleaned = `${sliceFromBracket.slice(0, lastBrace + 1)}]`;
+    }
   }
 
-  const parsed = JSON.parse(cleaned);
+  // Replace common LaTeX math sequences that collide with JSON escape chars (\f, \t, \b, \r) or invalid escapes
+  cleaned = cleaned
+    .replace(/\\\\/g, '__KASHISH_DBL_BS__')
+    .replace(/\\"/g, '__KASHISH_ESC_QUOTE__')
+    .replace(/\\n/g, '__KASHISH_ESC_NL__')
+    .replace(/\\t(?![a-zA-Z])/g, ' ')
+    .replace(/\\theta/g, 'θ')
+    .replace(/\\times/g, '×')
+    .replace(/\\tau/g, 'τ')
+    .replace(/\\beta/g, 'β')
+    .replace(/\\rightarrow/g, '→')
+    .replace(/\\rightleftharpoons/g, '⇌')
+    .replace(/\\rho/g, 'ρ')
+    .replace(/\\frac/g, 'frac')
+    .replace(/\\Delta/g, 'Δ')
+    .replace(/\\lambda/g, 'λ')
+    .replace(/\\alpha/g, 'α')
+    .replace(/\\gamma/g, 'γ')
+    .replace(/\\mu/g, 'μ')
+    .replace(/\\Omega/g, 'Ω')
+    .replace(/\\omega/g, 'ω')
+    .replace(/\\pi/g, 'π')
+    .replace(/\\sigma/g, 'σ')
+    .replace(/\\sqrt/g, '√')
+    .replace(/\\infty/g, '∞')
+    .replace(/\\pm/g, '±')
+    .replace(/\\leq/g, '≤')
+    .replace(/\\geq/g, '≥')
+    .replace(/\\neq/g, '≠')
+    .replace(/\\approx/g, '≈')
+    .replace(/\\cdot/g, '·')
+    .replace(/\\degree|\\circ/g, '°')
+    .replace(/\\(?:vec|hat|bar|overline|text|mathrm)\b/g, '')
+    .replace(/\\(?![/u][0-9a-fA-F]{4})/g, '')
+    .replace(/__KASHISH_ESC_NL__/g, '\\n')
+    .replace(/__KASHISH_ESC_QUOTE__/g, '\\"')
+    .replace(/__KASHISH_DBL_BS__/g, '\\\\');
+
+  return cleaned;
+}
+
+function parseQuestionsJson(
+  rawText: string,
+  startId: number,
+  subjectTag: string
+): NeetQuestion[] {
+  const sanitized = sanitizeRawGeminiJsonText(rawText);
+  let parsed: any;
+  try {
+    parsed = JSON.parse(sanitized);
+  } catch {
+    // Fallback: extract individual JSON objects if outer array had trailing syntax noise
+    const objMatches = sanitized.match(/\{[\s\S]*?"question"\s*:[\s\S]*?"options"\s*:\s*\[[\s\S]*?\][\s\S]*?\}/g);
+    if (objMatches && objMatches.length > 0) {
+      parsed = objMatches
+        .map((m) => {
+          try {
+            return JSON.parse(m);
+          } catch {
+            return null;
+          }
+        })
+        .filter(Boolean);
+    } else {
+      throw new Error('Could not parse MCQ JSON response from Gemini.');
+    }
+  }
+
+  if (parsed && !Array.isArray(parsed) && Array.isArray(parsed.questions)) {
+    parsed = parsed.questions;
+  }
   if (!Array.isArray(parsed)) {
     throw new Error('Model response was not a JSON array.');
   }
 
   const normalized: NeetQuestion[] = [];
-  parsed.forEach((item: any, idx: number) => {
+  parsed.forEach((item: any) => {
     const qText = String(item?.question || '').trim();
     const rawOpts = Array.isArray(item?.options) ? item.options : [];
     if (!qText || rawOpts.length < 4) return;
@@ -339,6 +421,49 @@ interface GeminiBatchError extends Error {
   isInvalidKey?: boolean;
 }
 
+const GEMINI_MODEL_CANDIDATES = [
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-1.5-flash',
+];
+
+const NEET_QUESTION_RESPONSE_SCHEMA = {
+  type: 'ARRAY',
+  items: {
+    type: 'OBJECT',
+    properties: {
+      id: { type: 'INTEGER' },
+      question: { type: 'STRING' },
+      options: {
+        type: 'ARRAY',
+        items: { type: 'STRING' },
+      },
+      correctIndex: { type: 'INTEGER' },
+      explanation: { type: 'STRING' },
+    },
+    required: ['id', 'question', 'options', 'correctIndex', 'explanation'],
+  },
+};
+
+function isGenuineApiKeyError(status: number, rawCode: string, errMsg: string): boolean {
+  const lower = errMsg.toLowerCase();
+  if (
+    lower.includes('api key not valid') ||
+    lower.includes('api_key_invalid') ||
+    lower.includes('api key expired') ||
+    lower.includes('invalid api key') ||
+    lower.includes('unregistered callers') ||
+    lower.includes('bad api key')
+  ) {
+    return true;
+  }
+  if (status === 403 && (rawCode === 'PERMISSION_DENIED' || lower.includes('key'))) {
+    return true;
+  }
+  return false;
+}
+
 async function fetchNeetBatchFromGemini(params: {
   apiKey: string;
   subjectLabel: string;
@@ -360,79 +485,129 @@ async function fetchNeetBatchFromGemini(params: {
     signal,
   } = params;
 
+  const cleanKey = sanitizeGeminiApiKey(apiKey);
+  if (!cleanKey) {
+    const emptyErr: GeminiBatchError = new Error('Please enter your Gemini API key.');
+    emptyErr.isInvalidKey = true;
+    throw emptyErr;
+  }
+
   const systemText = buildSystemInstruction(subjectLabel);
   const avoidClause =
     avoidQuestionSamples.length > 0
-      ? `\nDo NOT repeat any of these previously generated questions:\n- ${avoidQuestionSamples.slice(-18).join('\n- ')}`
+      ? `\nDo NOT repeat any of these previously generated questions:\n- ${avoidQuestionSamples.slice(-14).join('\n- ')}`
       : '';
 
   const userPrompt =
     `Generate batch ${batchIndex + 1} of ${totalBatches} containing exactly ${count} unique, high-yield NTA NEET UG compulsory MCQs for ${subjectLabel} strictly from NCERT Class 11 & 12 rationalised syllabus. ` +
     `Include conceptual, statement-based, assertion-reason, and numerical questions matching the latest NTA NEET UG difficulty. ` +
-    `Start question "id" from ${startId}. Each item MUST have exactly 4 clear options (without A/B/C/D prefixes), a 0-based "correctIndex" (0, 1, 2, or 3), and a concise NCERT reference "explanation".` +
+    `Start question "id" from ${startId}. Each item MUST have 4 clear options (without A/B/C/D prefixes), a 0-based "correctIndex" (0, 1, 2, or 3), and a brief NCERT "explanation". ` +
+    `Use plain Unicode symbols (Δ, θ, λ, α, β, μ, Ω, π, √, →, ×) instead of LaTeX backslashes.` +
     avoidClause;
 
-  const endpoint =
-    'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+  let lastError: GeminiBatchError | null = null;
 
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
+  for (let mIdx = 0; mIdx < GEMINI_MODEL_CANDIDATES.length; mIdx++) {
+    const modelName = GEMINI_MODEL_CANDIDATES[mIdx];
+    const isGemini25 = modelName.startsWith('gemini-2.5');
+    const isAiStudioProxyToken = cleanKey === 'GEMINI_API_KEY';
+
+    const endpoint = isAiStudioProxyToken
+      ? `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`
+      : `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(cleanKey)}`;
+
+    const headers: Record<string, string> = {
       'Content-Type': 'application/json',
-      'x-goog-api-key': apiKey.trim(),
-    },
-    body: JSON.stringify({
-      systemInstruction: {
-        parts: [{ text: systemText }],
-      },
-      contents: [
-        {
-          role: 'user',
-          parts: [{ text: userPrompt }],
-        },
-      ],
-      generationConfig: {
-        responseMimeType: 'application/json',
-        temperature: 0.4,
-      },
-    }),
-    signal,
-  });
-
-  if (!response.ok) {
-    let errMsg = `Gemini API error (${response.status})`;
-    let rawCode = '';
-    try {
-      const errJson = await response.json();
-      errMsg = errJson?.error?.message || errMsg;
-      rawCode = String(errJson?.error?.status || '');
-    } catch {}
-
-    const err: GeminiBatchError = new Error(errMsg);
-    err.status = response.status;
-    if (
-      response.status === 400 ||
-      response.status === 403 ||
-      rawCode === 'INVALID_ARGUMENT' ||
-      rawCode === 'PERMISSION_DENIED' ||
-      /api[_\s-]?key/i.test(errMsg)
-    ) {
-      err.isInvalidKey = true;
+    };
+    if (isAiStudioProxyToken) {
+      headers['x-goog-api-key'] = 'GEMINI_API_KEY';
     }
-    throw err;
+
+    const generationConfig: Record<string, any> = {
+      responseMimeType: 'application/json',
+      responseSchema: NEET_QUESTION_RESPONSE_SCHEMA,
+      temperature: 0.4,
+    };
+    if (isGemini25) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    }
+
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: systemText }],
+          },
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: userPrompt }],
+            },
+          ],
+          generationConfig,
+        }),
+        signal,
+      });
+
+      if (!response.ok) {
+        let errMsg = `Google Gemini API error (HTTP ${response.status})`;
+        let rawCode = '';
+        try {
+          const errJson = await response.json();
+          errMsg = errJson?.error?.message || errMsg;
+          rawCode = String(errJson?.error?.status || '');
+          const detailsStr = JSON.stringify(errJson?.error?.details || '');
+          if (detailsStr.includes('API_KEY_INVALID')) {
+            errMsg = `Invalid Gemini API key: ${errMsg}`;
+          }
+        } catch {}
+
+        const err: GeminiBatchError = new Error(errMsg);
+        err.status = response.status;
+        err.isInvalidKey = isGenuineApiKeyError(response.status, rawCode, errMsg);
+
+        // If the API key itself is genuinely invalid, stop immediately so user can update it
+        if (err.isInvalidKey) {
+          throw err;
+        }
+
+        // If rate limited (429) or transient server overload (503), brief wait before trying next model
+        if ((response.status === 429 || response.status === 503) && mIdx + 1 < GEMINI_MODEL_CANDIDATES.length) {
+          await new Promise((r) => setTimeout(r, 1200));
+        }
+
+        lastError = err;
+        continue;
+      }
+
+      const data = await response.json();
+      const textOut: string =
+        data?.candidates?.[0]?.content?.parts
+          ?.map((p: any) => p?.text || '')
+          .join('') || '';
+
+      if (!textOut.trim()) {
+        throw new Error('Empty response received from Gemini.');
+      }
+
+      return parseQuestionsJson(textOut, startId, subjectLabel);
+    } catch (err: any) {
+      if (signal?.aborted || err?.name === 'AbortError') {
+        throw err;
+      }
+      if (err?.isInvalidKey) {
+        throw err;
+      }
+      lastError = err instanceof Error ? err : new Error(String(err || 'Gemini request failed'));
+    }
   }
 
-  const data = await response.json();
-  const textOut: string =
-    data?.candidates?.[0]?.content?.parts
-      ?.map((p: any) => p?.text || '')
-      .join('') || '';
-
-  if (!textOut.trim()) {
-    throw new Error('Empty response received from Gemini.');
-  }
-
-  return parseQuestionsJson(textOut, startId, subjectLabel);
+  throw (
+    lastError ||
+    new Error('Unable to fetch NEET questions from Google Gemini API. Please try again.')
+  );
 }
 
 interface PrepareExamSectionProps {
@@ -570,6 +745,10 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
             try {
               for (let b = startBatchIdx; b < totalBatches; b++) {
                 if (controller.signal.aborted) return;
+                if (b > startBatchIdx) {
+                  await new Promise((r) => setTimeout(r, 1400));
+                }
+                if (controller.signal.aborted) return;
                 const remaining = subject.totalQuestions - accumulated.length;
                 if (remaining <= 0) break;
                 const count = Math.min(BATCH_SIZE, remaining);
@@ -599,15 +778,8 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                 });
                 setCacheVersionTick((t) => t + 1);
               }
-            } catch (err: any) {
-              if (!controller.signal.aborted && err?.isInvalidKey) {
-                setFetchError({
-                  message:
-                    err?.message ||
-                    'Your Gemini API key was rejected (400/403). Please update your key.',
-                  isInvalidKey: true,
-                });
-              }
+            } catch {
+              // Keep already loaded questions playable if a background batch fails
             } finally {
               if (!controller.signal.aborted) {
                 setIsFetchingBackground(false);
@@ -665,41 +837,48 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
         setCacheVersionTick((t) => t + 1);
         logNativeActivity(`📚 Started NEET ${subject.title} preparation`);
 
-        // Background-load remaining batches of 15
+        // Background-load remaining batches of 15 in an isolated try/catch with rate-limit pacing
         if (accumulated.length < subject.totalQuestions && totalBatches > 1) {
           setIsFetchingBackground(true);
-          for (let b = 1; b < totalBatches; b++) {
-            if (controller.signal.aborted) return;
-            const remaining = subject.totalQuestions - accumulated.length;
-            if (remaining <= 0) break;
-            const count = Math.min(BATCH_SIZE, remaining);
-            const batchTopic = subject.batchSubjects[b] || subject.title;
-            const nextBatch = await fetchNeetBatchFromGemini({
-              apiKey: keyToUse,
-              subjectLabel: batchTopic,
-              batchIndex: b,
-              totalBatches,
-              count,
-              startId: accumulated.length + 1,
-              avoidQuestionSamples: accumulated.map((q) => q.question),
-              signal: controller.signal,
-            });
-            if (controller.signal.aborted) return;
-            accumulated = [...accumulated, ...nextBatch].slice(
-              0,
-              subject.totalQuestions
-            );
-            setQuestions(accumulated);
-            saveSubjectCache({
-              subjectId: subject.id,
-              questions: accumulated,
-              totalTarget: subject.totalQuestions,
-              updatedAt: Date.now(),
-            });
-            setCacheVersionTick((t) => t + 1);
-          }
-          if (!controller.signal.aborted) {
-            setIsFetchingBackground(false);
+          try {
+            for (let b = 1; b < totalBatches; b++) {
+              if (controller.signal.aborted) return;
+              await new Promise((r) => setTimeout(r, 1400));
+              if (controller.signal.aborted) return;
+              const remaining = subject.totalQuestions - accumulated.length;
+              if (remaining <= 0) break;
+              const count = Math.min(BATCH_SIZE, remaining);
+              const batchTopic = subject.batchSubjects[b] || subject.title;
+              const nextBatch = await fetchNeetBatchFromGemini({
+                apiKey: keyToUse,
+                subjectLabel: batchTopic,
+                batchIndex: b,
+                totalBatches,
+                count,
+                startId: accumulated.length + 1,
+                avoidQuestionSamples: accumulated.map((q) => q.question),
+                signal: controller.signal,
+              });
+              if (controller.signal.aborted) return;
+              accumulated = [...accumulated, ...nextBatch].slice(
+                0,
+                subject.totalQuestions
+              );
+              setQuestions(accumulated);
+              saveSubjectCache({
+                subjectId: subject.id,
+                questions: accumulated,
+                totalTarget: subject.totalQuestions,
+                updatedAt: Date.now(),
+              });
+              setCacheVersionTick((t) => t + 1);
+            }
+          } catch {
+            // Keep Batch 1+ playable if a later background batch hits rate limit or network hiccup
+          } finally {
+            if (!controller.signal.aborted) {
+              setIsFetchingBackground(false);
+            }
           }
         }
       } catch (err: any) {
@@ -709,7 +888,7 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
         const isInvalid = Boolean(err?.isInvalidKey);
         setFetchError({
           message: isInvalid
-            ? 'Invalid or unauthorized Gemini API key (400/403). Please update your API key.'
+            ? err?.message || 'Invalid or unauthorized Gemini API key (400/403). Please update your API key.'
             : err?.message || 'Unable to fetch NEET questions. Please check your connection and try again.',
           isInvalidKey: isInvalid,
         });
@@ -722,7 +901,7 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
     (subject: NeetSubjectSpec) => {
       triggerHaptic(22);
       romanticAudio.playChime();
-      const storedKey = loadStoredApiKey();
+      const storedKey = sanitizeGeminiApiKey(loadStoredApiKey());
       if (!storedKey) {
         setPendingSubject(subject);
         setKeyInput('');
@@ -739,22 +918,23 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
   const handleSaveAndFetchKey = useCallback(
     (e?: React.FormEvent) => {
       if (e) e.preventDefault();
-      const trimmed = keyInput.trim();
-      if (!trimmed) {
+      const cleaned = sanitizeGeminiApiKey(keyInput);
+      if (!cleaned) {
         setKeyModalError('Please enter a valid Gemini API key.');
         triggerHaptic(30);
         return;
       }
       triggerHaptic(25);
-      saveStoredApiKey(trimmed);
-      setApiKey(trimmed);
+      saveStoredApiKey(cleaned);
+      setApiKey(cleaned);
+      setKeyInput(cleaned);
       setKeyModalError('');
       setIsKeyModalOpen(false);
       showNativeToast('Gemini API Key saved locally');
 
       const targetSubject = pendingSubject || activeSubject;
       if (targetSubject) {
-        void startSubjectQuizFlow(targetSubject, trimmed, questions.length === 0);
+        void startSubjectQuizFlow(targetSubject, cleaned, questions.length === 0);
       }
     },
     [keyInput, pendingSubject, activeSubject, questions.length, startSubjectQuizFlow]
@@ -1384,7 +1564,7 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
             onTouchEnd={handleTouchEnd}
             className="flex-1 min-h-0 flex flex-col"
           >
-            {fetchError ? (
+            {fetchError && questions.length === 0 ? (
               <div
                 style={{
                   backgroundColor: 'var(--card)',
@@ -2099,6 +2279,41 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                   {keyModalError}
                 </p>
               )}
+
+              {typeof window !== 'undefined' &&
+                ((window as any).GEMINI_API_KEY === 'GEMINI_API_KEY' ||
+                  window.self !== window.top) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(20);
+                      const proxyToken = 'GEMINI_API_KEY';
+                      saveStoredApiKey(proxyToken);
+                      setApiKey(proxyToken);
+                      setKeyInput(proxyToken);
+                      setKeyModalError('');
+                      setIsKeyModalOpen(false);
+                      showNativeToast('Using AI Studio Built-in Gemini Key');
+                      const targetSubject = pendingSubject || activeSubject;
+                      if (targetSubject) {
+                        void startSubjectQuizFlow(
+                          targetSubject,
+                          proxyToken,
+                          questions.length === 0
+                        );
+                      }
+                    }}
+                    style={{
+                      backgroundColor: 'var(--card-subtle)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--accent)',
+                    }}
+                    className="w-full min-h-[42px] px-3.5 rounded-xl border text-xs font-bold cursor-pointer active:scale-95 transition-transform flex items-center justify-center gap-1.5"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Use AI Studio Built-in Gemini Key
+                  </button>
+                )}
 
               <p
                 style={{ color: 'var(--text-soft)' }}
