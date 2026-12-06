@@ -12,6 +12,7 @@ import {
   Images,
   X,
   Palette,
+  GraduationCap,
 } from 'lucide-react';
 import { NavTab } from './Navbar';
 import { romanticAudio } from '../audio';
@@ -672,6 +673,12 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
   };
 
   const cards = [
+    {
+      id: 'prepare-exam' as NavTab,
+      title: 'Prepare Your Exam',
+      subtitle: 'NTA NEET UG NCERT Class 11 & 12 practice tests (+4 / -1)',
+      icon: GraduationCap,
+    },
     ...(site.features?.gallery !== false && !site.hideDefaultGallery
       ? [
           {

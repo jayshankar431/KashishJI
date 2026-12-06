@@ -16,6 +16,7 @@ export type NavTab =
   | 'home'
   | 'melodies'
   | 'rooms'
+  | 'prepare-exam'
   | 'gallery'
   | 'games'
   | 'cute-pic'

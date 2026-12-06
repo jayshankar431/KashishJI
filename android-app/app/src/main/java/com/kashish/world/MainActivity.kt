@@ -246,7 +246,7 @@ class MainActivity : AppCompatActivity() {
                     return
                 }
                 when {
-                    activeNativeTab in setOf("games", "name-game", "gallery", "secret-letter", "theme", "settings") ||
+                    activeNativeTab in setOf("prepare-exam", "games", "name-game", "gallery", "secret-letter", "theme", "settings") ||
                         activeNativeTab.startsWith("custom_tab_") -> {
                         activeNativeTab = "rooms"
                     }

@@ -86,6 +86,9 @@ const ThemeModal = lazy(() =>
 const AdminPanel = lazy(() =>
   import('./components/AdminPanel').then((m) => ({ default: m.AdminPanel }))
 );
+const PrepareExamSection = lazy(() =>
+  import('./components/PrepareExamSection').then((m) => ({ default: m.PrepareExamSection }))
+);
 
 function safeHistoryUpdate(
   mode: 'push' | 'replace',
@@ -788,6 +791,7 @@ export default function App() {
       'home',
       'melodies',
       'rooms',
+      'prepare-exam',
       'gallery',
       'games',
       'cute-pic',
@@ -1190,9 +1194,13 @@ export default function App() {
         return true;
       }
 
-      // 2. Consume active Music Player sub-views (Search overlay, Library, EQ, Sleep Timer, Up Next drawer, Now Playing)
+      // 2. Consume active Music Player or Prepare Exam sub-views first
       const consumeMusicBack = (window as any).__kashishConsumeMusicPlayerBack;
       if (typeof consumeMusicBack === 'function' && consumeMusicBack() === true) {
+        return true;
+      }
+      const consumeExamBack = (window as any).__kashishConsumeExamBack;
+      if (typeof consumeExamBack === 'function' && consumeExamBack() === true) {
         return true;
       }
 
@@ -1202,6 +1210,7 @@ export default function App() {
         return false;
       }
       if (
+        cur === 'prepare-exam' ||
         cur === 'gallery' ||
         cur === 'games' ||
         cur === 'secret-letter' ||
@@ -1260,6 +1269,11 @@ export default function App() {
       }
       const consumeMusicBack = (window as any).__kashishConsumeMusicPlayerBack;
       if (typeof consumeMusicBack === 'function' && consumeMusicBack() === true) {
+        safeHistoryUpdate('push', { tab: activeTabRef.current, isUnlocked: true }, `#${activeTabRef.current}`);
+        return;
+      }
+      const consumeExamBack = (window as any).__kashishConsumeExamBack;
+      if (typeof consumeExamBack === 'function' && consumeExamBack() === true) {
         safeHistoryUpdate('push', { tab: activeTabRef.current, isUnlocked: true }, `#${activeTabRef.current}`);
         return;
       }
@@ -1879,6 +1893,12 @@ export default function App() {
                 }
               >
               <Suspense fallback={<SectionSuspenseFallback />}>
+              {activeTab === 'prepare-exam' && (
+                <PrepareExamSection
+                  onBack={() => handleTabSelect('rooms', true, 'back')}
+                />
+              )}
+
               {activeTab === 'gallery' && (
                 <GallerySection
                   name={site.name}

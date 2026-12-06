@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -78,6 +79,15 @@ fun NativeRoomsScreen(
         site.customTabs
     ) {
         buildList {
+            add(
+                RoomCardEntry(
+                    id = "prepare-exam",
+                    title = "Prepare Your Exam",
+                    subtitle = "NTA NEET UG NCERT Class 11 & 12 practice tests (+4 / -1)",
+                    icon = Icons.Rounded.School,
+                    gradient = listOf(Color(0xFF6366F1), Color(0xFFEC4899))
+                )
+            )
             if (site.features.gallery && !site.hideDefaultGallery) {
                 add(
                     RoomCardEntry(

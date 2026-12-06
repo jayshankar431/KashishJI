@@ -80,7 +80,7 @@ import kotlin.math.abs
 
 private const val NAVBAR_LOGO_URL =
     "https://res.cloudinary.com/dsfcu9y1h/image/upload/f_auto,q_auto,w_128/v1790940725/Golden_Gaze_in_a_Neon_Circle_hztvx3.png"
-private val SUB_ROOM_TABS = setOf("gallery", "games", "secret-letter", "name-game", "theme", "settings")
+private val SUB_ROOM_TABS = setOf("prepare-exam", "gallery", "games", "secret-letter", "name-game", "theme", "settings")
 
 @Composable
 fun NativeMainShell(
@@ -196,6 +196,7 @@ fun NativeMainShell(
                 activeTab == "home" -> "Home"
                 activeTab == "music" -> "Music Player"
                 activeTab == "rooms" -> "Rooms"
+                activeTab == "prepare-exam" -> "Prepare Your Exam"
                 activeTab == "games" -> "Games"
                 activeTab == "gallery" -> "Gallery"
                 activeTab == "secret-letter" -> "Secret Letter"
@@ -344,7 +345,7 @@ fun NativeMainShell(
                                                     }
                                                 }
                                             }
-                                        } else if (activeTab in SUB_ROOM_TABS || activeTab.startsWith("custom_tab_")) {
+                                        } else if (activeTab != "prepare-exam" && (activeTab in SUB_ROOM_TABS || activeTab.startsWith("custom_tab_"))) {
                                             if (totalDx >= swipeThresholdPx || vx >= 350f) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 onSelectTab("rooms")
@@ -391,6 +392,11 @@ fun NativeMainShell(
                                     pendingMusicQuery = query
                                     onSelectTab("music")
                                 }
+                            )
+
+                            tab == "prepare-exam" -> NativePrepareExamScreen(
+                                bottomInsetDp = bottomContentInsetDp,
+                                onBack = { onSelectTab("rooms") }
                             )
 
                             tab == "gallery" -> NativeGalleryScreen(
