@@ -657,9 +657,9 @@ private fun parseGeminiNeetQuestionsJson(
 
 private val GEMINI_MODEL_CANDIDATES = listOf(
     "gemini-2.5-flash",
-    "gemini-2.0-flash",
     "gemini-2.5-flash-lite",
-    "gemini-1.5-flash"
+    "gemini-4-hydrogen",
+    "gemini-3.1-flash-lite"
 )
 
 private fun buildNeetResponseSchema(): JSONObject {
@@ -697,6 +697,88 @@ private fun buildNeetResponseSchema(): JSONObject {
                 )
             }
         )
+    }
+}
+
+private fun buildGenerationConfigForModel(modelName: String, minimalOnly: Boolean): JSONObject {
+    if (minimalOnly) {
+        return JSONObject().apply {
+            put("responseMimeType", "application/json")
+        }
+    }
+    val lower = modelName.lowercase()
+    return JSONObject().apply {
+        put("responseMimeType", "application/json")
+        put("responseSchema", buildNeetResponseSchema())
+        when {
+            lower.startsWith("gemini-4") -> {
+                put("thinkingConfig", JSONObject().apply { put("thinkingLevel", "LOW") })
+            }
+            lower.startsWith("gemini-3") -> {
+                put("thinkingConfig", JSONObject().apply { put("thinkingLevel", "MINIMAL") })
+            }
+            lower.startsWith("gemini-2.5") -> {
+                put("temperature", 0.35)
+                put("maxOutputTokens", 8192)
+                put("thinkingConfig", JSONObject().apply { put("thinkingBudget", 0) })
+            }
+        }
+    }
+}
+
+private fun discoverAvailableGeminiModelsRest(
+    cleanKey: String,
+    alreadyTried: Set<String>
+): List<String> {
+    var conn: HttpURLConnection? = null
+    return try {
+        val encodedKey = URLEncoder.encode(cleanKey, "UTF-8")
+        val url = "https://generativelanguage.googleapis.com/v1beta/models?key=$encodedKey"
+        conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15_000
+            readTimeout = 20_000
+        }
+        if (conn.responseCode !in 200..299) return emptyList()
+        val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+        val modelsArr = JSONObject(body).optJSONArray("models") ?: return emptyList()
+        val excludedTokens = listOf(
+            "embedding", "imagen", "veo", "tts", "live", "audio", "transcribe",
+            "image", "aqa", "robotics", "computer-use", "deep-research",
+            "decision", "lyria", "genie", "gemma", "1.0", "1.5", "2.0"
+        )
+        val discovered = mutableListOf<String>()
+        for (i in 0 until modelsArr.length()) {
+            val obj = modelsArr.optJSONObject(i) ?: continue
+            val methods = obj.optJSONArray("supportedGenerationMethods") ?: continue
+            var supportsGenerate = false
+            for (m in 0 until methods.length()) {
+                if (methods.optString(m) == "generateContent") {
+                    supportsGenerate = true
+                    break
+                }
+            }
+            if (!supportsGenerate) continue
+            val name = obj.optString("name", "").removePrefix("models/").trim()
+            if (name.isEmpty() || alreadyTried.contains(name)) continue
+            val lower = name.lowercase()
+            if (!lower.startsWith("gemini-")) continue
+            if (excludedTokens.any { lower.contains(it) }) continue
+            discovered.add(name)
+        }
+        discovered.sortedBy { name ->
+            val l = name.lowercase()
+            when {
+                l.contains("flash") && !l.contains("lite") -> 0
+                l.contains("hydrogen") -> 1
+                l.contains("lite") -> 2
+                else -> 3
+            }
+        }.take(3)
+    } catch (_: Exception) {
+        emptyList()
+    } finally {
+        conn?.disconnect()
     }
 }
 
@@ -748,131 +830,163 @@ private suspend fun fetchNeetBatchFromGeminiRest(
             "Start question \"id\" from $startId. Each item MUST have exactly 4 clear options (without A/B/C/D prefixes), a 0-based \"correctIndex\" (0, 1, 2, or 3), and a concise 1-2 sentence NCERT reference \"explanation\"." +
             avoidText
 
+    val modelsQueue = GEMINI_MODEL_CANDIDATES.toMutableList()
+    val triedModels = mutableSetOf<String>()
+    var discoveredAlready = false
+    var meaningfulException: Exception? = null
+    var meaningfulWasQuota = false
     var lastException: Exception? = null
 
-    for (modelName in GEMINI_MODEL_CANDIDATES) {
+    var mIdx = 0
+    while (mIdx < modelsQueue.size) {
+        val modelName = modelsQueue[mIdx]
+        mIdx += 1
+        if (triedModels.contains(modelName)) continue
+        triedModels.add(modelName)
+
         val encodedKey = URLEncoder.encode(cleanKey, "UTF-8")
         val endpoint =
             "https://generativelanguage.googleapis.com/v1beta/models/$modelName:generateContent?key=$encodedKey"
-        val is25Model = modelName.startsWith("gemini-2.5")
 
-        val payload = JSONObject().apply {
-            put(
-                "systemInstruction",
-                JSONObject().apply {
-                    put(
-                        "parts",
-                        JSONArray().apply {
-                            put(JSONObject().apply { put("text", systemPrompt) })
-                        }
-                    )
-                }
-            )
-            put(
-                "contents",
-                JSONArray().apply {
-                    put(
-                        JSONObject().apply {
-                            put("role", "user")
-                            put(
-                                "parts",
-                                JSONArray().apply {
-                                    put(JSONObject().apply { put("text", userPrompt) })
-                                }
-                            )
-                        }
-                    )
-                }
-            )
-            put(
-                "generationConfig",
-                JSONObject().apply {
-                    put("responseMimeType", "application/json")
-                    put("responseSchema", buildNeetResponseSchema())
-                    put("temperature", 0.35)
-                    put("maxOutputTokens", 8192)
-                    if (is25Model) {
+        for (attempt in 0..1) {
+            val minimalOnly = attempt == 1
+            val payload = JSONObject().apply {
+                put(
+                    "systemInstruction",
+                    JSONObject().apply {
                         put(
-                            "thinkingConfig",
-                            JSONObject().apply {
-                                put("thinkingBudget", 0)
+                            "parts",
+                            JSONArray().apply {
+                                put(JSONObject().apply { put("text", systemPrompt) })
                             }
                         )
                     }
-                }
-            )
-        }
-
-        val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 25_000
-            readTimeout = 45_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-        }
-
-        try {
-            conn.outputStream.use { os ->
-                os.write(payload.toString().toByteArray(Charsets.UTF_8))
-            }
-
-            val status = conn.responseCode
-            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
-            val bodyText = stream?.let { s ->
-                BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
-            }.orEmpty()
-
-            if (status !in 200..299) {
-                var errMsg = "Gemini API error ($status)"
-                var errStatus = ""
-                try {
-                    val errJson = JSONObject(bodyText).optJSONObject("error")
-                    if (errJson != null) {
-                        errMsg = errJson.optString("message", errMsg)
-                        errStatus = errJson.optString("status", "")
+                )
+                put(
+                    "contents",
+                    JSONArray().apply {
+                        put(
+                            JSONObject().apply {
+                                put("role", "user")
+                                put(
+                                    "parts",
+                                    JSONArray().apply {
+                                        put(JSONObject().apply { put("text", userPrompt) })
+                                    }
+                                )
+                            }
+                        )
                     }
-                } catch (_: Exception) {}
+                )
+                put("generationConfig", buildGenerationConfigForModel(modelName, minimalOnly))
+            }
 
-                val isInvalidKey = isGenuineApiKeyError(status, errStatus, errMsg)
-                if (isInvalidKey) {
-                    throw GeminiApiBatchException(errMsg, isInvalidKey = true)
+            val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 25_000
+                readTimeout = 45_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            }
+
+            try {
+                conn.outputStream.use { os ->
+                    os.write(payload.toString().toByteArray(Charsets.UTF_8))
                 }
 
-                lastException = GeminiApiBatchException(errMsg, isInvalidKey = false)
-                continue
-            }
+                val status = conn.responseCode
+                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                val bodyText = stream?.let { s ->
+                    BufferedReader(InputStreamReader(s, Charsets.UTF_8)).use { it.readText() }
+                }.orEmpty()
 
-            val root = JSONObject(bodyText)
-            val candidates = root.optJSONArray("candidates")
-            val firstCandidate = candidates?.optJSONObject(0)
-            val parts = firstCandidate?.optJSONObject("content")?.optJSONArray("parts")
-            val sb = StringBuilder()
-            if (parts != null) {
-                for (i in 0 until parts.length()) {
-                    val partObj = parts.optJSONObject(i) ?: continue
-                    if (partObj.optBoolean("thought", false)) continue
-                    sb.append(partObj.optString("text", ""))
+                if (status !in 200..299) {
+                    var errMsg = "Gemini API error ($status)"
+                    var errStatus = ""
+                    try {
+                        val errJson = JSONObject(bodyText).optJSONObject("error")
+                        if (errJson != null) {
+                            errMsg = errJson.optString("message", errMsg)
+                            errStatus = errJson.optString("status", "")
+                        }
+                    } catch (_: Exception) {}
+
+                    val isInvalidKey = isGenuineApiKeyError(status, errStatus, errMsg)
+                    if (isInvalidKey) {
+                        throw GeminiApiBatchException(errMsg, isInvalidKey = true)
+                    }
+
+                    // On HTTP 400 (unsupported config parameter), retry same model once with minimal JSON config
+                    if (status == 400 && !minimalOnly) {
+                        continue
+                    }
+
+                    val batchErr = GeminiApiBatchException(errMsg, isInvalidKey = false)
+                    if (status != 404 && meaningfulException == null) {
+                        meaningfulException = batchErr
+                        if (status == 429) meaningfulWasQuota = true
+                    }
+                    lastException = batchErr
+
+                    if (status == 429 || status == 503) {
+                        delay(900L)
+                    }
+                    break
                 }
+
+                val root = JSONObject(bodyText)
+                val candidates = root.optJSONArray("candidates")
+                val firstCandidate = candidates?.optJSONObject(0)
+                val parts = firstCandidate?.optJSONObject("content")?.optJSONArray("parts")
+                val sb = StringBuilder()
+                if (parts != null) {
+                    for (i in 0 until parts.length()) {
+                        val partObj = parts.optJSONObject(i) ?: continue
+                        if (partObj.optBoolean("thought", false)) continue
+                        sb.append(partObj.optString("text", ""))
+                    }
+                }
+                val rawJsonOut = sb.toString()
+                if (rawJsonOut.isBlank()) {
+                    val emptyErr = Exception("Empty response received from $modelName.")
+                    if (meaningfulException == null) meaningfulException = emptyErr
+                    lastException = emptyErr
+                    break
+                }
+                return@withContext parseGeminiNeetQuestionsJson(rawJsonOut, startId, subjectLabel)
+            } catch (keyErr: GeminiApiBatchException) {
+                if (keyErr.isInvalidKey) {
+                    throw keyErr
+                }
+                if (meaningfulException == null) meaningfulException = keyErr
+                lastException = keyErr
+                break
+            } catch (e: Exception) {
+                if (meaningfulException == null) meaningfulException = e
+                lastException = e
+                break
+            } finally {
+                conn.disconnect()
             }
-            val rawJsonOut = sb.toString()
-            if (rawJsonOut.isBlank()) {
-                lastException = Exception("Empty response received from $modelName.")
-                continue
+        }
+
+        if (mIdx >= modelsQueue.size && !discoveredAlready) {
+            discoveredAlready = true
+            val discovered = discoverAvailableGeminiModelsRest(cleanKey, triedModels)
+            if (discovered.isNotEmpty()) {
+                modelsQueue.addAll(discovered)
             }
-            return@withContext parseGeminiNeetQuestionsJson(rawJsonOut, startId, subjectLabel)
-        } catch (keyErr: GeminiApiBatchException) {
-            if (keyErr.isInvalidKey) {
-                throw keyErr
-            }
-            lastException = keyErr
-        } catch (e: Exception) {
-            lastException = e
-        } finally {
-            conn.disconnect()
         }
     }
 
-    throw (lastException ?: Exception("Unable to fetch NEET questions from Gemini API."))
+    if (meaningfulWasQuota) {
+        throw GeminiApiBatchException(
+            "Gemini API rate limit / quota exceeded (429). Please wait 30 seconds and tap Try Again, or switch to another API key.",
+            isInvalidKey = false
+        )
+    }
+
+    throw (meaningfulException ?: lastException ?: Exception("Unable to fetch NEET questions from Gemini API."))
 }
 
 private enum class NativeExamViewMode {

@@ -423,9 +423,9 @@ interface GeminiBatchError extends Error {
 
 const GEMINI_MODEL_CANDIDATES = [
   'gemini-2.5-flash',
-  'gemini-2.0-flash',
   'gemini-2.5-flash-lite',
-  'gemini-1.5-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.1-flash-lite',
 ];
 
 const NEET_QUESTION_RESPONSE_SCHEMA = {
@@ -454,14 +454,120 @@ function isGenuineApiKeyError(status: number, rawCode: string, errMsg: string): 
     lower.includes('api key expired') ||
     lower.includes('invalid api key') ||
     lower.includes('unregistered callers') ||
-    lower.includes('bad api key')
+    lower.includes('bad api key') ||
+    lower.includes('pass a valid api key')
   ) {
     return true;
   }
-  if (status === 403 && (rawCode === 'PERMISSION_DENIED' || lower.includes('key'))) {
+  if ((status === 401 || status === 403) && (rawCode === 'PERMISSION_DENIED' || rawCode === 'UNAUTHENTICATED' || lower.includes('key'))) {
     return true;
   }
   return false;
+}
+
+function buildGenerationConfigForModel(modelName: string, minimalOnly: boolean): Record<string, any> {
+  if (minimalOnly) {
+    return {
+      responseMimeType: 'application/json',
+    };
+  }
+  const lower = modelName.toLowerCase();
+  if (lower.startsWith('gemini-4')) {
+    return {
+      responseMimeType: 'application/json',
+      responseSchema: NEET_QUESTION_RESPONSE_SCHEMA,
+      thinkingConfig: { thinkingLevel: 'LOW' },
+    };
+  }
+  if (lower.startsWith('gemini-3')) {
+    return {
+      responseMimeType: 'application/json',
+      responseSchema: NEET_QUESTION_RESPONSE_SCHEMA,
+      thinkingConfig: { thinkingLevel: 'MINIMAL' },
+    };
+  }
+  if (lower.startsWith('gemini-2.5')) {
+    return {
+      responseMimeType: 'application/json',
+      responseSchema: NEET_QUESTION_RESPONSE_SCHEMA,
+      temperature: 0.4,
+      thinkingConfig: { thinkingBudget: 0 },
+    };
+  }
+  return {
+    responseMimeType: 'application/json',
+    responseSchema: NEET_QUESTION_RESPONSE_SCHEMA,
+  };
+}
+
+async function discoverAvailableGeminiModels(
+  cleanKey: string,
+  alreadyTried: Set<string>,
+  signal?: AbortSignal
+): Promise<string[]> {
+  try {
+    const isProxy = cleanKey === 'GEMINI_API_KEY';
+    const url = isProxy
+      ? 'https://generativelanguage.googleapis.com/v1beta/models'
+      : `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(cleanKey)}`;
+    const headers: Record<string, string> = {};
+    if (isProxy) {
+      headers['x-goog-api-key'] = 'GEMINI_API_KEY';
+    }
+    const res = await fetch(url, { method: 'GET', headers, signal });
+    if (!res.ok) return [];
+    const json = await res.json();
+    const list: any[] = Array.isArray(json?.models) ? json.models : [];
+    const excludedTokens = [
+      'embedding',
+      'imagen',
+      'veo',
+      'tts',
+      'live',
+      'audio',
+      'transcribe',
+      'image',
+      'aqa',
+      'robotics',
+      'computer-use',
+      'deep-research',
+      'decision',
+      'lyria',
+      'genie',
+      'gemma',
+      '1.0',
+      '1.5',
+      '2.0',
+    ];
+    const candidates = list
+      .filter((m) => {
+        const methods: string[] = Array.isArray(m?.supportedGenerationMethods)
+          ? m.supportedGenerationMethods
+          : [];
+        if (!methods.includes('generateContent')) return false;
+        const name = String(m?.name || '').replace(/^models\//, '');
+        if (!name || alreadyTried.has(name)) return false;
+        const lower = name.toLowerCase();
+        if (!lower.startsWith('gemini-')) return false;
+        return !excludedTokens.some((tok) => lower.includes(tok));
+      })
+      .map((m) => String(m.name).replace(/^models\//, ''));
+
+    // Prioritize flash / hydrogen / lite models for fast MCQ generation
+    candidates.sort((a, b) => {
+      const score = (name: string) => {
+        const l = name.toLowerCase();
+        if (l.includes('flash') && !l.includes('lite')) return 0;
+        if (l.includes('hydrogen')) return 1;
+        if (l.includes('lite')) return 2;
+        return 3;
+      };
+      return score(a) - score(b);
+    });
+    return candidates.slice(0, 3);
+  } catch {
+    return [];
+  }
 }
 
 async function fetchNeetBatchFromGemini(params: {
@@ -505,13 +611,18 @@ async function fetchNeetBatchFromGemini(params: {
     `Use plain Unicode symbols (Δ, θ, λ, α, β, μ, Ω, π, √, →, ×) instead of LaTeX backslashes.` +
     avoidClause;
 
+  const modelsQueue: string[] = [...GEMINI_MODEL_CANDIDATES];
+  const triedModels = new Set<string>();
+  let discoveredAlready = false;
+  let meaningfulError: GeminiBatchError | null = null;
   let lastError: GeminiBatchError | null = null;
 
-  for (let mIdx = 0; mIdx < GEMINI_MODEL_CANDIDATES.length; mIdx++) {
-    const modelName = GEMINI_MODEL_CANDIDATES[mIdx];
-    const isGemini25 = modelName.startsWith('gemini-2.5');
-    const isAiStudioProxyToken = cleanKey === 'GEMINI_API_KEY';
+  for (let mIdx = 0; mIdx < modelsQueue.length; mIdx++) {
+    const modelName = modelsQueue[mIdx];
+    if (triedModels.has(modelName)) continue;
+    triedModels.add(modelName);
 
+    const isAiStudioProxyToken = cleanKey === 'GEMINI_API_KEY';
     const endpoint = isAiStudioProxyToken
       ? `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent`
       : `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(cleanKey)}`;
@@ -523,89 +634,120 @@ async function fetchNeetBatchFromGemini(params: {
       headers['x-goog-api-key'] = 'GEMINI_API_KEY';
     }
 
-    const generationConfig: Record<string, any> = {
-      responseMimeType: 'application/json',
-      responseSchema: NEET_QUESTION_RESPONSE_SCHEMA,
-      temperature: 0.4,
-    };
-    if (isGemini25) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
-    }
+    // Try with full schema config first; if HTTP 400 rejects a config field, retry once with minimal JSON config
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const minimalOnly = attempt === 1;
+      const generationConfig = buildGenerationConfigForModel(modelName, minimalOnly);
 
-    try {
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: systemText }],
-          },
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: userPrompt }],
+      try {
+        const response = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systemText }],
             },
-          ],
-          generationConfig,
-        }),
-        signal,
-      });
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: userPrompt }],
+              },
+            ],
+            generationConfig,
+          }),
+          signal,
+        });
 
-      if (!response.ok) {
-        let errMsg = `Google Gemini API error (HTTP ${response.status})`;
-        let rawCode = '';
-        try {
-          const errJson = await response.json();
-          errMsg = errJson?.error?.message || errMsg;
-          rawCode = String(errJson?.error?.status || '');
-          const detailsStr = JSON.stringify(errJson?.error?.details || '');
-          if (detailsStr.includes('API_KEY_INVALID')) {
-            errMsg = `Invalid Gemini API key: ${errMsg}`;
+        if (!response.ok) {
+          let errMsg = `Google Gemini API error (HTTP ${response.status})`;
+          let rawCode = '';
+          try {
+            const errJson = await response.json();
+            errMsg = errJson?.error?.message || errMsg;
+            rawCode = String(errJson?.error?.status || '');
+            const detailsStr = JSON.stringify(errJson?.error?.details || '');
+            if (detailsStr.includes('API_KEY_INVALID')) {
+              errMsg = `Invalid Gemini API key: ${errMsg}`;
+            }
+          } catch {}
+
+          const err: GeminiBatchError = new Error(errMsg);
+          err.status = response.status;
+          err.isInvalidKey = isGenuineApiKeyError(response.status, rawCode, errMsg);
+
+          // If the API key itself is genuinely invalid, stop immediately so user can update it
+          if (err.isInvalidKey) {
+            throw err;
           }
-        } catch {}
 
-        const err: GeminiBatchError = new Error(errMsg);
-        err.status = response.status;
-        err.isInvalidKey = isGenuineApiKeyError(response.status, rawCode, errMsg);
+          // On HTTP 400 (e.g., thinkingConfig/schema unsupported on this model), retry same model with minimal config
+          if (response.status === 400 && !minimalOnly) {
+            continue;
+          }
 
-        // If the API key itself is genuinely invalid, stop immediately so user can update it
-        if (err.isInvalidKey) {
+          // Preserve first meaningful non-404 error (like 429 quota or 400) so a fallback 404 never hides it
+          if (response.status !== 404 && !meaningfulError) {
+            meaningfulError = err;
+          }
+          lastError = err;
+
+          // If rate limited (429) or transient server overload (503), brief wait before trying next model
+          if (response.status === 429 || response.status === 503) {
+            await new Promise((r) => setTimeout(r, 900));
+          }
+          break;
+        }
+
+        const data = await response.json();
+        const textOut: string =
+          data?.candidates?.[0]?.content?.parts
+            ?.filter((p: any) => !p?.thought)
+            ?.map((p: any) => p?.text || '')
+            .join('') || '';
+
+        if (!textOut.trim()) {
+          throw new Error(`Empty response received from ${modelName}.`);
+        }
+
+        return parseQuestionsJson(textOut, startId, subjectLabel);
+      } catch (err: any) {
+        if (signal?.aborted || err?.name === 'AbortError') {
           throw err;
         }
-
-        // If rate limited (429) or transient server overload (503), brief wait before trying next model
-        if ((response.status === 429 || response.status === 503) && mIdx + 1 < GEMINI_MODEL_CANDIDATES.length) {
-          await new Promise((r) => setTimeout(r, 1200));
+        if (err?.isInvalidKey) {
+          throw err;
         }
-
-        lastError = err;
-        continue;
+        const wrapped: GeminiBatchError =
+          err instanceof Error ? err : new Error(String(err || 'Gemini request failed'));
+        if (!meaningfulError) {
+          meaningfulError = wrapped;
+        }
+        lastError = wrapped;
+        break;
       }
+    }
 
-      const data = await response.json();
-      const textOut: string =
-        data?.candidates?.[0]?.content?.parts
-          ?.map((p: any) => p?.text || '')
-          .join('') || '';
-
-      if (!textOut.trim()) {
-        throw new Error('Empty response received from Gemini.');
+    // If all preset models have been exhausted without success, dynamically query ListModels once for this API key
+    if (mIdx === modelsQueue.length - 1 && !discoveredAlready) {
+      discoveredAlready = true;
+      const discovered = await discoverAvailableGeminiModels(cleanKey, triedModels, signal);
+      if (discovered.length > 0) {
+        modelsQueue.push(...discovered);
       }
-
-      return parseQuestionsJson(textOut, startId, subjectLabel);
-    } catch (err: any) {
-      if (signal?.aborted || err?.name === 'AbortError') {
-        throw err;
-      }
-      if (err?.isInvalidKey) {
-        throw err;
-      }
-      lastError = err instanceof Error ? err : new Error(String(err || 'Gemini request failed'));
     }
   }
 
+  const finalErr = meaningfulError || lastError;
+  if (finalErr?.status === 429) {
+    const quotaErr: GeminiBatchError = new Error(
+      'Gemini API rate limit / quota exceeded (429). Please wait 30 seconds and tap Try Again, or switch to another API key.'
+    );
+    quotaErr.status = 429;
+    throw quotaErr;
+  }
+
   throw (
-    lastError ||
+    finalErr ||
     new Error('Unable to fetch NEET questions from Google Gemini API. Please try again.')
   );
 }
