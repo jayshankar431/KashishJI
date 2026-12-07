@@ -43,10 +43,26 @@ interface BirthdayCountdownCardProps {
   birthday: string;
   isAdminUser: boolean;
   isActive?: boolean;
+  onCelebrationStateChange?: (celebrating: boolean, label: string) => void;
 }
 
+const BIRTHDAY_BALLOON_COMPLIMENTS = [
+  'Happy Birthday Cutie! 💖✨',
+  'You make the whole world brighter! 🎂🌸',
+  'May every secret wish in your heart come true! 🕯️💫',
+  'Today is all yours, Birthday Queen! 👑💖',
+  'Your smile is the sweetest gift in the universe! 🎈🥰',
+  'Wishing you endless love, laughter & magic! 🎉✨',
+];
+
 const BirthdayCountdownCard = memo(
-  ({ name, birthday, isAdminUser, isActive = true }: BirthdayCountdownCardProps) => {
+  ({
+    name,
+    birthday,
+    isAdminUser,
+    isActive = true,
+    onCelebrationStateChange,
+  }: BirthdayCountdownCardProps) => {
     const [timeLeft, setTimeLeft] = useState<{
       days: number;
       hours: number;
@@ -63,6 +79,8 @@ const BirthdayCountdownCard = memo(
     const [adminPreviewMode, setAdminPreviewMode] = useState<'auto' | 'birthday' | 'countdown'>(
       'auto'
     );
+    const [candlesLit, setCandlesLit] = useState<[boolean, boolean, boolean]>([true, true, true]);
+    const [confettiBurstId, setConfettiBurstId] = useState<number>(0);
 
     useEffect(() => {
       if (!isAdminUser && adminPreviewMode !== 'auto') {
@@ -158,14 +176,54 @@ const BirthdayCountdownCard = memo(
     const showBirthdayCard =
       adminPreviewMode === 'birthday' || (adminPreviewMode === 'auto' && isBirthdayToday);
 
+    useEffect(() => {
+      onCelebrationStateChange?.(showBirthdayCard, birthdayLabel);
+    }, [showBirthdayCard, birthdayLabel, onCelebrationStateChange]);
+
+    const allCandlesBlown = !candlesLit[0] && !candlesLit[1] && !candlesLit[2];
+
+    const triggerConfettiBlast = () => {
+      setConfettiBurstId(Date.now());
+    };
+
+    const handleBlowSingleCandle = (idx: number) => {
+      triggerHaptic(35);
+      romanticAudio.playChime();
+      setCandlesLit((prev) => {
+        const next: [boolean, boolean, boolean] = [...prev] as [boolean, boolean, boolean];
+        next[idx] = false;
+        if (!next[0] && !next[1] && !next[2]) {
+          triggerConfettiBlast();
+          showNativeToast(`Happy Birthday, ${name}! 🎂💖✨`);
+        }
+        return next;
+      });
+    };
+
+    const handleBlowAllCandles = () => {
+      triggerHaptic(50);
+      romanticAudio.playChime();
+      setCandlesLit([false, false, false]);
+      triggerConfettiBlast();
+      showNativeToast(`Wish Made! Happy Birthday, ${name}! 🎂💖✨`);
+    };
+
+    const handleRelightCandles = () => {
+      triggerHaptic(25);
+      romanticAudio.playChime();
+      setCandlesLit([true, true, true]);
+    };
+
     return (
       <section
         style={{
           backgroundColor: 'var(--card)',
-          borderColor: 'var(--card-border)',
-          boxShadow: '0 6px 24px var(--shadow-color)',
+          borderColor: showBirthdayCard ? 'rgba(245, 158, 11, 0.55)' : 'var(--card-border)',
+          boxShadow: showBirthdayCard
+            ? '0 10px 32px rgba(244, 63, 94, 0.25)'
+            : '0 6px 24px var(--shadow-color)',
         }}
-        className="relative overflow-hidden rounded-3xl p-5 sm:p-7 border"
+        className="relative overflow-hidden rounded-3xl p-5 sm:p-7 border transition-all duration-300"
       >
         {!showBirthdayCard ? (
           <div className="flex flex-col sm:flex-row items-center justify-between gap-5">
@@ -192,12 +250,15 @@ const BirthdayCountdownCard = memo(
                     <button
                       type="button"
                       onClick={() => {
-                        triggerHaptic(30);
+                        triggerHaptic(35);
+                        romanticAudio.playChime();
+                        setCandlesLit([true, true, true]);
                         setAdminPreviewMode('birthday');
+                        triggerConfettiBlast();
                       }}
-                      className="text-[10px] px-2.5 py-0.5 rounded-full font-bold border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 cursor-pointer"
+                      className="text-[10px] px-2.5 py-1 rounded-full font-bold border border-amber-400/40 bg-amber-500/15 text-amber-300 hover:bg-amber-500/25 cursor-pointer active:scale-95 transition-transform"
                     >
-                      🎂 Preview Birthday Msg
+                      🎂 Preview Full Birthday Mode
                     </button>
                   )}
                 </div>
@@ -283,9 +344,9 @@ const BirthdayCountdownCard = memo(
                         triggerHaptic(30);
                         setAdminPreviewMode('countdown');
                       }}
-                      className="text-[10px] px-2.5 py-0.5 rounded-full font-bold border border-slate-400/30 bg-slate-500/10 text-slate-400 hover:bg-slate-500/20 cursor-pointer"
+                      className="text-[10px] px-2.5 py-1 rounded-full font-bold border border-slate-400/30 bg-slate-500/10 text-slate-300 hover:bg-slate-500/20 cursor-pointer active:scale-95 transition-transform"
                     >
-                      ⏳ View Countdown
+                      ⏳ Exit Birthday Preview
                     </button>
                   )}
                 </div>
@@ -293,9 +354,181 @@ const BirthdayCountdownCard = memo(
                   style={{ color: 'var(--text-soft)' }}
                   className="text-xs sm:text-sm font-medium"
                 >
-                  A special note written just for your day 💖
+                  Make a birthday wish, blow the candles &amp; pop the floating balloons! 🎈💖
                 </p>
               </div>
+            </div>
+
+            {/* Interactive "Blow The Birthday Candles" Cake Ceremony Stage */}
+            <div
+              style={{
+                background:
+                  'linear-gradient(135deg, rgba(244,63,94,0.12) 0%, rgba(245,158,11,0.12) 100%)',
+                borderColor: 'rgba(245, 158, 11, 0.35)',
+              }}
+              className="relative rounded-2xl border p-4 sm:p-5 text-center space-y-3 overflow-hidden"
+            >
+              {/* Confetti Burst Particles inside Card when candles are blown */}
+              {confettiBurstId > 0 && (
+                <div
+                  key={confettiBurstId}
+                  className="pointer-events-none absolute inset-0 overflow-hidden z-20"
+                >
+                  {Array.from({ length: 18 }).map((_, i) => {
+                    const emojis = ['💖', '✨', '🎉', '🌸', '👑', '⭐'];
+                    const leftPct = 5 + ((i * 19) % 90);
+                    const delayMs = (i % 6) * 90;
+                    return (
+                      <span
+                        key={i}
+                        style={{
+                          left: `${leftPct}%`,
+                          top: '-10%',
+                          animation: `kashishBdayConfettiFall 2.4s cubic-bezier(0.22, 1, 0.36, 1) ${delayMs}ms forwards`,
+                        }}
+                        className="absolute text-base sm:text-lg select-none"
+                      >
+                        {emojis[i % emojis.length]}
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="text-[11px] uppercase tracking-widest font-bold text-amber-400 flex items-center justify-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>
+                  {allCandlesBlown
+                    ? 'Birthday Wish Unlocked! 🎉'
+                    : 'Interactive Birthday Cake Ceremony'}
+                </span>
+                <Sparkles className="w-3.5 h-3.5" />
+              </div>
+
+              {/* 3 Interactive Candles + Cake Visual */}
+              <div className="pt-2 pb-1 flex flex-col items-center justify-center select-none">
+                <div className="flex items-end justify-center gap-5 sm:gap-7 -mb-1 z-10">
+                  {candlesLit.map((isLit, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() => isLit && handleBlowSingleCandle(idx)}
+                      title={isLit ? 'Tap to blow candle' : 'Candle blown!'}
+                      className="group flex flex-col items-center cursor-pointer touch-manipulation active:scale-90 transition-transform"
+                    >
+                      {/* Flame or Smoke Sparkle */}
+                      <div className="h-7 flex items-center justify-center">
+                        {isLit ? (
+                          <span
+                            style={{
+                              filter: 'drop-shadow(0 0 10px rgba(251, 191, 36, 0.95))',
+                            }}
+                            className="text-lg sm:text-xl animate-bounce inline-block"
+                          >
+                            🔥
+                          </span>
+                        ) : (
+                          <span className="text-sm text-amber-300 animate-ping inline-block">
+                            ✨
+                          </span>
+                        )}
+                      </div>
+                      {/* Candle Stick */}
+                      <div
+                        style={{
+                          background: isLit
+                            ? 'linear-gradient(180deg, #fff1f2 0%, #fb7185 100%)'
+                            : 'linear-gradient(180deg, #94a3b8 0%, #64748b 100%)',
+                        }}
+                        className="w-3 sm:w-3.5 h-9 sm:h-10 rounded-t-md border border-white/40 shadow-sm"
+                      />
+                    </button>
+                  ))}
+                </div>
+
+                {/* Two-Tier Romantic Cake Base */}
+                <div
+                  onClick={() => !allCandlesBlown && handleBlowAllCandles()}
+                  className="cursor-pointer active:scale-95 transition-transform flex flex-col items-center"
+                >
+                  <div
+                    style={{
+                      background: 'linear-gradient(90deg, #f43f5e, #ec4899, #f59e0b)',
+                    }}
+                    className="w-32 sm:w-40 h-7 rounded-t-2xl border-t-2 border-x-2 border-pink-200/60 shadow-md flex items-center justify-center text-[11px] font-bold text-white"
+                  >
+                    🍓 {name} 🍓
+                  </div>
+                  <div
+                    style={{
+                      background: 'linear-gradient(90deg, #be185d, #e11d48, #d97706)',
+                    }}
+                    className="w-40 sm:w-48 h-9 rounded-t-xl rounded-b-lg border-t-2 border-x-2 border-amber-200/50 shadow-lg flex items-center justify-center gap-1.5 text-xs font-bold text-amber-100"
+                  >
+                    <span>✨</span>
+                    <span>Happy Birthday</span>
+                    <span>✨</span>
+                  </div>
+                </div>
+              </div>
+
+              {!allCandlesBlown ? (
+                <div className="pt-1 flex flex-col items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleBlowAllCandles}
+                    style={{
+                      background: 'linear-gradient(135deg, #f43f5e 0%, #f59e0b 100%)',
+                      color: '#ffffff',
+                      boxShadow: '0 6px 20px rgba(244, 63, 94, 0.38)',
+                    }}
+                    className="min-h-[42px] px-5 py-2 rounded-full text-xs sm:text-sm font-bold cursor-pointer active:scale-95 transition-transform inline-flex items-center gap-2"
+                  >
+                    <span>🌬️ Blow Candles &amp; Make a Wish!</span>
+                  </button>
+                  <span
+                    style={{ color: 'var(--text-soft)' }}
+                    className="text-[11px] font-medium"
+                  >
+                    (Tap individual candles or the button above)
+                  </span>
+                </div>
+              ) : (
+                <div className="pt-1 space-y-2.5 animate-fade-in">
+                  <p className="text-xs sm:text-sm font-bold text-amber-300">
+                    ✨ Yay! Candles blown! May every dream in your heart come true, {name}! 💖
+                  </p>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleRelightCandles}
+                      style={{
+                        backgroundColor: 'var(--card)',
+                        borderColor: 'var(--card-border)',
+                        color: 'var(--text)',
+                      }}
+                      className="min-h-[36px] px-4 py-1.5 rounded-full border text-xs font-bold cursor-pointer active:scale-95 transition-transform"
+                    >
+                      🕯️ Re-light Candles
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(35);
+                        romanticAudio.playChime();
+                        triggerConfettiBlast();
+                      }}
+                      style={{
+                        backgroundColor: 'var(--accent)',
+                        color: 'var(--accent-text)',
+                      }}
+                      className="min-h-[36px] px-4 py-1.5 rounded-full text-xs font-bold cursor-pointer active:scale-95 transition-transform"
+                    >
+                      🎉 Replay Celebration Burst
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div
@@ -371,6 +604,35 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
     });
     return () => unsub();
   }, []);
+
+  // All-Day Birthday Celebration state (true on 17 Dec IST or when Admin enables Birthday Preview)
+  const [isBirthdayCelebrationActive, setIsBirthdayCelebrationActive] = useState<boolean>(false);
+  const [celebrationDateLabel, setCelebrationDateLabel] = useState<string>('17 December');
+  const [poppedBalloonIds, setPoppedBalloonIds] = useState<Record<number, number>>({});
+  const [activeBalloonCompliment, setActiveBalloonCompliment] = useState<string>('');
+
+  const handleCelebrationStateChange = React.useCallback((celebrating: boolean, label: string) => {
+    setIsBirthdayCelebrationActive(celebrating);
+    setCelebrationDateLabel(label);
+  }, []);
+
+  const handlePopBalloon = (idx: number, e: React.MouseEvent) => {
+    e.stopPropagation();
+    triggerHaptic(35);
+    romanticAudio.playChime();
+    const msg =
+      BIRTHDAY_BALLOON_COMPLIMENTS[idx % BIRTHDAY_BALLOON_COMPLIMENTS.length];
+    setActiveBalloonCompliment(msg);
+    setPoppedBalloonIds((prev) => ({ ...prev, [idx]: Date.now() }));
+    showNativeToast(msg);
+    setTimeout(() => {
+      setPoppedBalloonIds((prev) => {
+        const copy = { ...prev };
+        delete copy[idx];
+        return copy;
+      });
+    }, 3200);
+  };
 
   // Voice Recording State
   const [isStartingMic, setIsStartingMic] = useState(false);
@@ -673,12 +935,16 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
   };
 
   const cards = [
-    {
-      id: 'prepare-exam' as NavTab,
-      title: 'Prepare Your Exam',
-      subtitle: 'NTA NEET UG NCERT Class 11 & 12 practice tests (+4 / -1)',
-      icon: GraduationCap,
-    },
+    ...(site.features?.prepareExam !== false
+      ? [
+          {
+            id: 'prepare-exam' as NavTab,
+            title: 'Prepare Your Exam',
+            subtitle: 'NTA NEET UG NCERT Class 11 & 12 practice tests (+4 / -1)',
+            icon: GraduationCap,
+          },
+        ]
+      : []),
     ...(site.features?.gallery !== false && !site.hideDefaultGallery
       ? [
           {
@@ -748,12 +1014,20 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
         className="relative overflow-hidden rounded-3xl p-5 sm:p-10 border text-center"
       >
           <div className="relative z-10 space-y-4 max-w-2xl mx-auto">
-          {/* Dreamy Monochrome Romance with Hearts Visual */}
+          {/* Dreamy Monochrome Romance with Hearts Visual + Birthday Queen Crown Badge */}
           <div
             onClick={() => {
               triggerHaptic(25);
               setIsHeroPhotoOpen(true);
             }}
+            style={
+              isBirthdayCelebrationActive
+                ? {
+                    borderColor: 'rgba(251, 191, 36, 0.7)',
+                    boxShadow: '0 8px 30px rgba(244, 63, 94, 0.35)',
+                  }
+                : undefined
+            }
             className="relative w-full max-w-lg mx-auto rounded-2xl sm:rounded-3xl overflow-hidden shadow-lg border border-white/10 mb-3 select-none group cursor-pointer"
           >
             <img
@@ -763,6 +1037,21 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
               loading="eager"
               decoding="async"
             />
+            {isBirthdayCelebrationActive && (
+              <div
+                style={{
+                  background:
+                    'linear-gradient(135deg, rgba(20, 12, 30, 0.88) 0%, rgba(244, 63, 94, 0.88) 100%)',
+                  borderColor: 'rgba(251, 191, 36, 0.75)',
+                  boxShadow: '0 4px 18px rgba(245, 158, 11, 0.45)',
+                }}
+                className="absolute top-3 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full border text-[11px] sm:text-xs font-bold text-amber-200 flex items-center gap-1.5 whitespace-nowrap z-10 animate-bounce"
+              >
+                <span>👑</span>
+                <span>Birthday Queen &bull; {celebrationDateLabel}</span>
+                <span>✨</span>
+              </div>
+            )}
           </div>
 
           <div
@@ -902,6 +1191,24 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
             </div>
           </div>
 
+          {/* Subtle Signature Badge — Directly Below the 4 Home Buttons */}
+          <div className="pt-2.5 flex justify-center w-full">
+            <div
+              style={{
+                backgroundColor: 'var(--card-subtle)',
+                borderColor: 'var(--card-border)',
+                color: 'var(--text-soft)',
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-full border text-xs font-semibold tracking-wide shadow-xs"
+            >
+              <span>Crafted with</span>
+              <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500 animate-pulse drop-shadow-[0_0_6px_rgba(244,63,94,0.85)]" />
+              <span style={{ color: 'var(--text)' }} className="font-bold">
+                by Jay
+              </span>
+            </div>
+          </div>
+
           {/* Live Voice Recorder Control Card (Active Recording OR Preview before Sending) */}
           {(isRecording || recordedPreviewBlob) && (
             <div className="pt-2 max-w-sm mx-auto w-full animate-fade-in">
@@ -1018,6 +1325,7 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
           birthday={birthday}
           isAdminUser={isAdminUser}
           isActive={isActive}
+          onCelebrationStateChange={handleCelebrationStateChange}
         />
       )}
 
@@ -1030,6 +1338,25 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
         <>
       {/* Sections Grid */}
       <section className="space-y-4">
+        {/* Centered Signature Pill Above All Room Sections */}
+        <div className="flex justify-center w-full">
+          <div
+            style={{
+              backgroundColor: 'var(--card)',
+              borderColor: 'var(--card-border)',
+              color: 'var(--text-soft)',
+              boxShadow: '0 4px 14px var(--shadow-color)',
+            }}
+            className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-full border text-xs font-semibold tracking-wide"
+          >
+            <span>Crafted with</span>
+            <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500 animate-pulse drop-shadow-[0_0_6px_rgba(244,63,94,0.85)]" />
+            <span style={{ color: 'var(--text)' }} className="font-bold">
+              by Jay
+            </span>
+          </div>
+        </div>
+
         <div
           style={{
             backgroundColor: 'var(--card)',
@@ -1218,6 +1545,88 @@ export const HomeSection: React.FC<HomeSectionProps> = memo(({
           </div>,
           document.body
         )}
+
+      {/* All-Day Floating Heart Balloons & Golden Sparkles Overlay (Active on Birthday or Admin Preview) */}
+      {isBirthdayCelebrationActive &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="pointer-events-none fixed inset-0 z-[1150] overflow-hidden select-none">
+            {[
+              { emoji: '🎈', left: '7%', dur: '11s', delay: '0s' },
+              { emoji: '💖', left: '22%', dur: '13s', delay: '2.2s' },
+              { emoji: '✨', left: '42%', dur: '10s', delay: '1.1s' },
+              { emoji: '🎂', left: '63%', dur: '14s', delay: '3.4s' },
+              { emoji: '🌸', left: '79%', dur: '12s', delay: '0.7s' },
+              { emoji: '🎈', left: '91%', dur: '11.5s', delay: '2.8s' },
+            ].map((b, idx) => {
+              const isPopped = Boolean(poppedBalloonIds[idx]);
+              if (isPopped) return null;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={(e) => handlePopBalloon(idx, e)}
+                  title="Tap to pop birthday balloon!"
+                  style={{
+                    left: b.left,
+                    bottom: '-56px',
+                    animation: `kashishBdayBalloonFloat ${b.dur} linear ${b.delay} infinite`,
+                  }}
+                  className="pointer-events-auto absolute w-11 h-11 rounded-full flex items-center justify-center text-2xl cursor-pointer active:scale-150 transition-transform drop-shadow-[0_4px_10px_rgba(244,63,94,0.45)]"
+                >
+                  {b.emoji}
+                </button>
+              );
+            })}
+
+            {activeBalloonCompliment && (
+              <div
+                onClick={() => setActiveBalloonCompliment('')}
+                style={{
+                  background:
+                    'linear-gradient(135deg, rgba(20, 12, 30, 0.92) 0%, rgba(244, 63, 94, 0.90) 100%)',
+                  borderColor: 'rgba(251, 191, 36, 0.65)',
+                }}
+                className="pointer-events-auto fixed top-16 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full border text-xs font-bold text-amber-100 shadow-xl animate-bounce cursor-pointer"
+              >
+                {activeBalloonCompliment}
+              </div>
+            )}
+          </div>,
+          document.body
+        )}
+
+      <style>{`
+        @keyframes kashishBdayConfettiFall {
+          0% {
+            opacity: 1;
+            transform: translate3d(0, 0, 0) rotate(0deg) scale(0.8);
+          }
+          100% {
+            opacity: 0;
+            transform: translate3d(0, 230px, 0) rotate(340deg) scale(1.15);
+          }
+        }
+        @keyframes kashishBdayBalloonFloat {
+          0% {
+            transform: translate3d(0, 0, 0) rotate(-6deg);
+            opacity: 0;
+          }
+          10% {
+            opacity: 0.92;
+          }
+          50% {
+            transform: translate3d(14px, -52vh, 0) rotate(6deg);
+          }
+          90% {
+            opacity: 0.92;
+          }
+          100% {
+            transform: translate3d(-10px, -108vh, 0) rotate(-6deg);
+            opacity: 0;
+          }
+        }
+      `}</style>
     </div>
   );
 });

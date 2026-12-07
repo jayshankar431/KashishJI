@@ -2,8 +2,21 @@ package com.kashish.world
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -11,6 +24,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +33,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -107,10 +122,15 @@ fun NativeHomeScreen(
     }
     var justHugged by remember { mutableStateOf(false) }
     val hugScale = remember { Animatable(1f) }
+    var isBirthdayCelebrationActive by remember { mutableStateOf(false) }
+    var celebrationDateLabel by remember { mutableStateOf("17 December") }
+    var poppedBalloonMask by remember { mutableIntStateOf(0) }
+    var activeBalloonCompliment by remember { mutableStateOf("") }
 
     val heroImageUrl = site.lockPhotoUrl.ifBlank { HERO_BANNER_URL }
     val resolvedHeroImage = rememberResolvedImageModel(heroImageUrl) ?: heroImageUrl
 
+    Box(modifier = Modifier.fillMaxSize()) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
@@ -133,13 +153,17 @@ fun NativeHomeScreen(
                         .padding(horizontal = 18.dp, vertical = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Clickable Romantic Hero Banner Artwork
+                    // Clickable Romantic Hero Banner Artwork + Birthday Queen Crown Badge
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 9.5f)
                             .clip(RoundedCornerShape(22.dp))
-                            .border(1.dp, t.cardBorder, RoundedCornerShape(22.dp))
+                            .border(
+                                width = if (isBirthdayCelebrationActive) 1.5.dp else 1.dp,
+                                color = if (isBirthdayCelebrationActive) Color(0xCCFBBF24) else t.cardBorder,
+                                shape = RoundedCornerShape(22.dp)
+                            )
                             .clickable { showHeroLightbox = true }
                     ) {
                         AsyncImage(
@@ -161,6 +185,41 @@ fun NativeHomeScreen(
                                     )
                                 )
                         )
+                        if (isBirthdayCelebrationActive) {
+                            val crownTransition = rememberInfiniteTransition(label = "heroCrownBounce")
+                            val crownOffsetY by crownTransition.animateFloat(
+                                initialValue = -2f,
+                                targetValue = 3f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(700, easing = FastOutSlowInEasing),
+                                    repeatMode = RepeatMode.Reverse
+                                ),
+                                label = "crownBounceY"
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 10.dp)
+                                    .graphicsLayer { translationY = crownOffsetY }
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(Color(0xE6140C1E), Color(0xE6F43F5E))
+                                        )
+                                    )
+                                    .border(1.dp, Color(0xCCFBBF24), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "👑 Birthday Queen • $celebrationDateLabel ✨",
+                                    color = Color(0xFFFDE68A),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -389,6 +448,46 @@ fun NativeHomeScreen(
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Subtle Signature Badge — Home Hero
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(t.cardSubtle)
+                            .border(1.dp, t.cardBorder, RoundedCornerShape(999.dp))
+                            .padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = "Crafted with",
+                            color = t.textSoft,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(16.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x33F43F5E)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Favorite,
+                                contentDescription = "Love",
+                                tint = Color(0xFFF43F5E),
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
+                        Text(
+                            text = "by Jay",
+                            color = t.text,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -408,13 +507,17 @@ fun NativeHomeScreen(
             }
         }
 
-        // 2. Birthday Countdown Card (Exact IST replica + Celebration Mode + Admin preview)
+        // 2. Birthday Countdown Card (Exact IST replica + Interactive Cake Ceremony + Admin preview)
         if (site.features.countdown) {
             item(key = "birthday_countdown_card") {
                 NativeBirthdayCountdownCard(
                     name = site.name,
                     birthdayIso = site.birthday,
-                    isAdmin = isAdmin
+                    isAdmin = isAdmin,
+                    onCelebrationStateChange = { active, label ->
+                        isBirthdayCelebrationActive = active
+                        celebrationDateLabel = label
+                    }
                 )
             }
         }
@@ -440,6 +543,100 @@ fun NativeHomeScreen(
                 NativeDynamicSlotList(bottomSlots, onNavigateTab, onPlayMusicQuery)
             }
         }
+    }
+
+    // All-Day Floating Heart Balloons & Golden Sparkles Overlay (Active on Birthday or Admin Preview)
+    if (isBirthdayCelebrationActive) {
+        val balloonCompliments = remember {
+            listOf(
+                "Happy Birthday Cutie! 💖✨",
+                "You make the whole world brighter! 🎂🌸",
+                "May every secret wish in your heart come true! 🕯️💫",
+                "Today is all yours, Birthday Queen! 👑💖",
+                "Your smile is the sweetest gift in the universe! 🎈🥰",
+                "Wishing you endless love, laughter & magic! 🎉✨"
+            )
+        }
+        val floatTransition = rememberInfiniteTransition(label = "allDayBirthdayBalloons")
+        val floatPhase by floatTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(11_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "balloonFloatPhase"
+        )
+
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize()
+        ) {
+            val screenW = maxWidth
+            val screenH = maxHeight
+            val specs = remember {
+                listOf(
+                    Triple("🎈", 0.08f, 0.0f),
+                    Triple("💖", 0.23f, 0.25f),
+                    Triple("✨", 0.42f, 0.55f),
+                    Triple("🎂", 0.63f, 0.15f),
+                    Triple("🌸", 0.80f, 0.70f),
+                    Triple("🎈", 0.90f, 0.42f)
+                )
+            }
+            specs.forEachIndexed { idx, (emoji, xFrac, phaseOffset) ->
+                val isPopped = (poppedBalloonMask and (1 shl idx)) != 0
+                if (!isPopped) {
+                    val progress = (floatPhase + phaseOffset) % 1f
+                    val yPos = screenH * (1.05f - progress * 1.15f)
+                    val xPos = screenW * xFrac
+                    Box(
+                        modifier = Modifier
+                            .offset(x = xPos, y = yPos)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                val msg = balloonCompliments[idx % balloonCompliments.size]
+                                activeBalloonCompliment = msg
+                                poppedBalloonMask = poppedBalloonMask or (1 shl idx)
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                scope.launch {
+                                    delay(3200L)
+                                    poppedBalloonMask = poppedBalloonMask and (1 shl idx).inv()
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(text = emoji, fontSize = 22.sp)
+                    }
+                }
+            }
+
+            if (activeBalloonCompliment.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 14.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xEB140C1E), Color(0xEBF43F5E))
+                            )
+                        )
+                        .border(1.dp, Color(0xCCFBBF24), RoundedCornerShape(999.dp))
+                        .clickable { activeBalloonCompliment = "" }
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = activeBalloonCompliment,
+                        color = Color(0xFFFDE68A),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
     }
 
     if (showHeroLightbox) {
@@ -523,10 +720,17 @@ private fun HeroQuickActionButton(
 private fun NativeBirthdayCountdownCard(
     name: String,
     birthdayIso: String,
-    isAdmin: Boolean
+    isAdmin: Boolean,
+    onCelebrationStateChange: (Boolean, String) -> Unit = { _, _ -> }
 ) {
     val t = LocalKashishTheme.current
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var previewBirthday by remember { mutableStateOf(false) }
+    var candle1Lit by remember { mutableStateOf(true) }
+    var candle2Lit by remember { mutableStateOf(true) }
+    var candle3Lit by remember { mutableStateOf(true) }
+    var confettiBurstKey by remember { mutableLongStateOf(0L) }
 
     val parsedDate = remember(birthdayIso) { parseBirthdayMonthDay(birthdayIso) }
     val monthNames = remember {
@@ -551,6 +755,24 @@ private fun NativeBirthdayCountdownCard(
             nowCal.get(Calendar.DAY_OF_MONTH) == parsedDate.second)
 
     val celebrate = isTodayBirthday || previewBirthday
+    val allCandlesBlown = !candle1Lit && !candle2Lit && !candle3Lit
+
+    LaunchedEffect(celebrate, readableDate) {
+        onCelebrationStateChange(celebrate, readableDate)
+    }
+
+    fun blowAllCandles() {
+        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        candle1Lit = false
+        candle2Lit = false
+        candle3Lit = false
+        confettiBurstKey = System.currentTimeMillis()
+        Toast.makeText(
+            context,
+            "Wish Made! Happy Birthday, $name! 🎂💖✨",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
 
     KashishSurfaceCard(
         modifier = Modifier.fillMaxWidth(),
@@ -580,7 +802,7 @@ private fun NativeBirthdayCountdownCard(
                         modifier = Modifier.size(30.dp)
                     )
                 }
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = "Happy Birthday, $name! 🎉💖",
                     color = t.text,
@@ -589,11 +811,267 @@ private fun NativeBirthdayCountdownCard(
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Today is all about celebrating your beautiful heart, your radiant smile, and every magical memory we share. Wishing you endless joy, love, and dreams come true! ✨🎂",
-                    color = t.text.copy(alpha = 0.88f),
+                    text = "Make a birthday wish, blow the candles & pop the floating balloons! 🎈✨",
+                    color = t.textSoft,
+                    fontSize = 12.5.sp,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Interactive "Blow The Birthday Candles" Cake Ceremony Stage
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0x22F43F5E), Color(0x22F59E0B))
+                            )
+                        )
+                        .border(1.dp, Color(0x66F59E0B), RoundedCornerShape(22.dp))
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = if (allCandlesBlown) "✨ BIRTHDAY WISH UNLOCKED! 🎉" else "✨ INTERACTIVE BIRTHDAY CAKE CEREMONY ✨",
+                        color = Color(0xFFFBBF24),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.2.sp,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val flameTransition = rememberInfiniteTransition(label = "candleFlameBounce")
+                    val flameScale by flameTransition.animateFloat(
+                        initialValue = 0.90f,
+                        targetValue = 1.15f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(420, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "flameScale"
+                    )
+
+                    // 3 Interactive Candles Row
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        listOf(
+                            candle1Lit to {
+                                candle1Lit = false
+                                if (!candle2Lit && !candle3Lit) blowAllCandles()
+                            },
+                            candle2Lit to {
+                                candle2Lit = false
+                                if (!candle1Lit && !candle3Lit) blowAllCandles()
+                            },
+                            candle3Lit to {
+                                candle3Lit = false
+                                if (!candle1Lit && !candle2Lit) blowAllCandles()
+                            }
+                        ).forEach { (isLit, onBlow) ->
+                            Column(
+                                modifier = Modifier
+                                    .clickable(enabled = isLit) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onBlow()
+                                    },
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier.height(26.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isLit) {
+                                        Text(
+                                            text = "🔥",
+                                            fontSize = 18.sp,
+                                            modifier = Modifier.graphicsLayer {
+                                                scaleX = flameScale
+                                                scaleY = flameScale
+                                            }
+                                        )
+                                    } else {
+                                        Text(
+                                            text = "✨",
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .width(13.dp)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
+                                        .background(
+                                            if (isLit) {
+                                                Brush.verticalGradient(
+                                                    listOf(Color(0xFFFFF1F2), Color(0xFFFB7185))
+                                                )
+                                            } else {
+                                                Brush.verticalGradient(
+                                                    listOf(Color(0xFF94A3B8), Color(0xFF64748B))
+                                                )
+                                            }
+                                        )
+                                        .border(
+                                            1.dp,
+                                            Color.White.copy(alpha = 0.45f),
+                                            RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp)
+                                        )
+                                )
+                            }
+                        }
+                    }
+
+                    // Two-Tier Romantic Cake Base
+                    Column(
+                        modifier = Modifier
+                            .clickable(enabled = !allCandlesBlown) { blowAllCandles() },
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(142.dp)
+                                .height(28.dp)
+                                .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFFF43F5E), Color(0xFFEC4899), Color(0xFFF59E0B))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "🍓 $name 🍓",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(178.dp)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFFBE185D), Color(0xFFE11D48), Color(0xFFD97706))
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "✨ Happy Birthday ✨",
+                                color = Color(0xFFFEF3C7),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    if (!allCandlesBlown) {
+                        Box(
+                            modifier = Modifier
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        listOf(Color(0xFFF43F5E), Color(0xFFF59E0B))
+                                    )
+                                )
+                                .kashishTouchClickable(pressedScale = 0.94f) {
+                                    blowAllCandles()
+                                }
+                                .padding(horizontal = 20.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "🌬️ Blow Candles & Make a Wish!",
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "✨ Yay! Candles blown! May every dream in your heart come true, $name! 💖",
+                            color = Color(0xFFFDE68A),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(t.card)
+                                    .border(1.dp, t.cardBorder, RoundedCornerShape(999.dp))
+                                    .kashishTouchClickable(pressedScale = 0.94f) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        candle1Lit = true
+                                        candle2Lit = true
+                                        candle3Lit = true
+                                    }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "🕯️ Re-light Candles",
+                                    color = t.text,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(t.accent)
+                                    .kashishTouchClickable(pressedScale = 0.94f) {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        confettiBurstKey = System.currentTimeMillis()
+                                        Toast.makeText(
+                                            context,
+                                            "Happy Birthday, $name! 🎉💖✨",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "🎉 Replay Burst",
+                                    color = t.accentText,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Text(
+                    text = "\"Out of all the days in the year, $readableDate will always be my favourite — because it's the day the world became softer, warmer, and brighter with you in it. May every quiet wish in your heart come true, may your smile never fade, and may this new year of your life wrap you in endless happiness, peace, and love.\" ✨🎂",
+                    color = t.text.copy(alpha = 0.90f),
                     fontSize = 13.5.sp,
+                    fontStyle = FontStyle.Italic,
+                    fontFamily = FontFamily.Serif,
                     lineHeight = 20.sp,
                     textAlign = TextAlign.Center
                 )
@@ -657,24 +1135,36 @@ private fun NativeBirthdayCountdownCard(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(t.cardSubtle)
-                        .border(1.dp, t.cardBorder, RoundedCornerShape(999.dp))
-                        .clickable { previewBirthday = !previewBirthday }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .background(
+                            if (previewBirthday) t.cardSubtle else Color(0x28F59E0B)
+                        )
+                        .border(
+                            1.dp,
+                            if (previewBirthday) t.cardBorder else Color(0x88F59E0B),
+                            RoundedCornerShape(999.dp)
+                        )
+                        .kashishTouchClickable(pressedScale = 0.95f) {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            candle1Lit = true
+                            candle2Lit = true
+                            candle3Lit = true
+                            previewBirthday = !previewBirthday
+                        }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = null,
-                        tint = t.accent,
+                        tint = if (previewBirthday) t.accent else Color(0xFFFBBF24),
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
-                        text = if (previewBirthday) "Exit Birthday Preview" else "Admin: Preview Birthday Mode",
-                        color = t.textSoft,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = if (previewBirthday) "⏳ Exit Birthday Preview" else "🎂 Preview Full Birthday Mode",
+                        color = if (previewBirthday) t.textSoft else Color(0xFFFDE68A),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }

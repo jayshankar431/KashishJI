@@ -9,18 +9,40 @@ import { detectAndApplyPerfTier } from './utils/perfTier';
 // Detect hardware/motion performance tier once at startup (`data-perf="low"|"high"`)
 detectAndApplyPerfTier();
 
-// Register service worker on Web/PWA browsers ONLY.
-// Inside the Android APK WebView, LocalBundleAssetInterceptor serves bundled `assets/www/` directly
-// so skipping SW registration ensures APK updates never serve stale cached JS/AdminPanel chunks.
+// Register service worker on top-level standalone production Web/PWA browsers ONLY.
+// Never register a Service Worker inside the Android APK WebView or AI Studio preview (.run.app / iframe),
+// where a cached production index.html would conflict with live dev/preview updates.
 const isInsideAndroidWebView =
   typeof window !== 'undefined' &&
   ((window as any).isNativeApp === true || !!(window as any).AndroidApp);
 
-if (isInsideAndroidWebView || import.meta.env.DEV) {
+const isPreviewOrDevHost = (() => {
+  if (typeof window === 'undefined') return true;
+  try {
+    if (window.self !== window.top) return true;
+  } catch {
+    return true;
+  }
+  const host = (window.location.hostname || '').toLowerCase();
+  return (
+    import.meta.env.DEV ||
+    host.endsWith('.run.app') ||
+    host === 'localhost' ||
+    host === '127.0.0.1'
+  );
+})();
+
+if (isInsideAndroidWebView || isPreviewOrDevHost) {
   if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
     navigator.serviceWorker
       .getRegistrations()
       .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+  }
+  if (typeof window !== 'undefined' && 'caches' in window) {
+    window.caches
+      .keys()
+      .then((keys) => Promise.all(keys.map((k) => window.caches.delete(k))))
       .catch(() => {});
   }
 } else {
@@ -113,10 +135,31 @@ class AppErrorBoundary extends React.Component<
   }
 }
 
-createRoot(document.getElementById('root')!).render(
-  <AppErrorBoundary>
-    <SiteContentProvider>
-      <App />
-    </SiteContentProvider>
-  </AppErrorBoundary>
-);
+if (typeof window !== 'undefined') {
+  (window as any).__KASHISH_APP_MOUNTED__ = true;
+}
+
+const rootElement = document.getElementById('root') as (HTMLElement & {
+  __kashishReactRoot?: ReturnType<typeof createRoot>;
+}) | null;
+
+if (rootElement) {
+  const globalWin = window as unknown as {
+    __KASHISH_REACT_ROOT__?: ReturnType<typeof createRoot>;
+  };
+  const reactRoot =
+    rootElement.__kashishReactRoot ||
+    globalWin.__KASHISH_REACT_ROOT__ ||
+    createRoot(rootElement);
+
+  rootElement.__kashishReactRoot = reactRoot;
+  globalWin.__KASHISH_REACT_ROOT__ = reactRoot;
+
+  reactRoot.render(
+    <AppErrorBoundary>
+      <SiteContentProvider>
+        <App />
+      </SiteContentProvider>
+    </AppErrorBoundary>
+  );
+}

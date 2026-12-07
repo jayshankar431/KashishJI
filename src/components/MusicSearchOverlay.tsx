@@ -635,45 +635,27 @@ export const MusicSearchOverlay: React.FC<MusicSearchOverlayProps> = ({
     window.setTimeout(syncVisualViewport, 120);
   };
 
-  const searchDarkVars = {
-    '--ytm-bg': '#08070d',
-    '--ytm-surface': 'rgba(20, 17, 30, 0.96)',
-    '--ytm-surface-elevated': '#191526',
-    '--ytm-border': 'rgba(255, 255, 255, 0.12)',
-    '--ytm-text': '#f8fafc',
-    '--ytm-text-muted': 'rgba(226, 232, 240, 0.74)',
-    '--ytm-accent': '#ff3b6b',
-    '--ytm-accent-soft': 'rgba(255, 59, 107, 0.22)',
-    '--ytm-accent-text': '#ffffff',
-    '--ytm-chip-bg': 'rgba(255, 255, 255, 0.1)',
-    '--ytm-chip-text': '#f1f5f9',
-    '--ytm-chip-active-bg': '#ffffff',
-    '--ytm-chip-active-text': '#09080f',
-    '--ytm-input-bg': '#1a1626',
-  } as React.CSSProperties;
-
   const overlayContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="Music Search"
       style={{
-        ...searchDarkVars,
-        backgroundColor: '#08070d',
-        backgroundImage: `radial-gradient(125% 65% at 50% -10%, rgba(${coverAmbientRgb}, 0.42) 0%, rgba(11, 9, 18, 0.97) 68%, #08070d 100%)`,
-        color: '#f8fafc',
+        backgroundColor: 'var(--ytm-bg)',
+        backgroundImage: `radial-gradient(125% 65% at 50% -10%, rgba(${coverAmbientRgb}, 0.24) 0%, transparent 70%)`,
+        color: 'var(--ytm-text)',
         top: `${viewportBox.top}px`,
         height: `${viewportBox.height}px`,
         paddingTop: viewportBox.top > 0 ? '0px' : 'env(safe-area-inset-top, 0px)',
         paddingBottom: showKeyboardBar ? '0px' : 'env(safe-area-inset-bottom, 0px)',
       }}
-      className="ytm-opaque-dark fixed left-0 right-0 z-[200] w-full flex flex-col overflow-hidden transition-[height,top] duration-150 ease-out"
+      className="fixed left-0 right-0 z-[200] w-full flex flex-col overflow-hidden transition-[height,top] duration-150 ease-out backdrop-blur-xl"
     >
       {/* Top Pinned Search Bar */}
       <div
         ref={headerRef}
         style={{
-          backgroundColor: '#0d0b16',
+          backgroundColor: 'var(--ytm-sheet-bg)',
           borderColor: 'var(--ytm-border)',
         }}
         className="shrink-0 border-b px-2.5 sm:px-4 py-2.5 z-10"

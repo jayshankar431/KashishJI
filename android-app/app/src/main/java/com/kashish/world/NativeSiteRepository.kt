@@ -46,6 +46,7 @@ data class NativeCustomTab(
 
 @Immutable
 data class NativeAppFeatures(
+    val prepareExam: Boolean = true,
     val games: Boolean = true,
     val gallery: Boolean = true,
     val secretLetter: Boolean = true,
@@ -522,6 +523,7 @@ object NativeSiteRepository {
         val featuresObj = obj.optJSONObject("features")
         val hideDefGallery = obj.optBoolean("hideDefaultGallery", false)
         val features = NativeAppFeatures(
+            prepareExam = featuresObj?.optBoolean("prepareExam", true) ?: true,
             games = featuresObj?.optBoolean("games", true) ?: true,
             gallery = (featuresObj?.optBoolean("gallery", true) ?: true) && !hideDefGallery,
             secretLetter = featuresObj?.optBoolean("secretLetter", true) ?: true,

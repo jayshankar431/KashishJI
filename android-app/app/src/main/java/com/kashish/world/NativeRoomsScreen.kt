@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -71,6 +72,7 @@ fun NativeRoomsScreen(
     val rooms = remember(
         site.name,
         site.hideDefaultGallery,
+        site.features.prepareExam,
         site.features.gallery,
         site.features.games,
         site.features.secretLetter,
@@ -79,15 +81,17 @@ fun NativeRoomsScreen(
         site.customTabs
     ) {
         buildList {
-            add(
-                RoomCardEntry(
-                    id = "prepare-exam",
-                    title = "Prepare Your Exam",
-                    subtitle = "NTA NEET UG NCERT Class 11 & 12 practice tests (+4 / -1)",
-                    icon = Icons.Rounded.School,
-                    gradient = listOf(Color(0xFF6366F1), Color(0xFFEC4899))
+            if (site.features.prepareExam) {
+                add(
+                    RoomCardEntry(
+                        id = "prepare-exam",
+                        title = "Prepare Your Exam",
+                        subtitle = "NTA NEET UG NCERT Class 11 & 12 practice tests (+4 / -1)",
+                        icon = Icons.Rounded.School,
+                        gradient = listOf(Color(0xFF6366F1), Color(0xFFEC4899))
+                    )
                 )
-            )
+            }
             if (site.features.gallery && !site.hideDefaultGallery) {
                 add(
                     RoomCardEntry(
@@ -178,6 +182,50 @@ fun NativeRoomsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item(key = "rooms_top_signature_pill") {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(t.card)
+                        .border(1.dp, t.cardBorder, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Crafted with",
+                        color = t.textSoft,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(17.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x33F43F5E)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = "Love",
+                            tint = Color(0xFFF43F5E),
+                            modifier = Modifier.size(11.5.dp)
+                        )
+                    }
+                    Text(
+                        text = "by Jay",
+                        color = t.text,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
         item(key = "rooms_header") {
             KashishSurfaceCard(
                 modifier = Modifier.fillMaxWidth(),

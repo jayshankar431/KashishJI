@@ -625,6 +625,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const [newCompliment, setNewCompliment] = useState<string>('');
 
   // Section 10: App Control State
+  const [featPrepareExam, setFeatPrepareExam] = useState<boolean>(
+    site.features?.prepareExam !== false
+  );
   const [featGames, setFeatGames] = useState<boolean>(site.features?.games !== false);
   const [featGallery, setFeatGallery] = useState<boolean>(
     site.features?.gallery !== false && !site.hideDefaultGallery
@@ -740,6 +743,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
     setEditSecretLetter(site.personalMessage || '');
     if (site.nameMeanings?.length) setEditNameMeanings(site.nameMeanings);
     if (site.compliments?.length) setEditCompliments(site.compliments);
+    setFeatPrepareExam(site.features?.prepareExam !== false);
     setFeatGames(site.features?.games !== false);
     setFeatGallery(site.features?.gallery !== false && !site.hideDefaultGallery);
     setFeatSecretLetter(site.features?.secretLetter !== false);
@@ -2023,6 +2027,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
   const handleSaveAppControl = async () => {
     const payload = {
       features: {
+        prepareExam: featPrepareExam,
         games: featGames,
         gallery: featGallery,
         secretLetter: featSecretLetter,
@@ -6256,6 +6261,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({ isOpen, onClose }) => {
                 <div className="font-bold text-[12px]">Toggle App Sections & Features On / Off Remotely</div>
                 <div className="admin-feature-grid">
                   {[
+                    { label: 'Prepare Your Exam (NEET)', val: featPrepareExam, set: setFeatPrepareExam },
                     { label: 'Games Section', val: featGames, set: setFeatGames },
                     { label: 'Gallery / Memories Room', val: featGallery, set: setFeatGallery },
                     { label: 'Secret Letter Room', val: featSecretLetter, set: setFeatSecretLetter },

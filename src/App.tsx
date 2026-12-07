@@ -1948,11 +1948,26 @@ export default function App() {
                 }
               >
               <Suspense fallback={<SectionSuspenseFallback />}>
-              {activeTab === 'prepare-exam' && (
-                <PrepareExamSection
-                  onBack={() => handleTabSelect('rooms', true, 'back')}
-                />
-              )}
+              {activeTab === 'prepare-exam' &&
+                (site.features?.prepareExam !== false ? (
+                  <PrepareExamSection
+                    onBack={() => handleTabSelect('rooms', true, 'back')}
+                  />
+                ) : (
+                  <div className="max-w-md mx-auto my-12 p-6 rounded-3xl border text-center space-y-3" style={{ backgroundColor: 'var(--card)', borderColor: 'var(--card-border)' }}>
+                    <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                      Prepare Your Exam section is currently paused.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleTabSelect('rooms')}
+                      className="px-4 py-2 rounded-full text-xs font-bold text-white cursor-pointer"
+                      style={{ backgroundColor: 'var(--accent)' }}
+                    >
+                      Back to Rooms
+                    </button>
+                  </div>
+                ))}
 
               {activeTab === 'gallery' && (
                 <GallerySection

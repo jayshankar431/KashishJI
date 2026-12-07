@@ -38,6 +38,7 @@ export interface PopupTemplate {
 }
 
 export interface AppFeaturesConfig {
+  prepareExam: boolean;
   games: boolean;
   gallery: boolean;
   secretLetter: boolean;
@@ -207,6 +208,7 @@ export const SITE_DEFAULTS: SiteContent = {
   cloudinaryContactsFolder: 'kashish-contacts',
   cloudinaryFolders: ['kashish-memories', 'kashish-contacts'],
   features: {
+    prepareExam: true,
     games: true,
     gallery: true,
     secretLetter: true,

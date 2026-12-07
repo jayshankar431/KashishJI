@@ -311,8 +311,9 @@ const RunawayButtonGame: React.FC<{
                 height: isFinalState ? 'calc(100% - 32px)' : 'auto',
                 maxWidth: isFinalState ? '100%' : '180px',
                 zIndex: 10,
+                transition: 'transform 0.48s cubic-bezier(0.34, 1.56, 0.64, 1), width 0.48s cubic-bezier(0.34, 1.56, 0.64, 1), height 0.48s cubic-bezier(0.34, 1.56, 0.64, 1)',
               }}
-              className={`px-8 py-3 rounded-3xl font-bold text-base sm:text-lg transition-all duration-500 cursor-pointer shadow-lg active:scale-95 touch-manipulation flex items-center justify-center ${isFinalState ? 'animate-pulse shadow-rose-500/50' : 'hover:scale-105'}`}
+              className={`px-8 py-3 rounded-3xl font-bold text-base sm:text-lg cursor-pointer shadow-lg active:scale-95 touch-manipulation flex items-center justify-center ${isFinalState ? 'animate-pulse shadow-rose-500/50' : 'hover:scale-105'}`}
             >
               YES, I WILL! 🥰💍
               {popHearts.map(h => (
@@ -1081,12 +1082,14 @@ const ScratchCardGame: React.FC<{ name: string; isDarkMode: boolean }> = ({ name
     if (!ctx) return;
 
     const rect = canvas.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
+    const scaleX = canvas.width / Math.max(1, rect.width);
+    const scaleY = canvas.height / Math.max(1, rect.height);
+    const x = (clientX - rect.left) * scaleX;
+    const y = (clientY - rect.top) * scaleY;
 
     ctx.globalCompositeOperation = 'destination-out';
     ctx.beginPath();
-    ctx.arc(x, y, 22, 0, Math.PI * 2);
+    ctx.arc(x, y, 24, 0, Math.PI * 2);
     ctx.fill();
 
     setScratchedPercent((p) => Math.min(p + 3, 100));

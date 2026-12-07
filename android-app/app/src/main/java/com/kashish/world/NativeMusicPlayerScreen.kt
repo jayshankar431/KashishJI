@@ -1021,7 +1021,7 @@ fun NativeMusicPlayerScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(t.ytmBg),
+            .background(Color.Transparent),
         contentPadding = PaddingValues(
             start = 14.dp,
             end = 14.dp,
@@ -1139,6 +1139,51 @@ fun NativeMusicPlayerScreen(
                         contentDescription = "Library",
                         tint = t.ytmText,
                         modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // 1B. Subtle Signature Badge — Music Player Header
+        item(key = "melodies_signature_badge") {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(t.ytmSurface)
+                        .border(1.dp, t.ytmBorder, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text(
+                        text = "Crafted with",
+                        color = t.ytmTextMuted,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(15.dp)
+                            .clip(CircleShape)
+                            .background(Color(0x33F43F5E)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = "Love",
+                            tint = Color(0xFFF43F5E),
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                    Text(
+                        text = "by Jay",
+                        color = t.ytmText,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -2958,14 +3003,14 @@ fun NativeUnifiedMusicPlayerSheet(
             // Single unified morphing container surface (themed dynamically with LocalKashishTheme):
             // Computes size & position in Layout phase and clip/gradient/border in Draw phase (ZERO recomposition per frame)
             val fullSheetTopColor = if (t.isDark) {
-                lerp(t.ytmSheetBg, ambientTop, 0.78f)
+                lerp(t.ytmSheetBg, ambientTop, 0.34f)
             } else {
-                lerp(t.ytmSheetBg, ambientTop, 0.16f)
+                lerp(t.ytmSheetBg, ambientTop, 0.14f)
             }
             val fullSheetMidColor = if (t.isDark) {
-                lerp(t.ytmBg, ambientMid, 0.65f)
+                lerp(t.ytmBg, ambientMid, 0.22f)
             } else {
-                lerp(t.ytmBg, ambientMid, 0.10f)
+                lerp(t.ytmBg, ambientMid, 0.08f)
             }
             val fullSheetBottomColor = t.ytmBg
 
@@ -3082,12 +3127,13 @@ fun NativeUnifiedMusicPlayerSheet(
                                         .clip(RoundedCornerShape(999.dp))
                                         .background(t.ytmTextMuted.copy(alpha = 0.45f))
                                 )
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                Box(
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    IconButton(onClick = { collapseToMiniPlayer() }) {
+                                    IconButton(
+                                        onClick = { collapseToMiniPlayer() },
+                                        modifier = Modifier.align(Alignment.CenterStart)
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Rounded.KeyboardArrowDown,
                                             contentDescription = "Minimize",
@@ -3095,14 +3141,51 @@ fun NativeUnifiedMusicPlayerSheet(
                                             modifier = Modifier.size(30.dp)
                                         )
                                     }
-                                    Text(
-                                        text = "NOW PLAYING",
-                                        color = t.ytmTextMuted,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        letterSpacing = 2.4.sp
-                                    )
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Column(
+                                        modifier = Modifier.align(Alignment.Center),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "NOW PLAYING",
+                                            color = t.ytmTextMuted,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = 2.2.sp
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(999.dp))
+                                                .background(t.ytmSurface.copy(alpha = 0.72f))
+                                                .border(1.dp, t.ytmBorder, RoundedCornerShape(999.dp))
+                                                .padding(horizontal = 10.dp, vertical = 2.5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = "Crafted with",
+                                                color = t.ytmTextMuted,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Icon(
+                                                imageVector = Icons.Rounded.Favorite,
+                                                contentDescription = "Love",
+                                                tint = Color(0xFFF43F5E),
+                                                modifier = Modifier.size(10.dp)
+                                            )
+                                            Text(
+                                                text = "by Jay",
+                                                color = t.ytmText,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.align(Alignment.CenterEnd),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         IconButton(onClick = { showSleepTimerSheet = true }) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Timer,
@@ -3159,8 +3242,9 @@ fun NativeUnifiedMusicPlayerSheet(
                 val artworkDragX = remember { Animatable(0f) }
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 18.dp)
+                        .weight(1f, fill = false)
+                        .align(Alignment.CenterHorizontally)
+                        .padding(horizontal = 14.dp)
                         .aspectRatio(1f)
                         .graphicsLayer {
                             translationX = artworkDragX.value
@@ -3279,7 +3363,7 @@ fun NativeUnifiedMusicPlayerSheet(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(t.ytmSheetBg.copy(alpha = 0.92f))
+                                .background(t.ytmSheetBg.copy(alpha = 0.94f))
                                 .padding(18.dp)
                         ) {
                             when {
@@ -3327,8 +3411,184 @@ fun NativeUnifiedMusicPlayerSheet(
                     }
                 }
 
-                // Push track info, scrubber & playback controls slightly lower into the comfortable thumb zone
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // 4 CENTERED LABELED ACTION BUTTONS BETWEEN THUMBNAIL AND SONG TITLE:
+                // 1. Lyrics | 2. Save to Library | 3. Equalizer | 4. Sleep
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // 1. Lyrics Button
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .kashishTouchClickable(pressedScale = 0.92f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showArtworkLyrics = !showArtworkLyrics
+                            }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (showArtworkLyrics) t.ytmAccentSoft else t.ytmSurface)
+                            .border(
+                                1.dp,
+                                if (showArtworkLyrics) t.ytmAccent else t.ytmBorder,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = "Lyrics",
+                            tint = t.ytmAccent,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = "Lyrics",
+                            color = if (showArtworkLyrics) t.ytmAccent else t.ytmText,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // 2. Save to Library Button
+                    Column(
+                        modifier = Modifier
+                            .weight(1.18f)
+                            .kashishTouchClickable(pressedScale = 0.92f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                if (playback.videoId.isNotEmpty()) {
+                                    val wasFav = isFav
+                                    NativeMusicSession.toggleFavorite(
+                                        context,
+                                        NativeSongItem(
+                                            playback.videoId,
+                                            playback.title,
+                                            playback.artist,
+                                            playback.thumbnail
+                                        )
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        if (!wasFav) "Saved to Library (Liked Songs) 💖" else "Removed from Liked Songs",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    showLibraryInPlayer = true
+                                }
+                            }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isFav) t.ytmAccentSoft else t.ytmSurface)
+                            .border(
+                                1.dp,
+                                if (isFav) t.ytmAccent else t.ytmBorder,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.LibraryMusic,
+                            contentDescription = "Save to Library",
+                            tint = t.ytmAccent,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = if (isFav) "In Library" else "Save to Library",
+                            color = if (isFav) t.ytmAccent else t.ytmText,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // 3. Equalizer Button
+                    val eqActive = eqState.preset != "Flat" || eqState.bassDb != 0 || eqState.midDb != 0 || eqState.trebleDb != 0
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .kashishTouchClickable(pressedScale = 0.92f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenEqualizer()
+                            }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (eqActive) t.ytmAccentSoft else t.ytmSurface)
+                            .border(
+                                1.dp,
+                                if (eqActive) t.ytmAccent else t.ytmBorder,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Equalizer,
+                            contentDescription = "Equalizer",
+                            tint = t.ytmAccent,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = "Equalizer",
+                            color = if (eqActive) t.ytmAccent else t.ytmText,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    // 4. Sleep Timer Button
+                    val sleepActive = sleepSecLeft > 0 || sleepAtEnd
+                    val sleepShortLabel = when {
+                        sleepSecLeft > 0 -> "Sleep (${(sleepSecLeft + 59) / 60}m)"
+                        sleepAtEnd -> "Sleep (End)"
+                        else -> "Sleep"
+                    }
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .kashishTouchClickable(pressedScale = 0.92f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showSleepTimerSheet = true
+                            }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (sleepActive) t.ytmAccentSoft else t.ytmSurface)
+                            .border(
+                                1.dp,
+                                if (sleepActive) t.ytmAccent else t.ytmBorder,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Timer,
+                            contentDescription = "Sleep",
+                            tint = t.ytmAccent,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = sleepShortLabel,
+                            color = if (sleepActive) t.ytmAccent else t.ytmText,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Track Title, Clickable Separate Artists & Favorite Heart
                 Row(
@@ -3339,7 +3599,7 @@ fun NativeUnifiedMusicPlayerSheet(
                         Text(
                             text = playback.title.ifBlank { "Melodies for Kashish" },
                             color = t.ytmText,
-                            fontSize = 21.sp,
+                            fontSize = 20.sp,
                             fontFamily = FontFamily.Serif,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -3349,36 +3609,38 @@ fun NativeUnifiedMusicPlayerSheet(
                         val rawArtists = playback.artist.ifBlank { "Music Artist" }
                         val splitArtists = remember(rawArtists) {
                             rawArtists
-                                .split(Regex("\\s*(?:,|&|•|\\||\\bfeat\\.?\\b|\\bft\\.?\\b|\\band\\b|\\bx\\b)\\s*", RegexOption.IGNORE_CASE))
+                                .split(Regex("\\s*(?:,|&|•|\\||/|\\bfeat\\.?\\b|\\bft\\.?\\b|\\band\\b|\\bx\\b)\\s*", RegexOption.IGNORE_CASE))
                                 .map { it.trim() }
                                 .filter { it.isNotEmpty() }
                                 .distinct()
                                 .ifEmpty { listOf(rawArtists) }
                         }
                         LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             itemsIndexed(splitArtists) { idx, artistName ->
                                 Text(
                                     text = artistName,
                                     color = t.ytmTextMuted,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable {
+                                        .kashishTouchClickable(pressedScale = 0.94f) {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             selectedArtistForProfile = artistName
                                         }
-                                        .padding(horizontal = 2.dp, vertical = 1.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(t.ytmSurface.copy(alpha = 0.65f))
+                                        .border(0.5.dp, t.ytmBorder, RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 7.dp, vertical = 2.5.dp)
                                 )
                                 if (idx < splitArtists.lastIndex) {
                                     Text(
-                                        text = ", ",
-                                        color = t.ytmTextMuted.copy(alpha = 0.7f),
-                                        fontSize = 14.sp
+                                        text = "•",
+                                        color = t.ytmTextMuted.copy(alpha = 0.65f),
+                                        fontSize = 12.sp
                                     )
                                 }
                             }
@@ -4895,10 +5157,10 @@ private fun NativeArtistProfileSheet(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        KashishThemedBackground {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(t.ytmBg)
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
@@ -4986,6 +5248,7 @@ private fun NativeArtistProfileSheet(
                     }
                 }
             }
+        }
         }
     }
 }

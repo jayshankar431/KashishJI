@@ -1,21 +1,156 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 import {createYTMusicSearchMiddleware} from './src/services/ytmusicServer.ts';
 
+function stripGiantViteDepsSourcemaps() {
+  try {
+    const depsDir = path.resolve('./node_modules/.vite/deps');
+    if (!fs.existsSync(depsDir)) return;
+    const minimalMap = JSON.stringify({
+      version: 3,
+      sources: [],
+      names: [],
+      mappings: '',
+    });
+    for (const file of fs.readdirSync(depsDir)) {
+      if (file.endsWith('.js.map')) {
+        const fullPath = path.join(depsDir, file);
+        const stat = fs.statSync(fullPath);
+        if (stat.size > 128) {
+          fs.writeFileSync(fullPath, minimalMap, 'utf8');
+        }
+      }
+    }
+  } catch {
+    // Ignore filesystem errors
+  }
+}
+
+const SELF_DESTRUCT_SW_SCRIPT = `
+self.addEventListener('install', function () {
+  self.skipWaiting();
+});
+self.addEventListener('activate', function (event) {
+  event.waitUntil(
+    (async function () {
+      try {
+        var keys = await caches.keys();
+        await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+      } catch (e) {}
+      try {
+        await self.registration.unregister();
+      } catch (e) {}
+      try {
+        var clientsList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (var i = 0; i < clientsList.length; i++) {
+          var c = clientsList[i];
+          if (c && typeof c.navigate === 'function') {
+            await c.navigate(c.url);
+          }
+        }
+      } catch (e) {}
+    })()
+  );
+});
+`;
+
+const STALE_ASSET_DEV_BRIDGE_SCRIPT = `
+(async function () {
+  try {
+    if ('serviceWorker' in navigator) {
+      var regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(function (r) { return r.unregister(); }));
+    }
+    if ('caches' in window) {
+      var keys = await caches.keys();
+      await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+    }
+  } catch (e) {}
+  try {
+    if (!document.querySelector('link[href*="/src/index.css"]')) {
+      var link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = '/src/index.css';
+      document.head.appendChild(link);
+    }
+  } catch (e) {}
+})();
+import('/src/main.tsx');
+`;
+
 export default defineConfig(() => {
+  stripGiantViteDepsSourcemaps();
   const ytMusicMiddleware = createYTMusicSearchMiddleware();
+
+  const previewRecoveryMiddleware = (req: any, res: any, next: any) => {
+    const rawUrl = String(req.url || '');
+    const cleanPath = rawUrl.split('?')[0];
+
+    // 1. Always serve a self-unregistering, cache-purging Service Worker for /sw.js or /workbox-*.js
+    // so browsers with a stale cached PWA Service Worker immediately self-heal and reload.
+    if (
+      cleanPath === '/sw.js' ||
+      cleanPath === '/registerSW.js' ||
+      /^\/workbox-[a-f0-9]+\.js$/i.test(cleanPath)
+    ) {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+      res.end(SELF_DESTRUCT_SW_SCRIPT);
+      return;
+    }
+
+    // 2. If a browser holding a stale cached production index.html requests /assets/index-*.js or /assets/*.css
+    // from the Vite dev server, bridge it directly to /src/main.tsx and /src/index.css instead of returning text/html.
+    if (/^\/assets\/index-[A-Za-z0-9_-]+\.js$/i.test(cleanPath)) {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0');
+      res.end(STALE_ASSET_DEV_BRIDGE_SCRIPT);
+      return;
+    }
+
+    if (/^\/assets\/index-[A-Za-z0-9_-]+\.css$/i.test(cleanPath)) {
+      res.statusCode = 302;
+      res.setHeader('Location', '/src/index.css');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end();
+      return;
+    }
+
+    if (/^\/assets\/(rolldown-runtime|vendor-|workbox-window)[A-Za-z0-9_.-]+\.js$/i.test(cleanPath)) {
+      res.statusCode = 200;
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.end('export default {};');
+      return;
+    }
+
+    if (cleanPath.startsWith('/node_modules/.vite/deps/')) {
+      stripGiantViteDepsSourcemaps();
+    }
+
+    next();
+  };
 
   return {
     plugins: [
       {
-        name: 'kashish-ytmusic-catalog-api',
+        name: 'kashish-preview-recovery-and-ytmusic-api',
+         buildStart() {
+          stripGiantViteDepsSourcemaps();
+        },
         configureServer(server) {
+          stripGiantViteDepsSourcemaps();
+          server.middlewares.use(previewRecoveryMiddleware);
           server.middlewares.use(ytMusicMiddleware);
         },
         configurePreviewServer(server) {
+          server.middlewares.use(previewRecoveryMiddleware);
           server.middlewares.use(ytMusicMiddleware);
         },
       },

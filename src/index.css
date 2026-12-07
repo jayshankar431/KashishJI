@@ -1959,8 +1959,8 @@ input.ytm-search-input::-webkit-search-results-decoration {
 .synced-lyric-fill {
   background: linear-gradient(
     90deg,
-    #ffffff var(--line-progress, 0%),
-    rgba(255, 255, 255, 0.35) var(--line-progress, 0%)
+    var(--ytm-text, #ffffff) var(--line-progress, 0%),
+    var(--ytm-text-muted, rgba(255, 255, 255, 0.35)) var(--line-progress, 0%)
   );
   -webkit-background-clip: text;
   background-clip: text;

@@ -22,9 +22,25 @@ import {
   Dna,
   GraduationCap,
   Sparkles,
+  Layers,
+  X,
+  Database,
+  WifiOff,
+  Zap,
 } from 'lucide-react';
 import { triggerHaptic, showNativeToast, logNativeActivity } from '../androidBridge';
 import { romanticAudio } from '../audio';
+import {
+  NeetChapterSpec,
+  getChaptersForSubject,
+} from '../data/neetChapters';
+import {
+  hydrateAllNeetIdbCaches,
+  loadNeetCacheSync,
+  loadNeetCacheFromIdb,
+  saveNeetCacheToIdb,
+  clearNeetCacheFromIdb,
+} from '../utils/neetIdbCache';
 
 export type NeetSubjectId =
   | 'physics'
@@ -34,6 +50,14 @@ export type NeetSubjectId =
   | 'complete_biology'
   | 'full_mock';
 
+export interface NeetSectionSlice {
+  key: string;
+  label: string;
+  promptTopic: string;
+  startIndex: number;
+  count: number;
+}
+
 export interface NeetSubjectSpec {
   id: NeetSubjectId;
   title: string;
@@ -41,6 +65,7 @@ export interface NeetSubjectSpec {
   maxMarks: number;
   subtitle: string;
   batchSubjects: string[];
+  sections: NeetSectionSlice[];
 }
 
 export interface NeetQuestion {
@@ -54,6 +79,8 @@ export interface NeetQuestion {
 
 interface SubjectQuestionCache {
   subjectId: NeetSubjectId;
+  chapterId?: string;
+  slots?: Record<number, NeetQuestion>;
   questions: NeetQuestion[];
   totalTarget: number;
   updatedAt: number;
@@ -61,6 +88,7 @@ interface SubjectQuestionCache {
 
 interface ActiveQuizAttempt {
   subjectId: NeetSubjectId;
+  chapterId?: string;
   currentIndex: number;
   answers: Record<number, number>;
   updatedAt: number;
@@ -68,6 +96,7 @@ interface ActiveQuizAttempt {
 
 interface SubjectLatestScore {
   subjectId: NeetSubjectId;
+  chapterName?: string;
   attempted: number;
   skipped: number;
   correct: number;
@@ -79,10 +108,11 @@ interface SubjectLatestScore {
 }
 
 const STORAGE_KEY_API = 'kashish_neet_gemini_api_key_v1';
-const STORAGE_PREFIX_CACHE = 'kashish_neet_qcache_v1_';
 const STORAGE_PREFIX_ATTEMPT = 'kashish_neet_attempt_v1_';
 const STORAGE_PREFIX_SCORE = 'kashish_neet_score_v1_';
-const BATCH_SIZE = 15;
+const FIRST_BATCH_SIZE = 6;
+const PREFETCH_NEXT_SIZE = 5;
+const NEXT_BATCH_SIZE = 10;
 
 export const NEET_SUBJECTS: NeetSubjectSpec[] = [
   {
@@ -92,6 +122,9 @@ export const NEET_SUBJECTS: NeetSubjectSpec[] = [
     maxMarks: 180,
     subtitle: 'Class 11 & 12 NCERT Mechanics, Electrodynamics, Optics & Modern Physics',
     batchSubjects: ['Physics', 'Physics', 'Physics'],
+    sections: [
+      { key: 'physics', label: 'Physics', promptTopic: 'Physics', startIndex: 0, count: 45 },
+    ],
   },
   {
     id: 'chemistry',
@@ -104,6 +137,15 @@ export const NEET_SUBJECTS: NeetSubjectSpec[] = [
       'Organic Chemistry (NCERT Class 11 & 12)',
       'Inorganic Chemistry (NCERT Class 11 & 12)',
     ],
+    sections: [
+      {
+        key: 'chemistry',
+        label: 'Chemistry',
+        promptTopic: 'Chemistry (Physical, Organic & Inorganic NCERT Class 11 & 12)',
+        startIndex: 0,
+        count: 45,
+      },
+    ],
   },
   {
     id: 'botany',
@@ -112,6 +154,9 @@ export const NEET_SUBJECTS: NeetSubjectSpec[] = [
     maxMarks: 180,
     subtitle: 'Plant Diversity, Cell Biology, Plant Physiology, Genetics & Ecology',
     batchSubjects: ['Botany', 'Botany', 'Botany'],
+    sections: [
+      { key: 'botany', label: 'Botany', promptTopic: 'Botany', startIndex: 0, count: 45 },
+    ],
   },
   {
     id: 'zoology',
@@ -120,6 +165,9 @@ export const NEET_SUBJECTS: NeetSubjectSpec[] = [
     maxMarks: 180,
     subtitle: 'Animal Kingdom, Human Physiology, Reproduction, Evolution & Biotechnology',
     batchSubjects: ['Zoology', 'Zoology', 'Zoology'],
+    sections: [
+      { key: 'zoology', label: 'Zoology', promptTopic: 'Zoology', startIndex: 0, count: 45 },
+    ],
   },
   {
     id: 'complete_biology',
@@ -128,6 +176,10 @@ export const NEET_SUBJECTS: NeetSubjectSpec[] = [
     maxMarks: 360,
     subtitle: 'Full 90-question NEET Biology paper combining Botany (45) & Zoology (45)',
     batchSubjects: ['Botany', 'Botany', 'Botany', 'Zoology', 'Zoology', 'Zoology'],
+    sections: [
+      { key: 'botany', label: 'Botany', promptTopic: 'Botany', startIndex: 0, count: 45 },
+      { key: 'zoology', label: 'Zoology', promptTopic: 'Zoology', startIndex: 45, count: 45 },
+    ],
   },
   {
     id: 'full_mock',
@@ -149,8 +201,50 @@ export const NEET_SUBJECTS: NeetSubjectSpec[] = [
       'Zoology',
       'Zoology',
     ],
+    sections: [
+      { key: 'physics', label: 'Physics', promptTopic: 'Physics', startIndex: 0, count: 45 },
+      { key: 'chemistry', label: 'Chemistry', promptTopic: 'Chemistry', startIndex: 45, count: 45 },
+      { key: 'botany', label: 'Botany', promptTopic: 'Botany', startIndex: 90, count: 45 },
+      { key: 'zoology', label: 'Zoology', promptTopic: 'Zoology', startIndex: 135, count: 45 },
+    ],
   },
 ];
+
+function getEffectiveSections(
+  subject: NeetSubjectSpec,
+  chapter: NeetChapterSpec | null
+): NeetSectionSlice[] {
+  if (chapter && chapter.id !== 'all') {
+    const areaLabel = chapter.subjectArea || subject.title;
+    return [
+      {
+        key: chapter.id,
+        label: chapter.name,
+        promptTopic: `${areaLabel} — NCERT Class ${chapter.classLevel} Chapter "${chapter.name}" ONLY`,
+        startIndex: 0,
+        count: 45,
+      },
+    ];
+  }
+  return subject.sections;
+}
+
+function getEffectiveTotalQuestions(
+  subject: NeetSubjectSpec,
+  chapter: NeetChapterSpec | null
+): number {
+  if (chapter && chapter.id !== 'all') {
+    return 45;
+  }
+  return subject.totalQuestions;
+}
+
+function getStorageKeyPart(subjectId: NeetSubjectId, chapterId?: string | null): string {
+  if (chapterId && chapterId !== 'all') {
+    return `${subjectId}__${chapterId}`;
+  }
+  return subjectId;
+}
 
 function getSubjectIcon(id: NeetSubjectId) {
   switch (id) {
@@ -188,46 +282,57 @@ function saveStoredApiKey(key: string): void {
   } catch {}
 }
 
-function loadSubjectCache(subjectId: NeetSubjectId): SubjectQuestionCache | null {
-  try {
-    const raw = window.localStorage.getItem(`${STORAGE_PREFIX_CACHE}${subjectId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as SubjectQuestionCache;
-    if (!parsed || !Array.isArray(parsed.questions) || parsed.questions.length === 0) {
-      return null;
-    }
-    return parsed;
-  } catch {
-    return null;
-  }
+function loadSubjectCache(
+  subjectId: NeetSubjectId,
+  chapterId?: string | null
+): SubjectQuestionCache | null {
+  const idbCached = loadNeetCacheSync(subjectId, chapterId);
+  if (!idbCached) return null;
+  return {
+    subjectId: idbCached.subjectId,
+    chapterId: idbCached.chapterId,
+    slots: idbCached.slots,
+    questions: idbCached.questions,
+    totalTarget: idbCached.totalTarget,
+    updatedAt: idbCached.updatedAt,
+  };
 }
 
-function saveSubjectCache(cache: SubjectQuestionCache): void {
-  try {
-    window.localStorage.setItem(
-      `${STORAGE_PREFIX_CACHE}${cache.subjectId}`,
-      JSON.stringify(cache)
-    );
-  } catch {}
+function saveSubjectCache(
+  subjectId: NeetSubjectId,
+  chapterId: string | null | undefined,
+  slotMap: Record<number, NeetQuestion>,
+  totalTarget: number
+): void {
+  void saveNeetCacheToIdb(subjectId, chapterId, slotMap, totalTarget);
 }
 
-function clearSubjectCache(subjectId?: NeetSubjectId): void {
+function clearSubjectCache(subjectId?: NeetSubjectId, chapterId?: string | null): void {
+  void clearNeetCacheFromIdb(subjectId, chapterId);
   try {
     if (subjectId) {
-      window.localStorage.removeItem(`${STORAGE_PREFIX_CACHE}${subjectId}`);
-      window.localStorage.removeItem(`${STORAGE_PREFIX_ATTEMPT}${subjectId}`);
+      const keyPart = getStorageKeyPart(subjectId, chapterId);
+      window.localStorage.removeItem(`${STORAGE_PREFIX_ATTEMPT}${keyPart}`);
     } else {
-      NEET_SUBJECTS.forEach((s) => {
-        window.localStorage.removeItem(`${STORAGE_PREFIX_CACHE}${s.id}`);
-        window.localStorage.removeItem(`${STORAGE_PREFIX_ATTEMPT}${s.id}`);
-      });
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < window.localStorage.length; i++) {
+        const k = window.localStorage.key(i);
+        if (k && k.startsWith(STORAGE_PREFIX_ATTEMPT)) {
+          keysToRemove.push(k);
+        }
+      }
+      keysToRemove.forEach((k) => window.localStorage.removeItem(k));
     }
   } catch {}
 }
 
-function loadActiveAttempt(subjectId: NeetSubjectId): ActiveQuizAttempt | null {
+function loadActiveAttempt(
+  subjectId: NeetSubjectId,
+  chapterId?: string | null
+): ActiveQuizAttempt | null {
   try {
-    const raw = window.localStorage.getItem(`${STORAGE_PREFIX_ATTEMPT}${subjectId}`);
+    const keyPart = getStorageKeyPart(subjectId, chapterId);
+    const raw = window.localStorage.getItem(`${STORAGE_PREFIX_ATTEMPT}${keyPart}`);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as ActiveQuizAttempt;
     if (!parsed || typeof parsed.currentIndex !== 'number' || !parsed.answers) return null;
@@ -237,18 +342,29 @@ function loadActiveAttempt(subjectId: NeetSubjectId): ActiveQuizAttempt | null {
   }
 }
 
-function saveActiveAttempt(attempt: ActiveQuizAttempt): void {
+function saveActiveAttempt(
+  subjectId: NeetSubjectId,
+  chapterId: string | null | undefined,
+  currentIndex: number,
+  answers: Record<number, number>
+): void {
   try {
-    window.localStorage.setItem(
-      `${STORAGE_PREFIX_ATTEMPT}${attempt.subjectId}`,
-      JSON.stringify(attempt)
-    );
+    const keyPart = getStorageKeyPart(subjectId, chapterId);
+    const attempt: ActiveQuizAttempt = {
+      subjectId,
+      chapterId: chapterId || 'all',
+      currentIndex,
+      answers,
+      updatedAt: Date.now(),
+    };
+    window.localStorage.setItem(`${STORAGE_PREFIX_ATTEMPT}${keyPart}`, JSON.stringify(attempt));
   } catch {}
 }
 
-function clearActiveAttempt(subjectId: NeetSubjectId): void {
+function clearActiveAttempt(subjectId: NeetSubjectId, chapterId?: string | null): void {
   try {
-    window.localStorage.removeItem(`${STORAGE_PREFIX_ATTEMPT}${subjectId}`);
+    const keyPart = getStorageKeyPart(subjectId, chapterId);
+    window.localStorage.removeItem(`${STORAGE_PREFIX_ATTEMPT}${keyPart}`);
   } catch {}
 }
 
@@ -573,21 +689,21 @@ async function discoverAvailableGeminiModels(
 async function fetchNeetBatchFromGemini(params: {
   apiKey: string;
   subjectLabel: string;
-  batchIndex: number;
-  totalBatches: number;
+  sectionTag?: string;
   count: number;
   startId: number;
   avoidQuestionSamples: string[];
+  freshNonce?: string;
   signal?: AbortSignal;
 }): Promise<NeetQuestion[]> {
   const {
     apiKey,
     subjectLabel,
-    batchIndex,
-    totalBatches,
+    sectionTag,
     count,
     startId,
     avoidQuestionSamples,
+    freshNonce,
     signal,
   } = params;
 
@@ -601,13 +717,16 @@ async function fetchNeetBatchFromGemini(params: {
   const systemText = buildSystemInstruction(subjectLabel);
   const avoidClause =
     avoidQuestionSamples.length > 0
-      ? `\nDo NOT repeat any of these previously generated questions:\n- ${avoidQuestionSamples.slice(-14).join('\n- ')}`
+      ? `\nDo NOT repeat or closely paraphrase any of these questions:\n- ${avoidQuestionSamples.slice(-18).join('\n- ')}`
       : '';
+  const freshClause = freshNonce
+    ? ` Fresh paper variation code: ${freshNonce} (generate completely new NCERT concepts & numericals).`
+    : '';
 
   const userPrompt =
-    `Generate batch ${batchIndex + 1} of ${totalBatches} containing exactly ${count} unique, high-yield NTA NEET UG compulsory MCQs for ${subjectLabel} strictly from NCERT Class 11 & 12 rationalised syllabus. ` +
-    `Include conceptual, statement-based, assertion-reason, and numerical questions matching the latest NTA NEET UG difficulty. ` +
-    `Start question "id" from ${startId}. Each item MUST have 4 clear options (without A/B/C/D prefixes), a 0-based "correctIndex" (0, 1, 2, or 3), and a brief NCERT "explanation". ` +
+    `Generate exactly ${count} unique, high-yield NTA NEET UG compulsory MCQs for ${subjectLabel} strictly from NCERT Class 11 & 12 rationalised syllabus.${freshClause} ` +
+    `Mix conceptual, statement-based, assertion-reason, and numerical questions matching latest NTA NEET UG difficulty. ` +
+    `Start question "id" from ${startId}. Each item MUST have 4 concise options (without A/B/C/D prefixes), a 0-based "correctIndex" (0, 1, 2, or 3), and a crisp 1-sentence NCERT "explanation". ` +
     `Use plain Unicode symbols (Δ, θ, λ, α, β, μ, Ω, π, √, →, ×) instead of LaTeX backslashes.` +
     avoidClause;
 
@@ -709,7 +828,7 @@ async function fetchNeetBatchFromGemini(params: {
           throw new Error(`Empty response received from ${modelName}.`);
         }
 
-        return parseQuestionsJson(textOut, startId, subjectLabel);
+        return parseQuestionsJson(textOut, startId, sectionTag || subjectLabel);
       } catch (err: any) {
         if (signal?.aborted || err?.name === 'AbortError') {
           throw err;
@@ -767,9 +886,17 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
   const [keyModalError, setKeyModalError] = useState<string>('');
 
   const [pendingSubject, setPendingSubject] = useState<NeetSubjectSpec | null>(null);
+  const [pendingChapter, setPendingChapter] = useState<NeetChapterSpec | null>(null);
   const [activeSubject, setActiveSubject] = useState<NeetSubjectSpec | null>(null);
+  const [activeChapter, setActiveChapter] = useState<NeetChapterSpec | null>(null);
 
-  const [questions, setQuestions] = useState<NeetQuestion[]>([]);
+  // Chapter Picker Modal state (Class 11 & 12 NCERT rationalised filter)
+  const [chapterPickerSubject, setChapterPickerSubject] = useState<NeetSubjectSpec | null>(null);
+  const [chapterClassFilter, setChapterClassFilter] = useState<'all' | 11 | 12>('all');
+
+  // Sparse slot map: 0-based slot index -> NeetQuestion (lets all sections load independently & fast!)
+  const [questionMap, setQuestionMap] = useState<Record<number, NeetQuestion>>({});
+  const questionMapRef = useRef<Record<number, NeetQuestion>>({});
   const [currentIndex, setCurrentIndex] = useState<number>(0);
   const [answers, setAnswers] = useState<Record<number, number>>({});
   const [justLockedOption, setJustLockedOption] = useState<number | null>(null);
@@ -777,10 +904,18 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
 
   const [isFetchingInitial, setIsFetchingInitial] = useState<boolean>(false);
   const [isFetchingBackground, setIsFetchingBackground] = useState<boolean>(false);
+  const [isPrefetchingNextFive, setIsPrefetchingNextFive] = useState<boolean>(false);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
+  const [idbHydrated, setIdbHydrated] = useState<boolean>(false);
+  const [loadingStatusLabel, setLoadingStatusLabel] = useState<string>('');
+  const [slotRetryNotice, setSlotRetryNotice] = useState<string>('');
   const [fetchError, setFetchError] = useState<{
     message: string;
     isInvalidKey: boolean;
   } | null>(null);
+  const [autoLoadTick, setAutoLoadTick] = useState<number>(0);
 
   const [latestScores, setLatestScores] = useState<
     Partial<Record<NeetSubjectId, SubjectLatestScore>>
@@ -798,8 +933,35 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
   const abortControllerRef = useRef<AbortController | null>(null);
   const autoAdvanceTimerRef = useRef<number | null>(null);
   const touchStartRef = useRef<{ x: number; y: number; t: number } | null>(null);
+  const isBatchInFlightRef = useRef<boolean>(false);
+  const sessionIdRef = useRef<number>(0);
+  const avoidStemsRef = useRef<string[]>([]);
+  const freshNonceRef = useRef<string>('');
+  const cooldownUntilRef = useRef<number>(0);
+  const retryTimerRef = useRef<number | null>(null);
+
+  const questions = useMemo(() => {
+    return Object.keys(questionMap)
+      .map(Number)
+      .sort((a, b) => a - b)
+      .map((idx) => questionMap[idx]);
+  }, [questionMap]);
+
+  const activeSections = useMemo(() => {
+    if (!activeSubject) return [];
+    return getEffectiveSections(activeSubject, activeChapter);
+  }, [activeSubject, activeChapter]);
+
+  const totalTargetQuestions = useMemo(() => {
+    if (!activeSubject) return 45;
+    return getEffectiveTotalQuestions(activeSubject, activeChapter);
+  }, [activeSubject, activeChapter]);
+
+  const effectiveMaxMarks = totalTargetQuestions * 4;
 
   const cancelInFlightFetch = useCallback(() => {
+    sessionIdRef.current += 1;
+    isBatchInFlightRef.current = false;
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -808,6 +970,13 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
       window.clearTimeout(autoAdvanceTimerRef.current);
       autoAdvanceTimerRef.current = null;
     }
+    if (retryTimerRef.current !== null) {
+      window.clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    setIsFetchingInitial(false);
+    setIsFetchingBackground(false);
+    setIsPrefetchingNextFive(false);
   }, []);
 
   useEffect(() => {
@@ -815,6 +984,34 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
       cancelInFlightFetch();
     };
   }, [cancelInFlightFetch]);
+
+  // Hydrate IndexedDB question caches on mount and listen for online/offline transitions
+  useEffect(() => {
+    let mounted = true;
+    void hydrateAllNeetIdbCaches().then(() => {
+      if (mounted) {
+        setIdbHydrated(true);
+        setCacheVersionTick((t) => t + 1);
+      }
+    });
+
+    const handleOnline = () => {
+      setIsOffline(false);
+      cooldownUntilRef.current = 0;
+      setAutoLoadTick((t) => t + 1);
+    };
+    const handleOffline = () => {
+      setIsOffline(true);
+    };
+
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      mounted = false;
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   // Register back handler hook so Android hardware back button steps back inside PrepareExamSection first
   useEffect(() => {
@@ -830,6 +1027,10 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
         setIsKeyModalOpen(false);
         return true;
       }
+      if (chapterPickerSubject) {
+        setChapterPickerSubject(null);
+        return true;
+      }
       if (view === 'quiz' || view === 'result') {
         cancelInFlightFetch();
         setView('subjects');
@@ -841,101 +1042,455 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
     return () => {
       (window as any).__kashishConsumeExamBack = prevConsumer;
     };
-  }, [isMathModalOpen, isKeyModalOpen, view, cancelInFlightFetch]);
+  }, [isMathModalOpen, isKeyModalOpen, chapterPickerSubject, view, cancelInFlightFetch]);
+
+  // Core slot batch fetcher: populates exact [startSlot .. startSlot + count - 1] cleanly
+  const fetchSlotBatch = useCallback(
+    async (opts: {
+      subject: NeetSubjectSpec;
+      chapter: NeetChapterSpec | null;
+      section: NeetSectionSlice;
+      startSlot: number;
+      count: number;
+      keyToUse: string;
+      isInitialCall: boolean;
+      sessionId: number;
+    }) => {
+      const {
+        subject,
+        chapter,
+        section,
+        startSlot,
+        count,
+        keyToUse,
+        isInitialCall,
+        sessionId,
+      } = opts;
+
+      if (isBatchInFlightRef.current || sessionId !== sessionIdRef.current) return;
+      isBatchInFlightRef.current = true;
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      if (isInitialCall) {
+        setIsFetchingInitial(true);
+      } else {
+        setIsFetchingBackground(true);
+      }
+      setSlotRetryNotice('');
+      setLoadingStatusLabel(
+        `${section.label} · Q${startSlot + 1}–${startSlot + count}`
+      );
+
+      const currentMap = questionMapRef.current;
+      const existingStems = Object.values(currentMap).map((q) => q.question);
+      const combinedAvoid = [...avoidStemsRef.current, ...existingStems].slice(-18);
+
+      try {
+        const batchQuestions = await fetchNeetBatchFromGemini({
+          apiKey: keyToUse,
+          subjectLabel: section.promptTopic,
+          sectionTag: section.label,
+          count,
+          startId: startSlot + 1,
+          avoidQuestionSamples: combinedAvoid,
+          freshNonce: freshNonceRef.current || undefined,
+          signal: controller.signal,
+        });
+
+        if (controller.signal.aborted || sessionId !== sessionIdRef.current) return;
+
+        const nextMap: Record<number, NeetQuestion> = { ...questionMapRef.current };
+        const sectionEnd = section.startIndex + section.count;
+        let writeCursor = startSlot;
+
+        for (const q of batchQuestions) {
+          while (writeCursor < sectionEnd && nextMap[writeCursor]) {
+            writeCursor += 1;
+          }
+          if (writeCursor >= sectionEnd) break;
+          nextMap[writeCursor] = {
+            ...q,
+            id: writeCursor + 1,
+            subjectTag: section.label,
+          };
+          writeCursor += 1;
+        }
+
+        questionMapRef.current = nextMap;
+        setQuestionMap(nextMap);
+
+        const totalTarget = getEffectiveTotalQuestions(subject, chapter);
+        saveSubjectCache(subject.id, chapter?.id || 'all', nextMap, totalTarget);
+        setCacheVersionTick((t) => t + 1);
+        cooldownUntilRef.current = 0;
+
+        if (isInitialCall) {
+          setIsFetchingInitial(false);
+          saveActiveAttempt(subject.id, chapter?.id || 'all', startSlot, {});
+          logNativeActivity(
+            `📚 Started NEET ${subject.title}${chapter ? ` (${chapter.name})` : ''} preparation`
+          );
+        }
+      } catch (err: any) {
+        if (controller.signal.aborted || err?.name === 'AbortError' || sessionId !== sessionIdRef.current) {
+          return;
+        }
+        const isInvalid = Boolean(err?.isInvalidKey);
+        const totalLoadedNow = Object.keys(questionMapRef.current).length;
+
+        if (totalLoadedNow === 0 || isInvalid) {
+          setFetchError({
+            message: isInvalid
+              ? err?.message || 'Invalid or unauthorized Gemini API key (400/403). Please update your API key.'
+              : err?.message || 'Unable to fetch NEET questions. Please check your connection and try again.',
+            isInvalidKey: isInvalid,
+          });
+        } else {
+          // Already have playable questions -> brief cooldown & auto-retry instead of breaking the quiz
+          cooldownUntilRef.current = Date.now() + 3500;
+          setSlotRetryNotice(
+            err?.status === 429
+              ? 'Rate limit hit — retrying next questions in 4s...'
+              : 'Network hiccup — tap Load Next or wait 4s...'
+          );
+          if (retryTimerRef.current !== null) {
+            window.clearTimeout(retryTimerRef.current);
+          }
+          retryTimerRef.current = window.setTimeout(() => {
+            retryTimerRef.current = null;
+            if (sessionId === sessionIdRef.current) {
+              setAutoLoadTick((t) => t + 1);
+            }
+          }, 3800);
+        }
+      } finally {
+        if (sessionId === sessionIdRef.current) {
+          isBatchInFlightRef.current = false;
+          setIsFetchingInitial(false);
+          setIsFetchingBackground(false);
+          setAutoLoadTick((t) => t + 1);
+        }
+      }
+    },
+    []
+  );
+
+  // 'Pre-fetch Next' mechanism: caches the next 5 questions in the background into IndexedDB as the user answers
+  const prefetchNextFiveQuestions = useCallback(
+    (anchorIndex: number) => {
+      if (!activeSubject) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+      const storedKey = sanitizeGeminiApiKey(apiKey || loadStoredApiKey());
+      if (!storedKey) return;
+
+      const sections = getEffectiveSections(activeSubject, activeChapter);
+      if (sections.length === 0) return;
+
+      const currentSection =
+        sections.find(
+          (s) => anchorIndex >= s.startIndex && anchorIndex < s.startIndex + s.count
+        ) || sections[0];
+      const secEnd = currentSection.startIndex + currentSection.count;
+      const map = questionMapRef.current;
+
+      // Check the next 5 slots starting at anchorIndex + 1 (or anchorIndex if not loaded)
+      const windowStart = map[anchorIndex] ? anchorIndex + 1 : anchorIndex;
+      const windowEnd = Math.min(secEnd, windowStart + PREFETCH_NEXT_SIZE);
+
+      let firstMissing = -1;
+      for (let i = windowStart; i < windowEnd; i++) {
+        if (!map[i]) {
+          firstMissing = i;
+          break;
+        }
+      }
+
+      // If all next 5 in current window are already cached, look for the next missing 5 in this section
+      if (firstMissing === -1) {
+        for (let i = windowEnd; i < Math.min(secEnd, windowEnd + PREFETCH_NEXT_SIZE); i++) {
+          if (!map[i]) {
+            firstMissing = i;
+            break;
+          }
+        }
+      }
+
+      if (firstMissing === -1) return;
+
+      let countToFetch = 0;
+      for (
+        let i = firstMissing;
+        i < secEnd && countToFetch < PREFETCH_NEXT_SIZE;
+        i++
+      ) {
+        if (!map[i]) countToFetch += 1;
+        else break;
+      }
+
+      if (countToFetch <= 0) return;
+
+      // If a batch is currently in flight, schedule a re-check via autoLoadTick
+      if (isBatchInFlightRef.current) {
+        setAutoLoadTick((t) => t + 1);
+        return;
+      }
+
+      setIsPrefetchingNextFive(true);
+      const capturedSessionId = sessionIdRef.current;
+      void fetchSlotBatch({
+        subject: activeSubject,
+        chapter: activeChapter,
+        section: currentSection,
+        startSlot: firstMissing,
+        count: countToFetch,
+        keyToUse: storedKey,
+        isInitialCall: false,
+        sessionId: capturedSessionId,
+      }).finally(() => {
+        if (capturedSessionId === sessionIdRef.current) {
+          setIsPrefetchingNextFive(false);
+        }
+      });
+    },
+    [activeSubject, activeChapter, apiKey, fetchSlotBatch]
+  );
+
+  // Automatic Lookahead & All-Sections Prefetcher:
+  // 1) Immediately loads currentIndex if missing (e.g. jumped to Q31 or another section)
+  // 2) Pre-fetches the next 5 questions ahead of currentIndex into IndexedDB as the user answers
+  // 3) Ensures EVERY section in multi-section tests (Physics/Chem/Botany/Zoology) gets starter questions
+  // 4) Smoothly fills remaining slots in the background until all 45/90/180 questions are ready
+  useEffect(() => {
+    if (view !== 'quiz' || !activeSubject || fetchError) return;
+    if (isBatchInFlightRef.current) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    const storedKey = sanitizeGeminiApiKey(apiKey || loadStoredApiKey());
+    if (!storedKey) return;
+
+    const now = Date.now();
+    if (cooldownUntilRef.current > now) return;
+
+    const map = questionMapRef.current;
+    const sections = getEffectiveSections(activeSubject, activeChapter);
+    if (sections.length === 0) return;
+
+    const currentSection =
+      sections.find(
+        (s) => currentIndex >= s.startIndex && currentIndex < s.startIndex + s.count
+      ) || sections[0];
+
+    const findFirstMissingInRange = (start: number, endExclusive: number): number => {
+      for (let i = start; i < endExclusive; i++) {
+        if (!map[i]) return i;
+      }
+      return -1;
+    };
+
+    const countContiguousMissing = (start: number, endExclusive: number, maxCount: number): number => {
+      let c = 0;
+      for (let i = start; i < endExclusive && c < maxCount; i++) {
+        if (!map[i]) c += 1;
+        else break;
+      }
+      return c;
+    };
+
+    const countLoadedInSection = (sec: NeetSectionSlice): number => {
+      let c = 0;
+      for (let i = sec.startIndex; i < sec.startIndex + sec.count; i++) {
+        if (map[i]) c += 1;
+      }
+      return c;
+    };
+
+    let taskSection: NeetSectionSlice | null = null;
+    let taskStart = -1;
+    let taskCount = 0;
+    let delayMs = 0;
+
+    const curSecEnd = currentSection.startIndex + currentSection.count;
+    const curSecLoaded = countLoadedInSection(currentSection);
+
+    // Priority 1: Current slot itself is unloaded -> fetch immediately!
+    if (!map[currentIndex]) {
+      const targetSize = curSecLoaded === 0 ? FIRST_BATCH_SIZE : NEXT_BATCH_SIZE;
+      taskSection = currentSection;
+      taskStart = currentIndex;
+      taskCount = countContiguousMissing(currentIndex, curSecEnd, targetSize);
+      delayMs = 0;
+    }
+
+    // Priority 1.5: Pre-fetch Next 5 questions immediately ahead of currentIndex into IndexedDB as user answers!
+    if (!taskSection) {
+      const nextFiveEnd = Math.min(curSecEnd, currentIndex + 1 + PREFETCH_NEXT_SIZE);
+      const missingInNextFive = findFirstMissingInRange(currentIndex + 1, nextFiveEnd);
+      if (missingInNextFive !== -1) {
+        taskSection = currentSection;
+        taskStart = missingInNextFive;
+        taskCount = countContiguousMissing(missingInNextFive, curSecEnd, PREFETCH_NEXT_SIZE);
+        delayMs = 120;
+      }
+    }
+
+    // Priority 2: Multi-section coverage -> ensure EVERY section gets its first 6 starter questions right away!
+    if (!taskSection && sections.length > 1) {
+      const emptySec = sections.find((sec) => countLoadedInSection(sec) === 0);
+      if (emptySec) {
+        taskSection = emptySec;
+        taskStart = emptySec.startIndex;
+        taskCount = Math.min(FIRST_BATCH_SIZE, emptySec.count);
+        delayMs = 650;
+      }
+    }
+
+    // Priority 3: Lookahead ahead of currentIndex in the active section (e.g., reaching Q30 of 45 -> auto-load Q31-45!)
+    if (!taskSection) {
+      const aheadMissing = findFirstMissingInRange(currentIndex, curSecEnd);
+      if (aheadMissing !== -1) {
+        const distance = aheadMissing - currentIndex;
+        taskSection = currentSection;
+        taskStart = aheadMissing;
+        taskCount = countContiguousMissing(aheadMissing, curSecEnd, NEXT_BATCH_SIZE);
+        // Immediate if within 16 questions of running out; gentle 950ms pacing otherwise
+        delayMs = distance <= 16 ? 250 : 950;
+      }
+    }
+
+    // Priority 4: Fill any remaining unloaded slots in current section (before currentIndex) or other sections
+    if (!taskSection) {
+      for (const sec of [currentSection, ...sections.filter((s) => s.key !== currentSection.key)]) {
+        const missing = findFirstMissingInRange(sec.startIndex, sec.startIndex + sec.count);
+        if (missing !== -1) {
+          taskSection = sec;
+          taskStart = missing;
+          taskCount = countContiguousMissing(
+            missing,
+            sec.startIndex + sec.count,
+            NEXT_BATCH_SIZE
+          );
+          delayMs = 1100;
+          break;
+        }
+      }
+    }
+
+    if (!taskSection || taskStart < 0 || taskCount <= 0) return;
+
+    const capturedSessionId = sessionIdRef.current;
+    const isInitialCall = Object.keys(map).length === 0;
+
+    const timer = window.setTimeout(() => {
+      if (capturedSessionId !== sessionIdRef.current) return;
+      void fetchSlotBatch({
+        subject: activeSubject,
+        chapter: activeChapter,
+        section: taskSection!,
+        startSlot: taskStart,
+        count: taskCount,
+        keyToUse: storedKey,
+        isInitialCall,
+        sessionId: capturedSessionId,
+      });
+    }, delayMs);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [
+    view,
+    activeSubject,
+    activeChapter,
+    currentIndex,
+    apiKey,
+    fetchError,
+    autoLoadTick,
+    fetchSlotBatch,
+  ]);
 
   const startSubjectQuizFlow = useCallback(
-    async (subject: NeetSubjectSpec, keyToUse: string, forceRefresh = false) => {
+    async (
+      subject: NeetSubjectSpec,
+      keyToUse: string,
+      forceRefresh = false,
+      chapter: NeetChapterSpec | null = null
+    ) => {
+      const previousStems = forceRefresh
+        ? Object.values(questionMapRef.current)
+            .map((q) => q.question)
+            .slice(0, 18)
+        : [];
+
       cancelInFlightFetch();
+      const newSessionId = sessionIdRef.current;
+
       setActiveSubject(subject);
+      setActiveChapter(chapter);
       setPendingSubject(subject);
+      setPendingChapter(chapter);
+      setChapterPickerSubject(null);
       setFetchError(null);
+      setSlotRetryNotice('');
       setAnswersUnlocked(false);
       setMathLockNotice('');
       setJustLockedOption(null);
+      cooldownUntilRef.current = 0;
 
       if (forceRefresh) {
-        clearSubjectCache(subject.id);
+        avoidStemsRef.current = previousStems;
+        freshNonceRef.current = `SET-${Date.now().toString(36).slice(-5)}-${Math.floor(100 + Math.random() * 900)}`;
+        clearSubjectCache(subject.id, chapter?.id || 'all');
         setCacheVersionTick((t) => t + 1);
+      } else {
+        avoidStemsRef.current = [];
+        freshNonceRef.current = '';
       }
 
-      const cached = !forceRefresh ? loadSubjectCache(subject.id) : null;
-      const savedAttempt = !forceRefresh ? loadActiveAttempt(subject.id) : null;
+      // Read from IndexedDB (and memory mirror / localStorage fallback) for instant offline loading
+      const cached = !forceRefresh
+        ? (await loadNeetCacheFromIdb(subject.id, chapter?.id || 'all')) ||
+          loadSubjectCache(subject.id, chapter?.id || 'all')
+        : null;
+      const savedAttempt = !forceRefresh ? loadActiveAttempt(subject.id, chapter?.id || 'all') : null;
+      const totalTarget = getEffectiveTotalQuestions(subject, chapter);
 
-      if (cached && cached.questions.length > 0) {
-        setQuestions(cached.questions);
+      if (cached && cached.slots && Object.keys(cached.slots).length > 0) {
+        questionMapRef.current = cached.slots;
+        setQuestionMap(cached.slots);
         const restoredAnswers = savedAttempt?.answers || {};
-        const maxIdx = Math.max(0, cached.questions.length - 1);
         const restoredIdx = savedAttempt
-          ? Math.min(Math.max(0, savedAttempt.currentIndex), maxIdx)
+          ? Math.min(Math.max(0, savedAttempt.currentIndex), totalTarget - 1)
           : 0;
         setAnswers(restoredAnswers);
         setCurrentIndex(restoredIdx);
         setSlideDirection('next');
         setView('quiz');
         setIsFetchingInitial(false);
-
-        // If cached bank is incomplete (< subject.totalQuestions), resume background batches
-        if (cached.questions.length < subject.totalQuestions) {
-          const controller = new AbortController();
-          abortControllerRef.current = controller;
-          setIsFetchingBackground(true);
-          let accumulated = [...cached.questions];
-          const totalBatches = Math.ceil(subject.totalQuestions / BATCH_SIZE);
-          const startBatchIdx = Math.floor(accumulated.length / BATCH_SIZE);
-
-          void (async () => {
-            try {
-              for (let b = startBatchIdx; b < totalBatches; b++) {
-                if (controller.signal.aborted) return;
-                if (b > startBatchIdx) {
-                  await new Promise((r) => setTimeout(r, 1400));
-                }
-                if (controller.signal.aborted) return;
-                const remaining = subject.totalQuestions - accumulated.length;
-                if (remaining <= 0) break;
-                const count = Math.min(BATCH_SIZE, remaining);
-                const batchTopic =
-                  subject.batchSubjects[b] || subject.title;
-                const batchQuestions = await fetchNeetBatchFromGemini({
-                  apiKey: keyToUse,
-                  subjectLabel: batchTopic,
-                  batchIndex: b,
-                  totalBatches,
-                  count,
-                  startId: accumulated.length + 1,
-                  avoidQuestionSamples: accumulated.map((q) => q.question),
-                  signal: controller.signal,
-                });
-                if (controller.signal.aborted) return;
-                accumulated = [...accumulated, ...batchQuestions].slice(
-                  0,
-                  subject.totalQuestions
-                );
-                setQuestions(accumulated);
-                saveSubjectCache({
-                  subjectId: subject.id,
-                  questions: accumulated,
-                  totalTarget: subject.totalQuestions,
-                  updatedAt: Date.now(),
-                });
-                setCacheVersionTick((t) => t + 1);
-              }
-            } catch {
-              // Keep already loaded questions playable if a background batch fails
-            } finally {
-              if (!controller.signal.aborted) {
-                setIsFetchingBackground(false);
-              }
-            }
-          })();
-        }
+        setAutoLoadTick((t) => t + 1);
         return;
       }
 
-      // No cache (or forceRefresh) -> fetch Batch 1 of 15 immediately
-      const controller = new AbortController();
-      abortControllerRef.current = controller;
-      setQuestions([]);
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        questionMapRef.current = {};
+        setQuestionMap({});
+        setAnswers({});
+        setCurrentIndex(0);
+        setView('quiz');
+        setIsFetchingInitial(false);
+        setFetchError({
+          message:
+            'You are currently offline and no cached questions were found in IndexedDB for this subject yet. Connect to the internet once to cache questions for offline practice.',
+          isInvalidKey: false,
+        });
+        return;
+      }
+
+      // No cache (or forceRefresh) -> fetch fast Batch 1 of 6 immediately!
+      questionMapRef.current = {};
+      setQuestionMap({});
       setAnswers({});
       setCurrentIndex(0);
       setSlideDirection('next');
@@ -943,118 +1498,57 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
       setIsFetchingInitial(true);
       setIsFetchingBackground(false);
 
-      const totalBatches = Math.ceil(subject.totalQuestions / BATCH_SIZE);
-      const firstBatchTopic = subject.batchSubjects[0] || subject.title;
-
-      try {
-        const firstBatch = await fetchNeetBatchFromGemini({
-          apiKey: keyToUse,
-          subjectLabel: firstBatchTopic,
-          batchIndex: 0,
-          totalBatches,
-          count: Math.min(BATCH_SIZE, subject.totalQuestions),
-          startId: 1,
-          avoidQuestionSamples: [],
-          signal: controller.signal,
-        });
-
-        if (controller.signal.aborted) return;
-
-        let accumulated = firstBatch.slice(0, subject.totalQuestions);
-        setQuestions(accumulated);
-        setCurrentIndex(0);
-        setIsFetchingInitial(false);
-        saveSubjectCache({
-          subjectId: subject.id,
-          questions: accumulated,
-          totalTarget: subject.totalQuestions,
-          updatedAt: Date.now(),
-        });
-        saveActiveAttempt({
-          subjectId: subject.id,
-          currentIndex: 0,
-          answers: {},
-          updatedAt: Date.now(),
-        });
-        setCacheVersionTick((t) => t + 1);
-        logNativeActivity(`📚 Started NEET ${subject.title} preparation`);
-
-        // Background-load remaining batches of 15 in an isolated try/catch with rate-limit pacing
-        if (accumulated.length < subject.totalQuestions && totalBatches > 1) {
-          setIsFetchingBackground(true);
-          try {
-            for (let b = 1; b < totalBatches; b++) {
-              if (controller.signal.aborted) return;
-              await new Promise((r) => setTimeout(r, 1400));
-              if (controller.signal.aborted) return;
-              const remaining = subject.totalQuestions - accumulated.length;
-              if (remaining <= 0) break;
-              const count = Math.min(BATCH_SIZE, remaining);
-              const batchTopic = subject.batchSubjects[b] || subject.title;
-              const nextBatch = await fetchNeetBatchFromGemini({
-                apiKey: keyToUse,
-                subjectLabel: batchTopic,
-                batchIndex: b,
-                totalBatches,
-                count,
-                startId: accumulated.length + 1,
-                avoidQuestionSamples: accumulated.map((q) => q.question),
-                signal: controller.signal,
-              });
-              if (controller.signal.aborted) return;
-              accumulated = [...accumulated, ...nextBatch].slice(
-                0,
-                subject.totalQuestions
-              );
-              setQuestions(accumulated);
-              saveSubjectCache({
-                subjectId: subject.id,
-                questions: accumulated,
-                totalTarget: subject.totalQuestions,
-                updatedAt: Date.now(),
-              });
-              setCacheVersionTick((t) => t + 1);
-            }
-          } catch {
-            // Keep Batch 1+ playable if a later background batch hits rate limit or network hiccup
-          } finally {
-            if (!controller.signal.aborted) {
-              setIsFetchingBackground(false);
-            }
-          }
-        }
-      } catch (err: any) {
-        if (controller.signal.aborted) return;
-        setIsFetchingInitial(false);
-        setIsFetchingBackground(false);
-        const isInvalid = Boolean(err?.isInvalidKey);
-        setFetchError({
-          message: isInvalid
-            ? err?.message || 'Invalid or unauthorized Gemini API key (400/403). Please update your API key.'
-            : err?.message || 'Unable to fetch NEET questions. Please check your connection and try again.',
-          isInvalidKey: isInvalid,
-        });
-      }
+      const sections = getEffectiveSections(subject, chapter);
+      const firstSection = sections[0];
+      void fetchSlotBatch({
+        subject,
+        chapter,
+        section: firstSection,
+        startSlot: firstSection.startIndex,
+        count: Math.min(FIRST_BATCH_SIZE, firstSection.count),
+        keyToUse,
+        isInitialCall: true,
+        sessionId: newSessionId,
+      });
     },
-    [cancelInFlightFetch]
+    [cancelInFlightFetch, fetchSlotBatch]
+  );
+
+  const launchSubjectOrChapter = useCallback(
+    (subject: NeetSubjectSpec, chapter: NeetChapterSpec | null) => {
+      const storedKey = sanitizeGeminiApiKey(loadStoredApiKey());
+      const offlineCached = loadSubjectCache(subject.id, chapter?.id || 'all');
+      // If questions are already cached in IndexedDB, allow instant launch even when offline or without prompting for API key!
+      if (!storedKey && (!offlineCached || offlineCached.questions.length === 0)) {
+        setPendingSubject(subject);
+        setPendingChapter(chapter);
+        setChapterPickerSubject(null);
+        setKeyInput('');
+        setKeyModalError('');
+        setIsKeyModalOpen(true);
+        return;
+      }
+      if (storedKey) {
+        setApiKey(storedKey);
+      }
+      void startSubjectQuizFlow(subject, storedKey, false, chapter);
+    },
+    [startSubjectQuizFlow]
   );
 
   const handleSelectSubject = useCallback(
     (subject: NeetSubjectSpec) => {
       triggerHaptic(22);
       romanticAudio.playChime();
-      const storedKey = sanitizeGeminiApiKey(loadStoredApiKey());
-      if (!storedKey) {
-        setPendingSubject(subject);
-        setKeyInput('');
-        setKeyModalError('');
-        setIsKeyModalOpen(true);
+      const chapters = getChaptersForSubject(subject.id);
+      if (chapters.length > 0) {
+        setChapterClassFilter('all');
+        setChapterPickerSubject(subject);
         return;
       }
-      setApiKey(storedKey);
-      void startSubjectQuizFlow(subject, storedKey, false);
+      launchSubjectOrChapter(subject, null);
     },
-    [startSubjectQuizFlow]
+    [launchSubjectOrChapter]
   );
 
   const handleSaveAndFetchKey = useCallback(
@@ -1075,11 +1569,24 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
       showNativeToast('Gemini API Key saved locally');
 
       const targetSubject = pendingSubject || activeSubject;
+      const targetChapter = pendingSubject ? pendingChapter : activeChapter;
       if (targetSubject) {
-        void startSubjectQuizFlow(targetSubject, cleaned, questions.length === 0);
+        void startSubjectQuizFlow(
+          targetSubject,
+          cleaned,
+          Object.keys(questionMapRef.current).length === 0,
+          targetChapter
+        );
       }
     },
-    [keyInput, pendingSubject, activeSubject, questions.length, startSubjectQuizFlow]
+    [
+      keyInput,
+      pendingSubject,
+      pendingChapter,
+      activeSubject,
+      activeChapter,
+      startSubjectQuizFlow,
+    ]
   );
 
   const handleOpenSettingsModal = useCallback(() => {
@@ -1104,17 +1611,28 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
   const handleRefreshActiveSubject = useCallback(() => {
     if (!activeSubject) return;
     triggerHaptic(28);
-    const storedKey = loadStoredApiKey();
+    const storedKey = sanitizeGeminiApiKey(loadStoredApiKey());
     if (!storedKey) {
       setPendingSubject(activeSubject);
+      setPendingChapter(activeChapter);
       setKeyInput('');
       setKeyModalError('');
       setIsKeyModalOpen(true);
       return;
     }
-    showNativeToast(`Fetching new NEET ${activeSubject.title} questions...`);
-    void startSubjectQuizFlow(activeSubject, storedKey, true);
-  }, [activeSubject, startSubjectQuizFlow]);
+    const label = activeChapter ? activeChapter.name : activeSubject.title;
+    showNativeToast(`Generating fresh NEET ${label} questions...`);
+    void startSubjectQuizFlow(activeSubject, storedKey, true, activeChapter);
+  }, [activeSubject, activeChapter, startSubjectQuizFlow]);
+
+  const handleForceLoadCurrentSlot = useCallback(() => {
+    if (!activeSubject) return;
+    triggerHaptic(20);
+    cooldownUntilRef.current = 0;
+    setSlotRetryNotice('');
+    setFetchError(null);
+    setAutoLoadTick((t) => t + 1);
+  }, [activeSubject]);
 
   const finishAndShowResults = useCallback(
     (finalAnswersMap?: Record<number, number>) => {
@@ -1139,24 +1657,26 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
       });
 
       const attemptedCount = correctCount + wrongCount;
-      const totalTarget = Math.max(activeSubject.totalQuestions, questions.length);
+      const totalTarget = Math.max(totalTargetQuestions, questions.length);
+      const maxMarks = totalTarget * 4;
       const skippedCount = Math.max(0, totalTarget - attemptedCount);
       const finalScore = correctCount * 4 - wrongCount * 1;
 
       const snapshot: SubjectLatestScore = {
         subjectId: activeSubject.id,
+        chapterName: activeChapter?.name,
         attempted: attemptedCount,
         skipped: skippedCount,
         correct: correctCount,
         wrong: wrongCount,
         score: finalScore,
-        maxMarks: activeSubject.maxMarks,
-        totalQuestions: activeSubject.totalQuestions,
+        maxMarks,
+        totalQuestions: totalTarget,
         completedAt: Date.now(),
       };
 
       saveLatestScore(snapshot);
-      clearActiveAttempt(activeSubject.id);
+      clearActiveAttempt(activeSubject.id, activeChapter?.id || 'all');
       setLatestScores((prev) => ({ ...prev, [activeSubject.id]: snapshot }));
       setAnswersUnlocked(false);
       setMathLockNotice('');
@@ -1164,16 +1684,16 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
       setView('result');
       setCacheVersionTick((t) => t + 1);
       logNativeActivity(
-        `🎯 Completed NEET ${activeSubject.title}: ${finalScore}/${activeSubject.maxMarks} (${attemptedCount} attempted)`
+        `🎯 Completed NEET ${activeSubject.title}${activeChapter ? ` (${activeChapter.name})` : ''}: ${finalScore}/${maxMarks} (${attemptedCount} attempted)`
       );
     },
-    [activeSubject, answers, questions]
+    [activeSubject, activeChapter, answers, questions, totalTargetQuestions]
   );
 
   const handleGoToQuestion = useCallback(
     (nextIndex: number, dir: 'next' | 'prev') => {
       if (!activeSubject) return;
-      if (nextIndex < 0 || nextIndex >= activeSubject.totalQuestions) return;
+      if (nextIndex < 0 || nextIndex >= totalTargetQuestions) return;
       if (autoAdvanceTimerRef.current !== null) {
         window.clearTimeout(autoAdvanceTimerRef.current);
         autoAdvanceTimerRef.current = null;
@@ -1181,25 +1701,42 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
       setJustLockedOption(null);
       setSlideDirection(dir);
       setCurrentIndex(nextIndex);
-      saveActiveAttempt({
-        subjectId: activeSubject.id,
-        currentIndex: nextIndex,
-        answers,
-        updatedAt: Date.now(),
-      });
+      saveActiveAttempt(activeSubject.id, activeChapter?.id || 'all', nextIndex, answers);
     },
-    [activeSubject, answers]
+    [activeSubject, activeChapter, totalTargetQuestions, answers]
+  );
+
+  const handleJumpToSection = useCallback(
+    (sec: NeetSectionSlice) => {
+      if (!activeSubject) return;
+      triggerHaptic(18);
+      // Jump to first unanswered question in this section (or section start)
+      let targetIdx = sec.startIndex;
+      const secEnd = sec.startIndex + sec.count;
+      for (let i = sec.startIndex; i < secEnd; i++) {
+        const q = questionMapRef.current[i];
+        if (!q || typeof answers[q.id] !== 'number') {
+          targetIdx = i;
+          break;
+        }
+      }
+      const dir = targetIdx >= currentIndex ? 'next' : 'prev';
+      handleGoToQuestion(targetIdx, dir);
+      cooldownUntilRef.current = 0;
+      setAutoLoadTick((t) => t + 1);
+    },
+    [activeSubject, answers, currentIndex, handleGoToQuestion]
   );
 
   // Immediate Option Lock + Auto-Advance Right-to-Left
   const handleSelectOption = useCallback(
     (optionIndex: number) => {
       if (!activeSubject) return;
-      const currentQuestion = questions[currentIndex];
-      if (!currentQuestion) return;
+      const currentQ = questionMapRef.current[currentIndex];
+      if (!currentQ) return;
 
       // If already locked, do not allow changing the locked option
-      if (typeof answers[currentQuestion.id] === 'number') {
+      if (typeof answers[currentQ.id] === 'number') {
         triggerHaptic(14);
         return;
       }
@@ -1207,20 +1744,25 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
       triggerHaptic(24);
       const updatedAnswers = {
         ...answers,
-        [currentQuestion.id]: optionIndex,
+        [currentQ.id]: optionIndex,
       };
       setAnswers(updatedAnswers);
       setJustLockedOption(optionIndex);
 
       const nextIdx = currentIndex + 1;
-      const isLastTargetQuestion = nextIdx >= activeSubject.totalQuestions;
+      const isLastTargetQuestion = nextIdx >= totalTargetQuestions;
 
-      saveActiveAttempt({
-        subjectId: activeSubject.id,
-        currentIndex: isLastTargetQuestion ? currentIndex : nextIdx,
-        answers: updatedAnswers,
-        updatedAt: Date.now(),
-      });
+      saveActiveAttempt(
+        activeSubject.id,
+        activeChapter?.id || 'all',
+        isLastTargetQuestion ? currentIndex : nextIdx,
+        updatedAnswers
+      );
+
+      // Trigger 'Pre-fetch Next' to cache the next 5 questions in the background as the user answers
+      if (!isLastTargetQuestion) {
+        prefetchNextFiveQuestions(nextIdx);
+      }
 
       if (autoAdvanceTimerRef.current !== null) {
         window.clearTimeout(autoAdvanceTimerRef.current);
@@ -1237,7 +1779,15 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
         }
       }, 250);
     },
-    [activeSubject, questions, currentIndex, answers, finishAndShowResults]
+    [
+      activeSubject,
+      activeChapter,
+      currentIndex,
+      totalTargetQuestions,
+      answers,
+      finishAndShowResults,
+      prefetchNextFiveQuestions,
+    ]
   );
 
   // Touch swipe handlers for Right-to-Left / Left-to-Right question transitions
@@ -1263,7 +1813,7 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
 
     if (!isHorizontalSwipe) return;
 
-    if (dx < 0 && currentIndex + 1 < activeSubject.totalQuestions) {
+    if (dx < 0 && currentIndex + 1 < totalTargetQuestions) {
       triggerHaptic(16);
       handleGoToQuestion(currentIndex + 1, 'next');
     } else if (dx > 0 && currentIndex > 0) {
@@ -1273,53 +1823,18 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
   };
 
   const handleOpenMathLock = useCallback(() => {
-    triggerHaptic(22);
-    const a = Math.floor(100 + Math.random() * 900);
-    const b = Math.floor(100 + Math.random() * 900);
-    setMathFactorA(a);
-    setMathFactorB(b);
-    setMathInput('');
-    setMathLockNotice('');
-    setIsMathModalOpen(true);
-  }, []);
-
-  const handleDismissMathLock = useCallback(() => {
-    triggerHaptic(20);
+    triggerHaptic(35);
+    romanticAudio.playChime();
     setIsMathModalOpen(false);
-    setAnswersUnlocked(false);
-    setMathLockNotice('Try by yourself');
+    setAnswersUnlocked(true);
+    setMathLockNotice('');
+    showNativeToast('Answers Unlocked! Reviewing NCERT explanations');
   }, []);
-
-  const handleVerifyMathLock = useCallback(
-    (e: React.FormEvent) => {
-      e.preventDefault();
-      const expected = mathFactorA * mathFactorB;
-      const entered = Number(mathInput.trim().replace(/,/g, ''));
-      if (
-        mathInput.trim().length > 0 &&
-        Number.isInteger(entered) &&
-        entered === expected
-      ) {
-        triggerHaptic(35);
-        romanticAudio.playChime();
-        setIsMathModalOpen(false);
-        setAnswersUnlocked(true);
-        setMathLockNotice('');
-        showNativeToast('Answers Unlocked! Reviewing NCERT explanations');
-      } else {
-        triggerHaptic(35);
-        setIsMathModalOpen(false);
-        setAnswersUnlocked(false);
-        setMathLockNotice('Try by yourself');
-      }
-    },
-    [mathFactorA, mathFactorB, mathInput]
-  );
 
   // Computed Result Breakdown
   const resultMetrics = useMemo(() => {
-    const totalTarget = activeSubject?.totalQuestions || questions.length || 45;
-    const maxMarks = activeSubject?.maxMarks || totalTarget * 4;
+    const totalTarget = totalTargetQuestions || questions.length || 45;
+    const maxMarks = effectiveMaxMarks || totalTarget * 4;
     let correct = 0;
     let wrong = 0;
     questions.forEach((q) => {
@@ -1341,7 +1856,7 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
       wrong,
       score,
     };
-  }, [activeSubject, questions, answers]);
+  }, [totalTargetQuestions, effectiveMaxMarks, questions, answers]);
 
   // Subject cards metadata snapshot
   const subjectMetaMap = useMemo(() => {
@@ -1358,8 +1873,8 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
       full_mock: { cachedCount: 0, activeAttemptCount: 0 },
     };
     NEET_SUBJECTS.forEach((s) => {
-      const c = loadSubjectCache(s.id);
-      const a = loadActiveAttempt(s.id);
+      const c = loadSubjectCache(s.id, 'all');
+      const a = loadActiveAttempt(s.id, 'all');
       map[s.id] = {
         cachedCount: c ? c.questions.length : 0,
         activeAttemptCount: a ? Object.keys(a.answers || {}).length : 0,
@@ -1368,9 +1883,29 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
     return map;
   }, [cacheVersionTick]);
 
-  const currentQuestion = questions[currentIndex] || null;
-  const totalTargetQuestions = activeSubject?.totalQuestions || 45;
+  const currentQuestion = questionMap[currentIndex] || null;
   const attemptedSoFarCount = Object.keys(answers).length;
+  const currentSectionObj = useMemo(() => {
+    return (
+      activeSections.find(
+        (s) => currentIndex >= s.startIndex && currentIndex < s.startIndex + s.count
+      ) || activeSections[0] || null
+    );
+  }, [activeSections, currentIndex]);
+
+  // Count how many of the next 5 questions ahead of currentIndex are already cached in IndexedDB
+  const nextFiveCachedStats = useMemo(() => {
+    if (!currentSectionObj) return { cachedNext5: 0, targetNext5: 0 };
+    const secEnd = currentSectionObj.startIndex + currentSectionObj.count;
+    const start = currentIndex + 1;
+    const end = Math.min(secEnd, start + PREFETCH_NEXT_SIZE);
+    const targetNext5 = Math.max(0, end - start);
+    let cachedNext5 = 0;
+    for (let i = start; i < end; i++) {
+      if (questionMap[i]) cachedNext5 += 1;
+    }
+    return { cachedNext5, targetNext5 };
+  }, [currentSectionObj, currentIndex, questionMap]);
 
   return (
     <div
@@ -1457,7 +1992,7 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
             </div>
           </header>
 
-          {/* Subtle API Key status bar */}
+          {/* Subtle API Key & IndexedDB Offline Cache status bar */}
           <div
             style={{
               backgroundColor: 'var(--card)',
@@ -1466,17 +2001,23 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
             className="rounded-2xl border px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs shrink-0"
           >
             <div className="flex items-center gap-2 min-w-0">
-              <KeyRound
-                className="w-4 h-4 shrink-0"
-                style={{ color: apiKey ? '#10b981' : 'var(--accent)' }}
-              />
+              {isOffline ? (
+                <WifiOff className="w-4 h-4 shrink-0 text-amber-500" />
+              ) : (
+                <Database
+                  className="w-4 h-4 shrink-0"
+                  style={{ color: apiKey || idbHydrated ? '#10b981' : 'var(--accent)' }}
+                />
+              )}
               <span
                 style={{ color: 'var(--text-soft)' }}
                 className="truncate font-medium"
               >
-                {apiKey
-                  ? 'Gemini API Key saved on device · Instant NCERT fetch active'
-                  : 'Tap any subject below to set your Gemini API Key & start'}
+                {isOffline
+                  ? 'Offline Mode · Cached subjects load instantly from IndexedDB'
+                  : apiKey
+                    ? 'IndexedDB Offline Cache + Next-5 Pre-fetch active'
+                    : 'Tap any subject to set your Gemini API Key (cached sets work offline)'}
               </span>
             </div>
             <button
@@ -1568,7 +2109,7 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                           )}
                         {meta.cachedCount > 0 && (
                           <span>
-                            Cached: {meta.cachedCount}/{subj.totalQuestions} Qs
+                            IndexedDB Offline: {meta.cachedCount}/{subj.totalQuestions} Qs
                           </span>
                         )}
                         {meta.cachedCount > 0 && latest && (
@@ -1643,7 +2184,9 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                   style={{ color: 'var(--text-soft)' }}
                   className="text-[11px] truncate max-w-[140px] sm:max-w-[190px]"
                 >
-                  {activeSubject.title}
+                  {activeChapter
+                    ? `${activeSubject.title} · ${activeChapter.name}`
+                    : activeSubject.title}
                 </p>
               </div>
             </div>
@@ -1653,7 +2196,7 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                 type="button"
                 onClick={handleRefreshActiveSubject}
                 aria-label="Refresh Subject Questions"
-                title="Clear cache & fetch new questions for this subject"
+                title="Clear cache & fetch brand-new questions"
                 style={{
                   backgroundColor: 'var(--card-subtle)',
                   borderColor: 'var(--card-border)',
@@ -1682,6 +2225,39 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
               </button>
             </div>
           </header>
+
+          {/* Multi-Section Switcher Bar (Complete Biology / Full NEET Mock Test) */}
+          {activeSections.length > 1 && (
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 shrink-0 no-scrollbar">
+              {activeSections.map((sec) => {
+                const isActiveSec = currentSectionObj?.key === sec.key;
+                let secLoaded = 0;
+                for (let i = sec.startIndex; i < sec.startIndex + sec.count; i++) {
+                  if (questionMap[i]) secLoaded += 1;
+                }
+                return (
+                  <button
+                    key={sec.key}
+                    type="button"
+                    onClick={() => handleJumpToSection(sec)}
+                    style={{
+                      backgroundColor: isActiveSec ? 'var(--accent)' : 'var(--card)',
+                      borderColor: isActiveSec ? 'var(--accent)' : 'var(--card-border)',
+                      color: isActiveSec ? 'var(--accent-text)' : 'var(--text)',
+                    }}
+                    className="min-h-[38px] px-3 rounded-xl border text-xs font-bold whitespace-nowrap flex items-center gap-1.5 shrink-0 cursor-pointer active:scale-95 transition-all touch-manipulation"
+                  >
+                    <span>{sec.label}</span>
+                    <span
+                      className="text-[10px] font-mono tabular-nums opacity-85"
+                    >
+                      {secLoaded}/{sec.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Thin Progress Strip */}
           <div
@@ -1740,6 +2316,7 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                     onClick={() => {
                       triggerHaptic(22);
                       setPendingSubject(activeSubject);
+                      setPendingChapter(activeChapter);
                       setKeyInput(apiKey);
                       setKeyModalError('');
                       setIsKeyModalOpen(true);
@@ -1790,17 +2367,51 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                     style={{ color: 'var(--text)' }}
                     className="font-serif text-lg font-bold"
                   >
-                    Preparing {activeSubject.title} Paper...
+                    {questions.length > 0
+                      ? `Loading Question ${currentIndex + 1}...`
+                      : `Preparing ${activeChapter ? activeChapter.name : activeSubject.title}...`}
                   </h2>
                   <p
                     style={{ color: 'var(--text-soft)' }}
                     className="text-xs leading-relaxed max-w-xs mx-auto"
                   >
-                    {questions.length > 0
-                      ? `Loading batch for Question ${currentIndex + 1} (${questions.length}/${totalTargetQuestions} ready)...`
-                      : 'Generating first 15 strict NCERT Class 11 & 12 MCQs with Gemini 2.5 Flash...'}
+                    {slotRetryNotice
+                      ? slotRetryNotice
+                      : questions.length > 0
+                        ? `Auto-loading next NCERT questions (${questions.length}/${totalTargetQuestions} ready${loadingStatusLabel ? ` · ${loadingStatusLabel}` : ''})...`
+                        : 'Fast-loading first 6 strict NCERT Class 11 & 12 NEET MCQs...'}
                   </p>
                 </div>
+
+                {questions.length > 0 && (
+                  <div className="flex items-center justify-center gap-2 pt-1">
+                    {currentIndex > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleGoToQuestion(currentIndex - 1, 'prev')}
+                        style={{
+                          backgroundColor: 'var(--card-subtle)',
+                          borderColor: 'var(--card-border)',
+                          color: 'var(--text)',
+                        }}
+                        className="min-h-[42px] px-4 rounded-xl border text-xs font-bold cursor-pointer"
+                      >
+                        Prev Question
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleForceLoadCurrentSlot}
+                      style={{
+                        backgroundColor: 'var(--accent)',
+                        color: 'var(--accent-text)',
+                      }}
+                      className="min-h-[42px] px-4 rounded-xl text-xs font-bold cursor-pointer active:scale-95 transition-transform"
+                    >
+                      Load Now
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               /* Single-Question Scrollable Card with Right-to-Left Slide Transition */
@@ -1928,12 +2539,39 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                     <span>Prev</span>
                   </button>
 
-                  <span
-                    style={{ color: 'var(--text-soft)' }}
-                    className="text-[11px] font-medium tabular-nums text-center"
-                  >
-                    {attemptedSoFarCount} attempted · Swipe or tap option
-                  </span>
+                  <div className="flex flex-col items-center gap-0.5 text-center">
+                    <span
+                      style={{ color: 'var(--text-soft)' }}
+                      className="text-[11px] font-medium tabular-nums"
+                    >
+                      {attemptedSoFarCount} attempted · {questions.length}/{totalTargetQuestions} in IndexedDB
+                    </span>
+                    {nextFiveCachedStats.targetNext5 > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          triggerHaptic(14);
+                          prefetchNextFiveQuestions(currentIndex);
+                        }}
+                        style={{
+                          color:
+                            nextFiveCachedStats.cachedNext5 >= nextFiveCachedStats.targetNext5
+                              ? '#10b981'
+                              : 'var(--accent)',
+                        }}
+                        className="text-[10px] font-bold flex items-center gap-1 cursor-pointer hover:underline"
+                      >
+                        <Zap className="w-3 h-3" />
+                        <span>
+                          {isPrefetchingNextFive || isFetchingBackground
+                            ? `Pre-fetching next ${PREFETCH_NEXT_SIZE} Qs...`
+                            : nextFiveCachedStats.cachedNext5 >= nextFiveCachedStats.targetNext5
+                              ? `Next ${nextFiveCachedStats.targetNext5} Qs cached offline ✓`
+                              : `Pre-fetch Next (${nextFiveCachedStats.cachedNext5}/${nextFiveCachedStats.targetNext5} cached)`}
+                        </span>
+                      </button>
+                    )}
+                  </div>
 
                   <button
                     type="button"
@@ -1993,13 +2631,17 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                   style={{ color: 'var(--text)' }}
                   className="font-serif text-base sm:text-lg font-bold truncate"
                 >
-                  {activeSubject.title} Result
+                  {activeChapter
+                    ? `${activeChapter.name} Result`
+                    : `${activeSubject.title} Result`}
                 </h1>
                 <p
                   style={{ color: 'var(--text-soft)' }}
                   className="text-[11px] truncate"
                 >
-                  NTA NEET UG Official Marking (+4 / -1 / 0)
+                  {activeChapter
+                    ? `${activeSubject.title} · Class ${activeChapter.classLevel} NCERT · +4 / -1`
+                    : 'NTA NEET UG Official Marking (+4 / -1 / 0)'}
                 </p>
               </div>
             </div>
@@ -2141,7 +2783,7 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
               </div>
             </div>
 
-            {/* Action Buttons: View Answers (with 3-Digit Math Lock) & Back to Subjects */}
+            {/* Action Buttons: View Answers & Back to Subjects */}
             <div className="space-y-2.5 pt-2">
               {!answersUnlocked ? (
                 <button
@@ -2153,20 +2795,13 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                   }}
                   className="w-full min-h-[48px] rounded-2xl font-bold text-sm flex items-center justify-center gap-2 shadow-md cursor-pointer active:scale-[0.985] transition-transform touch-manipulation"
                 >
-                  <Lock className="w-4 h-4" />
+                  <BookOpen className="w-4 h-4" />
                   <span>View Answers</span>
                 </button>
               ) : (
                 <div className="py-2 px-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-500 text-xs font-bold flex items-center justify-center gap-1.5">
                   <Unlock className="w-4 h-4" />
                   <span>Answer Key &amp; NCERT Explanations Unlocked Below</span>
-                </div>
-              )}
-
-              {mathLockNotice && !answersUnlocked && (
-                <div className="py-2.5 px-3.5 rounded-xl bg-amber-500/15 border border-amber-500/35 text-amber-500 text-xs font-bold flex items-center justify-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                  <span>{mathLockNotice}</span>
                 </div>
               )}
 
@@ -2245,7 +2880,7 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                         style={{ color: 'var(--accent)' }}
                         className="font-bold tabular-nums"
                       >
-                        Q{idx + 1}
+                        Q{q.id}
                         {q.subjectTag ? ` · ${q.subjectTag}` : ''}
                       </span>
 
@@ -2336,6 +2971,190 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
               })}
             </section>
           )}
+        </div>
+      )}
+
+      {/* ==================== 3.5 NCERT CHAPTER PICKER MODAL (CLASS 11 & 12) ==================== */}
+      {chapterPickerSubject && (
+        <div
+          onClick={() => setChapterPickerSubject(null)}
+          className="fixed inset-0 z-[1390] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-2.5 sm:p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: 'var(--card-solid)',
+              borderColor: 'var(--card-border)',
+              boxShadow: '0 14px 40px rgba(0,0,0,0.55)',
+            }}
+            className="w-full max-w-md max-h-[84dvh] rounded-3xl border p-4 sm:p-5 flex flex-col gap-3.5"
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  style={{
+                    backgroundColor: 'var(--card-subtle)',
+                    borderColor: 'var(--card-border)',
+                    color: 'var(--accent)',
+                  }}
+                  className="w-10 h-10 rounded-xl border flex items-center justify-center shrink-0"
+                >
+                  <Layers className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h2
+                    style={{ color: 'var(--text)' }}
+                    className="font-serif text-base sm:text-lg font-bold truncate"
+                  >
+                    {chapterPickerSubject.title} Chapters
+                  </h2>
+                  <p
+                    style={{ color: 'var(--text-soft)' }}
+                    className="text-[11px] truncate"
+                  >
+                    NCERT Class 11 &amp; 12 Rationalised Syllabus
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChapterPickerSubject(null)}
+                aria-label="Close chapter picker"
+                style={{
+                  backgroundColor: 'var(--card-subtle)',
+                  borderColor: 'var(--card-border)',
+                  color: 'var(--text)',
+                }}
+                className="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* 1-Tap Full Syllabus Primary Button */}
+            {(() => {
+              const allCache = loadSubjectCache(chapterPickerSubject.id, 'all');
+              const allAttempt = loadActiveAttempt(chapterPickerSubject.id, 'all');
+              const cachedCnt = allCache ? allCache.questions.length : 0;
+              const attemptedCnt = allAttempt ? Object.keys(allAttempt.answers || {}).length : 0;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(22);
+                    launchSubjectOrChapter(chapterPickerSubject, null);
+                  }}
+                  style={{
+                    backgroundColor: 'var(--accent)',
+                    color: 'var(--accent-text)',
+                  }}
+                  className="w-full min-h-[54px] px-4 py-3 rounded-2xl text-left flex items-center justify-between gap-2 shadow-sm cursor-pointer active:scale-[0.985] transition-transform shrink-0"
+                >
+                  <div className="min-w-0">
+                    <div className="text-sm font-bold truncate">
+                      All Chapters (Full Syllabus)
+                    </div>
+                    <div className="text-[11px] opacity-90 tabular-nums">
+                      {chapterPickerSubject.totalQuestions} Qs · {chapterPickerSubject.maxMarks} Marks
+                      {cachedCnt > 0 ? ` · ${cachedCnt} ready` : ''}
+                      {attemptedCnt > 0 ? ` · ${attemptedCnt} answered` : ''}
+                    </div>
+                  </div>
+                  <ChevronRight className="w-5 h-5 shrink-0" />
+                </button>
+              );
+            })()}
+
+            {/* Class 11 / 12 Filter Tabs */}
+            <div className="grid grid-cols-3 gap-1.5 shrink-0">
+              {([
+                { key: 'all', label: 'All Classes' },
+                { key: 11, label: 'Class 11' },
+                { key: 12, label: 'Class 12' },
+              ] as const).map((tab) => {
+                const active = chapterClassFilter === tab.key;
+                return (
+                  <button
+                    key={String(tab.key)}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(14);
+                      setChapterClassFilter(tab.key);
+                    }}
+                    style={{
+                      backgroundColor: active ? 'var(--accent)' : 'var(--card-subtle)',
+                      borderColor: active ? 'var(--accent)' : 'var(--card-border)',
+                      color: active ? 'var(--accent-text)' : 'var(--text)',
+                    }}
+                    className="min-h-[38px] rounded-xl border text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Scrollable Chapter List */}
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-0.5">
+              {getChaptersForSubject(chapterPickerSubject.id)
+                .filter((ch) =>
+                  chapterClassFilter === 'all' ? true : ch.classLevel === chapterClassFilter
+                )
+                .map((ch) => {
+                  const chCache = loadSubjectCache(chapterPickerSubject.id, ch.id);
+                  const chCachedCnt = chCache ? chCache.questions.length : 0;
+                  return (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => {
+                        triggerHaptic(20);
+                        launchSubjectOrChapter(chapterPickerSubject, ch);
+                      }}
+                      style={{
+                        backgroundColor: 'var(--card-subtle)',
+                        borderColor: 'var(--card-border)',
+                        color: 'var(--text)',
+                      }}
+                      className="w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-2.5 hover:border-[var(--accent)] active:scale-[0.985] transition-all cursor-pointer"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs sm:text-[13px] font-bold leading-snug">
+                          {ch.name}
+                        </div>
+                        <div
+                          style={{ color: 'var(--text-soft)' }}
+                          className="text-[11px] font-medium flex items-center gap-1.5 mt-0.5"
+                        >
+                          <span>Class {ch.classLevel}</span>
+                          {ch.subjectArea && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span>{ch.subjectArea}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>45 Qs</span>
+                          {chCachedCnt > 0 && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-emerald-500 font-semibold">
+                                {chCachedCnt} ready
+                              </span>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <ChevronRight
+                        className="w-4 h-4 shrink-0"
+                        style={{ color: 'var(--text-soft)' }}
+                      />
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
         </div>
       )}
 
@@ -2437,11 +3256,13 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                       setIsKeyModalOpen(false);
                       showNativeToast('Using AI Studio Built-in Gemini Key');
                       const targetSubject = pendingSubject || activeSubject;
+                      const targetChapter = pendingSubject ? pendingChapter : activeChapter;
                       if (targetSubject) {
                         void startSubjectQuizFlow(
                           targetSubject,
                           proxyToken,
-                          questions.length === 0
+                          Object.keys(questionMapRef.current).length === 0,
+                          targetChapter
                         );
                       }
                     }}
@@ -2488,104 +3309,6 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                   className="min-h-[44px] px-5 rounded-xl text-xs font-bold shadow-sm cursor-pointer active:scale-95 transition-transform"
                 >
                   Save &amp; Fetch
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== 5. 3-DIGIT MATH LOCK MODAL ("VIEW ANSWERS") ==================== */}
-      {isMathModalOpen && (
-        <div
-          onClick={handleDismissMathLock}
-          className="fixed inset-0 z-[1400] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            style={{
-              backgroundColor: 'var(--card-solid)',
-              borderColor: 'var(--card-border)',
-              boxShadow: '0 12px 36px rgba(0,0,0,0.55)',
-            }}
-            className="w-full max-w-sm rounded-3xl border p-5 sm:p-6 space-y-4 text-center"
-          >
-            <div
-              style={{
-                backgroundColor: 'var(--card-subtle)',
-                borderColor: 'var(--card-border)',
-                color: 'var(--accent)',
-              }}
-              className="w-12 h-12 rounded-2xl border flex items-center justify-center mx-auto"
-            >
-              <Lock className="w-5 h-5" />
-            </div>
-
-            <div className="space-y-1">
-              <h2
-                style={{ color: 'var(--text)' }}
-                className="font-serif text-lg font-bold"
-              >
-                Unlock Answer Key
-              </h2>
-              <p
-                style={{ color: 'var(--text-soft)' }}
-                className="text-xs"
-              >
-                Solve this 3-digit multiplication to view NCERT answers:
-              </p>
-            </div>
-
-            <div
-              style={{
-                backgroundColor: 'var(--card-subtle)',
-                borderColor: 'var(--card-border)',
-                color: 'var(--text)',
-              }}
-              className="py-3.5 px-4 rounded-2xl border font-mono text-2xl font-bold tabular-nums tracking-wider"
-            >
-              {mathFactorA} × {mathFactorB} = ?
-            </div>
-
-            <form onSubmit={handleVerifyMathLock} className="space-y-3">
-              <input
-                type="number"
-                inputMode="numeric"
-                value={mathInput}
-                onChange={(e) => setMathInput(e.target.value)}
-                placeholder="Enter exact product"
-                autoFocus
-                style={{
-                  backgroundColor: 'var(--input-bg)',
-                  borderColor: 'var(--card-border)',
-                  color: 'var(--text)',
-                }}
-                className="w-full min-h-[48px] px-4 rounded-2xl border text-center text-base font-mono font-bold tabular-nums focus:outline-none focus:border-[var(--accent)]"
-              />
-
-              <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleDismissMathLock}
-                  style={{
-                    backgroundColor: 'var(--card-subtle)',
-                    borderColor: 'var(--card-border)',
-                    color: 'var(--text)',
-                  }}
-                  className="min-h-[44px] rounded-xl border text-xs font-bold cursor-pointer"
-                >
-                  Cancel
-                </button>
-
-                <button
-                  type="submit"
-                  style={{
-                    backgroundColor: 'var(--accent)',
-                    color: 'var(--accent-text)',
-                  }}
-                  className="min-h-[44px] rounded-xl text-xs font-bold shadow-sm cursor-pointer active:scale-95 transition-transform"
-                >
-                  Unlock Answers
                 </button>
               </div>
             </form>

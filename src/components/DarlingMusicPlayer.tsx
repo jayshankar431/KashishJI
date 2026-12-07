@@ -5788,10 +5788,17 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     } catch {}
   }, []);
 
+  const [showInlineArtworkLyrics, setShowInlineArtworkLyrics] = useState<boolean>(false);
+  const [selectedArtistForProfile, setSelectedArtistForProfile] = useState<string | null>(null);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     window.__kashishConsumeMusicPlayerBack = () => {
       if (activeTab !== 'melodies') return false;
+      if (selectedArtistForProfile) {
+        setSelectedArtistForProfile(null);
+        return true;
+      }
       if (trackForPlaylistModal) {
         setTrackForPlaylistModal(null);
         return true;
@@ -5814,6 +5821,10 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       }
       if (isVideoFullscreen) {
         setIsVideoFullscreen(false);
+        return true;
+      }
+      if (isNowPlayingOpen && showInlineArtworkLyrics) {
+        setShowInlineArtworkLyrics(false);
         return true;
       }
       if (isNowPlayingOpen && isAppleSheetDrawerOpen) {
@@ -5863,6 +5874,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     isSearchFocused,
     isSleepMenuOpen,
     isVideoFullscreen,
+    selectedArtistForProfile,
+    showInlineArtworkLyrics,
     trackForPlaylistModal,
     ytmView,
   ]);
@@ -5933,52 +5946,99 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     };
   }, [isMelodiesPage, currentTrack?.videoId, homeQuickPicks, activeQueueList]);
 
-  // Guaranteed opaque dark ambient CSS token overrides scoped strictly to the Music Player
-  // so the player display NEVER becomes transparent and ALWAYS renders a crisp dark gradient matched to coverAmbientRgb.
-  const musicPlayerDarkThemeVars = useMemo(
-    () =>
-      ({
-        '--ytm-bg': '#08070d',
-        '--ytm-surface': 'rgba(20, 17, 30, 0.94)',
-        '--ytm-surface-elevated': '#191526',
-        '--ytm-surface-hover': 'rgba(255, 255, 255, 0.1)',
-        '--ytm-border': 'rgba(255, 255, 255, 0.12)',
-        '--ytm-text': '#f8fafc',
-        '--ytm-text-muted': 'rgba(226, 232, 240, 0.74)',
-        '--ytm-accent': '#ff3b6b',
-        '--ytm-accent-soft': 'rgba(255, 59, 107, 0.22)',
-        '--ytm-accent-text': '#ffffff',
-        '--ytm-chip-bg': 'rgba(255, 255, 255, 0.1)',
-        '--ytm-chip-text': '#f1f5f9',
-        '--ytm-chip-active-bg': '#ffffff',
-        '--ytm-chip-active-text': '#09080f',
-        '--ytm-input-bg': 'rgba(26, 22, 38, 0.96)',
-        '--ytm-sheet-bg': '#14111f',
-        '--ytm-backdrop': 'rgba(5, 4, 10, 0.86)',
-      }) as React.CSSProperties,
-    []
-  );
-
+  // Theme-adaptive cover-ambient gradients that layer smoothly over var(--ytm-bg) / var(--ytm-sheet-bg)
+  // so Melodies matches all 5 app themes (Default, Liquid Glass, Glassmorphism, Soft Blush Light, Pastel Lavender).
   const dynamicShellDarkGradient = useMemo(
     () =>
-      `radial-gradient(130% 72% at 50% -8%, rgba(${coverAmbientRgb}, 0.52) 0%, rgba(${coverAmbientRgb}, 0.22) 38%, rgba(11, 9, 18, 0.96) 72%, #08070d 100%)`,
+      `radial-gradient(130% 72% at 50% -8%, rgba(${coverAmbientRgb}, 0.28) 0%, rgba(${coverAmbientRgb}, 0.10) 42%, transparent 78%)`,
     [coverAmbientRgb]
   );
   const dynamicNowPlayingDarkGradient = useMemo(
     () =>
-      `radial-gradient(135% 88% at 50% 4%, rgba(${coverAmbientRgb}, 0.68) 0%, rgba(${coverAmbientRgb}, 0.30) 42%, rgba(10, 8, 16, 0.97) 78%, #07060b 100%)`,
+      `radial-gradient(135% 88% at 50% 4%, rgba(${coverAmbientRgb}, 0.36) 0%, rgba(${coverAmbientRgb}, 0.14) 46%, transparent 82%)`,
     [coverAmbientRgb]
   );
   const dynamicMiniPlayerDarkGradient = useMemo(
     () =>
-      `linear-gradient(95deg, rgba(${coverAmbientRgb}, 0.44) 0%, rgba(20, 16, 30, 0.98) 58%, #120f1c 100%)`,
+      `linear-gradient(95deg, rgba(${coverAmbientRgb}, 0.24) 0%, transparent 72%)`,
     [coverAmbientRgb]
   );
   const dynamicTopBarDarkGradient = useMemo(
     () =>
-      `linear-gradient(180deg, rgba(${coverAmbientRgb}, 0.28) 0%, rgba(11, 9, 18, 0.96) 100%)`,
+      `linear-gradient(180deg, rgba(${coverAmbientRgb}, 0.18) 0%, transparent 100%)`,
     [coverAmbientRgb]
   );
+
+  // Split multi-artist credit strings (e.g. "Arijit Singh, Shreya Ghoshal & Pritam") into individual clickable artists
+  const splitTrackArtists = useCallback((rawArtist: string): string[] => {
+    const fallback = (rawArtist || 'Music Artist').trim() || 'Music Artist';
+    const parts = fallback
+      .split(/\s*(?:,|&|•|\||\/|\bfeat\.?\b|\bft\.?\b|\band\b|\bx\b)\s*/i)
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0);
+    const unique = Array.from(new Set(parts));
+    return unique.length > 0 ? unique : [fallback];
+  }, []);
+
+  useEffect(() => {
+    setShowInlineArtworkLyrics(false);
+  }, [displayTrack.videoId]);
+
+  // Dedicated Artist Profile Modal State (triggered when tapping any individual artist name)
+  const [artistProfileTracks, setArtistProfileTracks] = useState<YouTubeTrack[]>([]);
+  const [isLoadingArtistProfile, setIsLoadingArtistProfile] = useState<boolean>(false);
+
+  const handleOpenArtistProfile = useCallback((artistName: string) => {
+    const clean = artistName.trim();
+    if (!clean) return;
+    triggerHaptic(12);
+    setSelectedArtistForProfile(clean);
+  }, []);
+
+  useEffect(() => {
+    if (!selectedArtistForProfile) return;
+    const artistLower = selectedArtistForProfile.toLowerCase();
+    const localPool = [
+      ...QUICK_PICKS_TRACKS,
+      ...recentPlayedTracks,
+      ...favoriteTracks,
+      ...tracks,
+      ...relatedTracks,
+    ];
+    const seen = new Set<string>();
+    const initialMatches: YouTubeTrack[] = [];
+    for (const item of localPool) {
+      if (!item?.videoId || seen.has(item.videoId)) continue;
+      if ((item.artist || '').toLowerCase().includes(artistLower)) {
+        seen.add(item.videoId);
+        initialMatches.push(item);
+      }
+    }
+    setArtistProfileTracks(initialMatches);
+    setIsLoadingArtistProfile(true);
+
+    const controller = new AbortController();
+    void searchYouTubeSongs(`${selectedArtistForProfile} top hit songs`, controller.signal)
+      .then((fetched) => {
+        if (controller.signal.aborted) return;
+        const merged: YouTubeTrack[] = [...initialMatches];
+        for (const t of fetched) {
+          if (t?.videoId && !seen.has(t.videoId)) {
+            seen.add(t.videoId);
+            merged.push(t);
+          }
+        }
+        setArtistProfileTracks(merged);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsLoadingArtistProfile(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [selectedArtistForProfile, recentPlayedTracks, favoriteTracks, tracks, relatedTracks]);
 
   const handleOpenPlaylistModal = useCallback((song: YouTubeTrack) => {
     triggerHaptic(10);
@@ -5990,9 +6050,9 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     if (typeof window === 'undefined') return;
     const paused =
       isMelodiesPage &&
-      (isNowPlayingOpen || isKashishHubOpen || isFullSearchOpen || isSearchFocused);
+      (isNowPlayingOpen || isKashishHubOpen || isFullSearchOpen || isSearchFocused || Boolean(selectedArtistForProfile));
     window.dispatchEvent(new CustomEvent('kashish-overlay-pause', { detail: { paused } }));
-  }, [isMelodiesPage, isNowPlayingOpen, isKashishHubOpen, isFullSearchOpen, isSearchFocused]);
+  }, [isMelodiesPage, isNowPlayingOpen, isKashishHubOpen, isFullSearchOpen, isSearchFocused, selectedArtistForProfile]);
 
   // Keep Melodies top bar & modal inputs pinned cleanly within the visual viewport when mobile keyboards open
   const [vvLayout, setVvLayout] = useState<{ offsetTop: number; height: number | null }>({
@@ -6097,6 +6157,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
     isSleepMenuOpen ||
     isCreatePlaylistOpen ||
     isFullSearchOpen ||
+    Boolean(selectedArtistForProfile) ||
     Boolean(trackForPlaylistModal);
 
   return (
@@ -6104,10 +6165,9 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       style={
         isMelodiesPage
           ? {
-              ...musicPlayerDarkThemeVars,
-              backgroundColor: '#08070d',
+              backgroundColor: 'var(--ytm-bg)',
               backgroundImage: dynamicShellDarkGradient,
-              color: '#f8fafc',
+              color: 'var(--ytm-text)',
               ...(vvLayout.offsetTop > 0
                 ? {
                     top: isTopPinnedSheet
@@ -6128,10 +6188,10 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       className={
         isMelodiesPage
           ? isTopPinnedSheet
-            ? 'ytm-opaque-dark fixed inset-0 top-0 z-[130] w-screen h-[100dvh] pb-0 flex flex-col overflow-hidden select-none'
+            ? 'fixed inset-0 top-0 z-[130] w-screen h-[100dvh] pb-0 flex flex-col overflow-hidden select-none'
             : isElevatedModalOpen
-              ? 'ytm-opaque-dark fixed inset-0 top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-[130] w-full h-[calc(var(--stable-vh,100dvh)-3.5rem-env(safe-area-inset-top,0px))] pb-[calc(3.5rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none'
-              : 'ytm-opaque-dark fixed inset-0 top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-30 w-full h-[calc(var(--stable-vh,100dvh)-3.5rem-env(safe-area-inset-top,0px))] pb-[calc(3.5rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none'
+              ? 'fixed inset-0 top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-[130] w-full h-[calc(var(--stable-vh,100dvh)-3.5rem-env(safe-area-inset-top,0px))] pb-[calc(3.5rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none'
+              : 'fixed inset-0 top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-30 w-full h-[calc(var(--stable-vh,100dvh)-3.5rem-env(safe-area-inset-top,0px))] pb-[calc(3.5rem+env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden select-none'
           : 'fixed -top-[9999px] -left-[9999px] w-px h-px overflow-hidden opacity-0 pointer-events-none'
       }
     >
@@ -6140,11 +6200,11 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
         <div
           ref={searchContainerRef}
           style={{
-            backgroundColor: '#0c0a14',
+            backgroundColor: 'var(--ytm-sheet-bg)',
             backgroundImage: dynamicTopBarDarkGradient,
             borderColor: 'var(--ytm-border)',
           }}
-          className="lg:hidden shrink-0 z-40 border-b"
+          className="lg:hidden shrink-0 z-40 border-b backdrop-blur-md"
         >
           <header className="ytm-header-bare h-14 sm:h-16 px-2.5 sm:px-5 flex items-center justify-between gap-2 sm:gap-3">
             {/* Full-Width Search Trigger Bar -> Opens Full-Screen 3-Stage Search Overlay */}
@@ -6313,6 +6373,29 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               </button>
             </div>
           </header>
+          {/* Subtle Signature Badge — Music Player Header */}
+          <div
+            style={{
+              backgroundColor: 'var(--ytm-bg)',
+              borderColor: 'var(--ytm-border)',
+            }}
+            className="w-full px-3 sm:px-5 py-1 border-b flex items-center justify-center"
+          >
+            <div
+              style={{
+                backgroundColor: 'var(--ytm-surface)',
+                borderColor: 'var(--ytm-border)',
+                color: 'var(--ytm-text-muted)',
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full border text-[10px] sm:text-[11px] font-semibold tracking-wide"
+            >
+              <span>Crafted with</span>
+              <Heart className="w-3 h-3 fill-rose-500 text-rose-500 animate-pulse drop-shadow-[0_0_6px_rgba(244,63,94,0.85)]" />
+              <span style={{ color: 'var(--ytm-text)' }} className="font-bold">
+                by Jay
+              </span>
+            </div>
+          </div>
         </div>
       )}
 
@@ -6339,23 +6422,38 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       )}
 
       {/* ==================== 2. MIDDLE WORKSPACE: DESKTOP SPOTIFY 3-PANE + MOBILE VIEWPORT ==================== */}
-      <div className="relative flex-1 min-h-0 flex lg:gap-2 lg:p-2 lg:bg-[#040407] overflow-hidden">
+      <div
+        style={{ backgroundColor: 'var(--ytm-bg)' }}
+        className="relative flex-1 min-h-0 flex lg:gap-2 lg:p-2 overflow-hidden"
+      >
         {/* ==================== PANE 1 (DESKTOP LEFT): SPOTIFY NAVIGATION & YOUR LIBRARY SIDEBAR ==================== */}
         {keepMelodiesUiMounted && (
           <aside className="hidden lg:flex lg:w-[270px] xl:w-[300px] shrink-0 flex-col gap-2 h-full select-none">
             {/* Top Card: Home & Search Navigation */}
-            <div className="bg-[#121217]/95 border border-white/[0.07] rounded-xl p-2.5 space-y-1 shrink-0">
+            <div
+              style={{
+                backgroundColor: 'var(--ytm-surface)',
+                borderColor: 'var(--ytm-border)',
+              }}
+              className="border rounded-xl p-2.5 space-y-1 shrink-0"
+            >
               <button
                 type="button"
                 onClick={() => {
                   setYtmView('home');
                   setDesktopCenterView('home');
                 }}
-                className={`w-full flex items-center gap-3.5 px-3 py-2.5 rounded-lg text-sm font-bold transition-colors cursor-pointer ${
-                  ytmView !== 'search' && desktopCenterView === 'home'
-                    ? 'bg-white/[0.1] text-white'
-                    : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
-                }`}
+                style={{
+                  backgroundColor:
+                    ytmView !== 'search' && desktopCenterView === 'home'
+                      ? 'var(--ytm-accent-soft)'
+                      : 'transparent',
+                  color:
+                    ytmView !== 'search' && desktopCenterView === 'home'
+                      ? 'var(--ytm-text)'
+                      : 'var(--ytm-text-muted)',
+                }}
+                className="w-full flex items-center gap-3.5 px-3 py-2.5 rounded-lg text-sm font-bold transition-colors cursor-pointer"
               >
                 <Home
                   className="w-5 h-5 shrink-0"
@@ -6374,11 +6472,17 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                 onClick={() => {
                   setIsFullSearchOpen(true);
                 }}
-                className={`w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm font-bold transition-colors cursor-pointer ${
-                  ytmView === 'search' || isFullSearchOpen
-                    ? 'bg-white/[0.1] text-white'
-                    : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
-                }`}
+                style={{
+                  backgroundColor:
+                    ytmView === 'search' || isFullSearchOpen
+                      ? 'var(--ytm-accent-soft)'
+                      : 'transparent',
+                  color:
+                    ytmView === 'search' || isFullSearchOpen
+                      ? 'var(--ytm-text)'
+                      : 'var(--ytm-text-muted)',
+                }}
+                className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-lg text-sm font-bold transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
                   <Search
@@ -6392,14 +6496,26 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                   />
                   <span className="truncate">Search</span>
                 </div>
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-slate-400">
+                <span
+                  style={{
+                    backgroundColor: 'var(--ytm-chip-bg)',
+                    color: 'var(--ytm-text-muted)',
+                  }}
+                  className="text-[10px] font-mono px-1.5 py-0.5 rounded"
+                >
                   ⌘K
                 </span>
               </button>
             </div>
 
             {/* Bottom Card: Spotify "Your Library" Panel */}
-            <div className="bg-[#121217]/95 border border-white/[0.07] rounded-xl flex-1 min-h-0 flex flex-col overflow-hidden">
+            <div
+              style={{
+                backgroundColor: 'var(--ytm-surface)',
+                borderColor: 'var(--ytm-border)',
+              }}
+              className="border rounded-xl flex-1 min-h-0 flex flex-col overflow-hidden"
+            >
               {/* Your Library Header */}
               <div className="px-3.5 pt-3 pb-2 flex items-center justify-between gap-2 shrink-0">
                 <button
@@ -6408,7 +6524,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                     setDesktopCenterView('home');
                     setDesktopLibraryFilter('all');
                   }}
-                  className="flex items-center gap-2.5 text-slate-300 hover:text-white font-bold text-sm transition-colors cursor-pointer"
+                  style={{ color: 'var(--ytm-text)' }}
+                  className="flex items-center gap-2.5 font-bold text-sm transition-colors cursor-pointer"
                   title="Your Library"
                 >
                   <Library className="w-5 h-5 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
@@ -6418,7 +6535,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                   <button
                     type="button"
                     onClick={() => setIsCreatePlaylistOpen(true)}
-                    className="w-7 h-7 rounded-full hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    style={{ color: 'var(--ytm-text-muted)' }}
+                    className="w-7 h-7 rounded-full hover:opacity-85 flex items-center justify-center transition-colors cursor-pointer"
                     title="Create new playlist"
                     aria-label="Create new playlist"
                   >
@@ -6427,7 +6545,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                   <button
                     type="button"
                     onClick={() => setIsKashishHubOpen(true)}
-                    className="w-7 h-7 rounded-full hover:bg-white/10 text-slate-300 hover:text-white flex items-center justify-center transition-colors cursor-pointer"
+                    style={{ color: 'var(--ytm-text-muted)' }}
+                    className="w-7 h-7 rounded-full hover:opacity-85 flex items-center justify-center transition-colors cursor-pointer"
                     title="Open full-screen Library view"
                     aria-label="Open full-screen Library view"
                   >
@@ -6452,11 +6571,11 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                       key={tab.id}
                       type="button"
                       onClick={() => setDesktopLibraryFilter(tab.id)}
-                      className={`px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-white text-black font-bold'
-                          : 'bg-white/[0.07] text-slate-300 hover:bg-white/[0.12]'
-                      }`}
+                      style={{
+                        backgroundColor: active ? 'var(--ytm-chip-active-bg)' : 'var(--ytm-chip-bg)',
+                        color: active ? 'var(--ytm-chip-active-text)' : 'var(--ytm-chip-text)',
+                      }}
+                      className="px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer"
                     >
                       {tab.label}
                     </button>
@@ -6668,12 +6787,20 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
         {keepMelodiesUiMounted && (
           <div
             style={{
+              backgroundColor: 'var(--ytm-surface)',
               backgroundImage: dynamicShellDarkGradient,
+              borderColor: 'var(--ytm-border)',
             }}
-            className="flex-1 min-w-0 h-full flex flex-col overflow-hidden lg:bg-[#121217] lg:border lg:border-white/[0.07] lg:rounded-xl"
+            className="flex-1 min-w-0 h-full flex flex-col overflow-hidden lg:border lg:rounded-xl"
           >
             {/* DESKTOP SPOTIFY STICKY TOP HEADER BAR (VISIBLE ON lg:) */}
-            <header className="hidden lg:flex items-center justify-between gap-4 px-6 py-3 bg-black/25 backdrop-blur-md border-b border-white/[0.06] shrink-0 z-20">
+            <header
+              style={{
+                backgroundColor: 'var(--ytm-sheet-bg)',
+                borderColor: 'var(--ytm-border)',
+              }}
+              className="hidden lg:flex items-center justify-between gap-4 px-6 py-3 backdrop-blur-md border-b shrink-0 z-20"
+            >
               {/* Left: Back/Home Navigation + Inline Spotify Search Input Pill */}
               <div className="flex items-center gap-3 flex-1 max-w-xl min-w-0">
                 {(ytmView === 'search' || desktopCenterView !== 'home') && (
@@ -6683,7 +6810,11 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                       setYtmView('home');
                       setDesktopCenterView('home');
                     }}
-                    className="w-8 h-8 rounded-full bg-black/50 hover:bg-black/80 text-white flex items-center justify-center transition-colors cursor-pointer shrink-0"
+                    style={{
+                      backgroundColor: 'var(--ytm-surface-elevated)',
+                      color: 'var(--ytm-text)',
+                    }}
+                    className="w-8 h-8 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0"
                     title="Back to Home"
                   >
                     <ArrowLeft className="w-4 h-4" />
@@ -6693,16 +6824,21 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                 {/* Desktop Spotify Search Bar (Supports Direct Typing + Full Search Modal Button) */}
                 <form
                   onSubmit={handleSearchSubmit}
-                  className="flex-1 min-w-0 h-10 px-3.5 rounded-full bg-[#24242d]/90 hover:bg-[#2a2a35] focus-within:bg-[#2a2a35] focus-within:ring-2 focus-within:ring-white/25 border border-white/[0.07] flex items-center gap-2.5 transition-all"
+                  style={{
+                    backgroundColor: 'var(--ytm-input-bg)',
+                    borderColor: 'var(--ytm-border)',
+                  }}
+                  className="flex-1 min-w-0 h-10 px-3.5 rounded-full border flex items-center gap-2.5 transition-all"
                 >
-                  <Search className="w-4 h-4 text-slate-300 shrink-0" />
+                  <Search className="w-4 h-4 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
                   <input
                     ref={searchInputRef}
                     type="text"
                     value={searchQuery}
                     onChange={handleSearchInputChange}
                     placeholder="What do you want to play?"
-                    className="flex-1 min-w-0 bg-transparent text-sm text-white placeholder:text-slate-400 outline-none"
+                    style={{ color: 'var(--ytm-text)' }}
+                    className="flex-1 min-w-0 bg-transparent text-sm outline-none"
                   />
                   {searchQuery.trim() && (
                     <button
@@ -6711,7 +6847,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                         setSearchQuery('');
                         setYtmView('home');
                       }}
-                      className="text-slate-400 hover:text-white cursor-pointer"
+                      style={{ color: 'var(--ytm-text-muted)' }}
+                      className="cursor-pointer"
                       title="Clear search"
                     >
                       <X className="w-4 h-4" />
@@ -6720,12 +6857,34 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                   <button
                     type="button"
                     onClick={() => setIsFullSearchOpen(true)}
-                    className="pl-2 border-l border-white/10 text-[11px] font-semibold text-slate-300 hover:text-white whitespace-nowrap cursor-pointer"
+                    style={{
+                      borderColor: 'var(--ytm-border)',
+                      color: 'var(--ytm-text-muted)',
+                    }}
+                    className="pl-2 border-l text-[11px] font-semibold whitespace-nowrap cursor-pointer"
                     title="Open full search catalog"
                   >
                     Browse
                   </button>
                 </form>
+              </div>
+
+              {/* Center: Crafted with ❤️ by Jay Signature Pill on Desktop Music Player */}
+              <div className="flex items-center justify-center shrink-0">
+                <div
+                  style={{
+                    backgroundColor: 'var(--ytm-surface)',
+                    borderColor: 'var(--ytm-border)',
+                    color: 'var(--ytm-text-muted)',
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1 rounded-full border text-xs font-semibold tracking-wide shadow-sm"
+                >
+                  <span>Crafted with</span>
+                  <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500 animate-pulse drop-shadow-[0_0_6px_rgba(244,63,94,0.85)]" />
+                  <span style={{ color: 'var(--ytm-text)' }} className="font-bold">
+                    by Jay
+                  </span>
+                </div>
               </div>
 
               {/* Right: HD Audio Toggle, Studio Equalizer, Sleep Timer, Right Pane Toggle & Profile */}
@@ -7466,9 +7625,18 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
 
         {/* ==================== PANE 3 (DESKTOP RIGHT): SPOTIFY NOW PLAYING / QUEUE / LYRICS / RELATED SIDEBAR ==================== */}
         {keepMelodiesUiMounted && isDesktopRightPaneOpen && (
-          <aside className="hidden lg:flex lg:w-[310px] xl:w-[350px] shrink-0 bg-[#121217]/95 border border-white/[0.07] rounded-xl flex-col overflow-hidden select-none">
+          <aside
+            style={{
+              backgroundColor: 'var(--ytm-surface)',
+              borderColor: 'var(--ytm-border)',
+            }}
+            className="hidden lg:flex lg:w-[310px] xl:w-[350px] shrink-0 border rounded-xl flex-col overflow-hidden select-none"
+          >
             {/* Top Header & Segmented Tabs */}
-            <div className="p-3 border-b border-white/[0.07] space-y-2.5 shrink-0">
+            <div
+              style={{ borderColor: 'var(--ytm-border)' }}
+              className="p-3 border-b space-y-2.5 shrink-0"
+            >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <Disc3
@@ -7899,10 +8067,9 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
           style={
             isMelodiesPage && !isMiniPlayerDismissed
               ? {
-                  ...musicPlayerDarkThemeVars,
-                  backgroundColor: '#07060b',
+                  backgroundColor: 'var(--ytm-sheet-bg)',
                   backgroundImage: dynamicNowPlayingDarkGradient,
-                  color: '#f8fafc',
+                  color: 'var(--ytm-text)',
                   transformOrigin: '50% calc(100% - 88px)',
                   transform: `translate3d(0, ${Math.round((1 - unifiedMorphProgress) * morphTravelPx)}px, 0) scale3d(${(0.95 + 0.05 * unifiedMorphProgress).toFixed(4)}, ${(0.90 + 0.10 * unifiedMorphProgress).toFixed(4)}, 1)`,
                   borderRadius: `${Math.round((1 - unifiedMorphProgress) * 22)}px`,
@@ -7918,7 +8085,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
           }
           className={
             isMelodiesPage && !isMiniPlayerDismissed
-              ? 'ytm-opaque-dark fixed inset-0 z-[130] w-screen h-[var(--stable-vh,100dvh)] pt-[max(0.5rem,env(safe-area-inset-top,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden'
+              ? 'fixed inset-0 z-[130] w-screen h-[var(--stable-vh,100dvh)] pt-[max(0.5rem,env(safe-area-inset-top,0px))] pb-[max(0.5rem,env(safe-area-inset-bottom,0px))] flex flex-col overflow-hidden backdrop-blur-2xl'
               : 'fixed -top-[9999px] -left-[9999px] w-px h-px opacity-0 pointer-events-none overflow-hidden z-[-1]'
           }
         >
@@ -8107,6 +8274,23 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                     </button>
                   </div>
                 </div>
+                {/* True Horizontal Center Signature Pill in Full-Screen Music Player Display */}
+                <div className="w-full mt-1.5 flex items-center justify-center">
+                  <div
+                    style={{
+                      backgroundColor: 'var(--ytm-surface)',
+                      borderColor: 'var(--ytm-border)',
+                      color: 'var(--ytm-text-muted)',
+                    }}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1 rounded-full border text-[11px] font-semibold tracking-wide shadow-sm"
+                  >
+                    <span>Crafted with</span>
+                    <Heart className="w-3.5 h-3.5 fill-rose-500 text-rose-500 animate-pulse drop-shadow-[0_0_6px_rgba(244,63,94,0.85)]" />
+                    <span style={{ color: 'var(--ytm-text)' }} className="font-bold">
+                      by Jay
+                    </span>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -8240,11 +8424,11 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                         };
                         window.addEventListener('touchend', handleTouchEnd, { passive: true });
                       }}
-                      style={{ backgroundColor: '#14111f' }}
-                      className={`relative w-[min(76vw,36dvh)] sm:w-[min(76vw,40dvh)] max-w-[320px] aspect-square rounded-[24px] overflow-hidden cursor-pointer select-none transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                      style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
+                      className={`relative w-[min(70vw,33dvh)] sm:w-[min(72vw,37dvh)] max-w-[300px] aspect-square rounded-[24px] overflow-hidden cursor-pointer select-none transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
                         isPlaying
-                          ? 'scale-100 shadow-[0_24px_50px_rgba(0,0,0,0.72)] ring-1 ring-white/15'
-                          : 'scale-[0.88] opacity-90 shadow-[0_12px_28px_rgba(0,0,0,0.45)] ring-1 ring-white/10'
+                          ? 'scale-100 shadow-[0_24px_50px_rgba(0,0,0,0.45)] ring-1 ring-[var(--ytm-border)]'
+                          : 'scale-[0.90] opacity-92 shadow-[0_12px_28px_rgba(0,0,0,0.28)] ring-1 ring-[var(--ytm-border)]'
                       }`}
                     >
                       <HighResThumbnail
@@ -8256,27 +8440,223 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                         loading="eager"
                         className="w-full h-full object-cover"
                       />
+                      {/* Inline Lyrics Overlay on Artwork when "Lyrics" quick action button is active */}
+                      {showInlineArtworkLyrics && (
+                        <div
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setShowInlineArtworkLyrics(false);
+                          }}
+                          style={{
+                            backgroundColor: 'var(--ytm-sheet-bg)',
+                            color: 'var(--ytm-text)',
+                          }}
+                          className="absolute inset-0 z-20 p-4 flex flex-col backdrop-blur-xl bg-opacity-95 animate-in fade-in duration-200"
+                        >
+                          <div className="flex items-center justify-between pb-2 border-b shrink-0" style={{ borderColor: 'var(--ytm-border)' }}>
+                            <span style={{ color: 'var(--ytm-accent)' }} className="text-[11px] font-extrabold uppercase tracking-widest">
+                              Lyrics
+                            </span>
+                            <span style={{ color: 'var(--ytm-text-muted)' }} className="text-[10px] font-medium">
+                              Tap to close
+                            </span>
+                          </div>
+                          <div data-vertical-scroll className="flex-1 min-h-0 overflow-y-auto pt-2.5 pr-1 text-left">
+                            {isLoadingLyrics ? (
+                              <div className="h-full flex flex-col items-center justify-center gap-2" style={{ color: 'var(--ytm-text-muted)' }}>
+                                <Loader2 className="w-5 h-5 animate-spin" style={{ color: 'var(--ytm-accent)' }} />
+                                <span className="text-xs">Loading lyrics...</span>
+                              </div>
+                            ) : lyricsData?.syncedLines && lyricsData.syncedLines.length > 0 ? (
+                              <SyncedLyricsView
+                                lines={lyricsData.syncedLines}
+                                isPlaying={isPlaying}
+                                getCurrentTime={() => getPlaybackMetrics().currentTime}
+                                className="h-full"
+                              />
+                            ) : lyricsData?.plainLyrics ? (
+                              <pre
+                                style={{ color: 'var(--ytm-text)' }}
+                                className="whitespace-pre-wrap font-sans text-xs sm:text-sm font-semibold leading-relaxed"
+                              >
+                                {lyricsData.plainLyrics}
+                              </pre>
+                            ) : (
+                              <div className="h-full flex items-center justify-center text-center text-xs" style={{ color: 'var(--ytm-text-muted)' }}>
+                                Lyrics unavailable for this song.
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
 
-                {/* Track Title, Artist & Action Buttons */}
-                <div className="w-full flex items-center justify-between gap-3 pt-1">
+                {/* 4 CENTERED LABELED ACTION BUTTONS BETWEEN THUMBNAIL AND SONG TITLE:
+                    1. Lyrics | 2. Save to Library | 3. Equalizer | 4. Sleep */}
+                <div className="w-full flex items-center justify-center gap-2.5 sm:gap-4 py-1 shrink-0">
+                  {/* 1. Lyrics Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(12);
+                      if (showVideoViewport && isVideoAvailableForCurrentTrack) {
+                        setNowPlayingTab('lyrics');
+                        setIsAppleSheetDrawerOpen(true);
+                      } else {
+                        setShowInlineArtworkLyrics((prev) => !prev);
+                      }
+                    }}
+                    style={{
+                      backgroundColor: showInlineArtworkLyrics
+                        ? 'var(--ytm-accent-soft)'
+                        : 'var(--ytm-surface)',
+                      borderColor: showInlineArtworkLyrics
+                        ? 'var(--ytm-accent)'
+                        : 'var(--ytm-border)',
+                      color: showInlineArtworkLyrics
+                        ? 'var(--ytm-accent)'
+                        : 'var(--ytm-text)',
+                    }}
+                    className="flex flex-col items-center justify-center gap-1 min-w-[68px] sm:min-w-[78px] px-2.5 py-1.5 rounded-2xl border shadow-xs transition-all active:scale-90 cursor-pointer"
+                    title="View Song Lyrics"
+                    aria-label="Lyrics"
+                  >
+                    <Sparkles className="w-4 h-4 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
+                    <span className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight">
+                      Lyrics
+                    </span>
+                  </button>
+
+                  {/* 2. Save to Library Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(12);
+                      setTrackForPlaylistModal(displayTrack);
+                    }}
+                    style={{
+                      backgroundColor: favoriteIds.has(displayTrack.videoId)
+                        ? 'var(--ytm-accent-soft)'
+                        : 'var(--ytm-surface)',
+                      borderColor: favoriteIds.has(displayTrack.videoId)
+                        ? 'var(--ytm-accent)'
+                        : 'var(--ytm-border)',
+                      color: 'var(--ytm-text)',
+                    }}
+                    className="flex flex-col items-center justify-center gap-1 min-w-[78px] sm:min-w-[90px] px-2.5 py-1.5 rounded-2xl border shadow-xs transition-all active:scale-90 cursor-pointer"
+                    title="Save to Library or Playlist"
+                    aria-label="Save to Library"
+                  >
+                    <FolderPlus className="w-4 h-4 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
+                    <span className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight whitespace-nowrap">
+                      Save to Library
+                    </span>
+                  </button>
+
+                  {/* 3. Equalizer Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(12);
+                      setIsEqMenuOpen(true);
+                    }}
+                    style={{
+                      backgroundColor:
+                        activeEqPreset !== 'Flat'
+                          ? 'var(--ytm-accent-soft)'
+                          : 'var(--ytm-surface)',
+                      borderColor:
+                        activeEqPreset !== 'Flat'
+                          ? 'var(--ytm-accent)'
+                          : 'var(--ytm-border)',
+                      color:
+                        activeEqPreset !== 'Flat'
+                          ? 'var(--ytm-accent)'
+                          : 'var(--ytm-text)',
+                    }}
+                    className="flex flex-col items-center justify-center gap-1 min-w-[68px] sm:min-w-[78px] px-2.5 py-1.5 rounded-2xl border shadow-xs transition-all active:scale-90 cursor-pointer"
+                    title={`Studio Equalizer (${activeEqPreset})`}
+                    aria-label="Equalizer"
+                  >
+                    <Sliders className="w-4 h-4 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
+                    <span className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight">
+                      Equalizer
+                    </span>
+                  </button>
+
+                  {/* 4. Sleep Timer Button */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(12);
+                      setIsSleepMenuOpen(true);
+                    }}
+                    style={{
+                      backgroundColor:
+                        sleepRemainingSec !== null
+                          ? 'var(--ytm-accent-soft)'
+                          : 'var(--ytm-surface)',
+                      borderColor:
+                        sleepRemainingSec !== null
+                          ? 'var(--ytm-accent)'
+                          : 'var(--ytm-border)',
+                      color:
+                        sleepRemainingSec !== null
+                          ? 'var(--ytm-accent)'
+                          : 'var(--ytm-text)',
+                    }}
+                    className="flex flex-col items-center justify-center gap-1 min-w-[68px] sm:min-w-[78px] px-2.5 py-1.5 rounded-2xl border shadow-xs transition-all active:scale-90 cursor-pointer"
+                    title="Sleep Timer"
+                    aria-label="Sleep Timer"
+                  >
+                    <Moon className="w-4 h-4 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
+                    <span className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight whitespace-nowrap">
+                      {sleepRemainingSec !== null
+                        ? `Sleep (${Math.ceil(sleepRemainingSec / 60)}m)`
+                        : 'Sleep'}
+                    </span>
+                  </button>
+                </div>
+
+                {/* Track Title, Clickable Multi-Artist Names & Action Buttons */}
+                <div className="w-full flex items-center justify-between gap-3 pt-0.5">
                   <div className="min-w-0 flex-1 overflow-hidden pr-1">
                     <h2
                       style={{ color: 'var(--ytm-text)' }}
                       title={displayTrack.title}
-                      className="block text-lg sm:text-2xl font-bold tracking-tight line-clamp-2 break-words leading-snug"
+                      className="block text-lg sm:text-2xl font-bold tracking-tight line-clamp-1 sm:line-clamp-2 break-words leading-snug"
                     >
                       {displayTrack.title}
                     </h2>
-                    <p
-                      style={{ color: 'var(--ytm-text-muted)' }}
-                      title={displayTrack.artist}
-                      className="block text-xs sm:text-base font-medium line-clamp-2 break-words leading-tight mt-0.5"
-                    >
-                      {displayTrack.artist}
-                    </p>
+                    {/* Individual Clickable Artists: Tapping any artist opens their Artist Profile */}
+                    <div className="flex flex-wrap items-center gap-x-1 gap-y-0.5 mt-0.5">
+                      {splitTrackArtists(displayTrack.artist).map((artistName, idx, arr) => (
+                        <React.Fragment key={`np-artist-${artistName}-${idx}`}>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleOpenArtistProfile(artistName);
+                            }}
+                            style={{ color: 'var(--ytm-text-muted)' }}
+                            className="text-xs sm:text-sm font-semibold hover:underline hover:text-[var(--ytm-accent)] active:scale-95 transition-all cursor-pointer text-left truncate max-w-full"
+                            title={`Open ${artistName}'s artist profile`}
+                          >
+                            {artistName}
+                          </button>
+                          {idx < arr.length - 1 && (
+                            <span
+                              style={{ color: 'var(--ytm-text-muted)' }}
+                              className="text-xs sm:text-sm opacity-70 select-none"
+                            >
+                              ,
+                            </span>
+                          )}
+                        </React.Fragment>
+                      ))}
+                    </div>
                   </div>
 
                   <div className="flex items-center gap-2 shrink-0">
@@ -8326,9 +8706,9 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                     isPlaying={isPlaying}
                     trackId={displayTrack.videoId}
                     fallbackDurationSec={displayTrack.durationSeconds || 215}
-                    accentColor="rgba(255,255,255,0.96)"
-                    trackBg="rgba(255,255,255,0.22)"
-                    textColor="rgba(255,255,255,0.72)"
+                    accentColor="var(--ytm-accent)"
+                    trackBg="var(--ytm-border)"
+                    textColor="var(--ytm-text-muted)"
                   />
                 </div>
 
@@ -8363,10 +8743,10 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                     type="button"
                     onClick={handleTogglePlayPause}
                     style={{
-                      backgroundColor: 'rgba(255,255,255,0.16)',
-                      color: '#ffffff',
+                      backgroundColor: 'var(--ytm-accent)',
+                      color: 'var(--ytm-accent-text)',
                     }}
-                    className="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center shadow-lg ring-1 ring-white/20 active:scale-90 transition-all cursor-pointer"
+                    className="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center shadow-lg ring-1 ring-[var(--ytm-border)] active:scale-90 transition-all cursor-pointer"
                     title={isPlaying ? 'Pause' : 'Play'}
                     aria-label={isPlaying ? 'Pause' : 'Play'}
                   >
@@ -8909,10 +9289,10 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             setIsNowPlayingOpen(true);
           }}
           style={{
-            backgroundColor: '#13101d',
+            backgroundColor: 'var(--ytm-sheet-bg)',
             backgroundImage: dynamicMiniPlayerDarkGradient,
-            borderColor: 'rgba(255,255,255,0.14)',
-            color: '#f8fafc',
+            borderColor: 'var(--ytm-border)',
+            color: 'var(--ytm-text)',
             transform:
               miniDragY > 0
                 ? `translate3d(0, ${miniDragY}px, 0)`
@@ -8930,7 +9310,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                 ? 'none'
                 : 'transform 210ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms cubic-bezier(0.22, 1, 0.36, 1)',
           }}
-          className="ytm-mini-opaque lg:hidden relative h-14 sm:h-16 mx-2 mb-1 sm:mx-3 sm:mb-1.5 rounded-2xl border shadow-lg px-3 sm:px-4 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 z-40 cursor-pointer overflow-hidden"
+          className="lg:hidden relative h-14 sm:h-16 mx-2 mb-1 sm:mx-3 sm:mb-1.5 rounded-2xl border shadow-lg px-3 sm:px-4 flex items-center justify-between gap-2.5 sm:gap-4 shrink-0 z-40 cursor-pointer overflow-hidden backdrop-blur-xl"
         >
           {/* Thin Subtle Progress Bar at the Top Edge of the Mini-Player Pill */}
           <PlayerProgressBar
@@ -8941,14 +9321,14 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
             trackId={displayTrack.videoId}
             fallbackDurationSec={displayTrack.durationSeconds || 215}
             accentColor="var(--ytm-accent)"
-            trackBg="rgba(255,255,255,0.14)"
+            trackBg="var(--ytm-border)"
           />
 
           {/* LEFT: Rounded 1:1 Album Art + Song Title & Artist */}
           <div className="flex items-center gap-3 min-w-0 flex-1 overflow-hidden">
             <div
-              style={{ backgroundColor: '#1a1628' }}
-              className="relative w-10 h-10 sm:w-11 sm:h-11 aspect-square rounded-xl overflow-hidden shadow-md ring-1 ring-white/15 shrink-0"
+              style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
+              className="relative w-10 h-10 sm:w-11 sm:h-11 aspect-square rounded-xl overflow-hidden shadow-md ring-1 ring-[var(--ytm-border)] shrink-0"
             >
               <HighResThumbnail
                 videoId={displayTrack.videoId}
@@ -9034,12 +9414,19 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
 
       {/* ==================== 5. DESKTOP SPOTIFY PERSISTENT 3-ZONE BOTTOM TRANSPORT BAR ==================== */}
       {isMelodiesPage && keepMelodiesUiMounted && (
-        <footer className="hidden lg:grid lg:grid-cols-12 items-center h-[86px] px-4 bg-[#050508] border-t border-white/[0.08] shrink-0 z-40 select-none">
+        <footer
+          style={{
+            backgroundColor: 'var(--ytm-sheet-bg)',
+            borderColor: 'var(--ytm-border)',
+          }}
+          className="hidden lg:grid lg:grid-cols-12 items-center h-[86px] px-4 border-t shrink-0 z-40 select-none"
+        >
           {/* LEFT ZONE (Cols 1-4): Album Artwork + Track Title & Artist + Heart + Add to Playlist */}
           <div className="col-span-4 flex items-center gap-3.5 min-w-0 pr-4">
             <div
               onClick={() => setIsNowPlayingOpen(true)}
-              className="group relative w-14 h-14 aspect-square rounded-lg overflow-hidden bg-[#181524] shadow-md ring-1 ring-white/10 shrink-0 cursor-pointer"
+              style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
+              className="group relative w-14 h-14 aspect-square rounded-lg overflow-hidden shadow-md ring-1 ring-[var(--ytm-border)] shrink-0 cursor-pointer"
               title="Expand full-screen player"
             >
               <HighResThumbnail
@@ -9063,17 +9450,32 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                   setIsDesktopRightPaneOpen(true);
                   setDesktopRightTab('nowplaying');
                 }}
+                style={{ color: 'var(--ytm-text)' }}
                 title={displayTrack.title}
-                className="block max-w-full text-sm font-bold text-white hover:underline truncate text-left cursor-pointer"
+                className="block max-w-full text-sm font-bold hover:underline truncate text-left cursor-pointer"
               >
                 {displayTrack.title}
               </button>
-              <p
-                title={displayTrack.artist}
-                className="text-xs text-slate-400 truncate mt-0.5"
-              >
-                {displayTrack.artist}
-              </p>
+              <div className="flex flex-wrap items-center gap-x-1 mt-0.5">
+                {splitTrackArtists(displayTrack.artist).map((artistName, idx, arr) => (
+                  <React.Fragment key={`dt-artist-${artistName}-${idx}`}>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenArtistProfile(artistName)}
+                      style={{ color: 'var(--ytm-text-muted)' }}
+                      className="text-xs hover:underline hover:text-[var(--ytm-accent)] truncate cursor-pointer"
+                      title={`Open ${artistName}'s profile`}
+                    >
+                      {artistName}
+                    </button>
+                    {idx < arr.length - 1 && (
+                      <span style={{ color: 'var(--ytm-text-muted)' }} className="text-xs opacity-70">
+                        ,
+                      </span>
+                    )}
+                  </React.Fragment>
+                ))}
+              </div>
             </div>
 
             <div className="flex items-center gap-1 shrink-0">
@@ -9451,7 +9853,48 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               </button>
             </div>
 
-            <div className="max-h-56 overflow-y-auto space-y-1.5">
+            <div className="max-h-60 overflow-y-auto space-y-1.5">
+              {/* Pinned Option: Save to Liked Songs in Library */}
+              <button
+                type="button"
+                onClick={() => {
+                  handleToggleFavorite(trackForPlaylistModal);
+                  setTrackForPlaylistModal(null);
+                }}
+                style={{
+                  backgroundColor: favoriteIds.has(trackForPlaylistModal.videoId)
+                    ? 'var(--ytm-accent-soft)'
+                    : 'var(--ytm-surface)',
+                  borderColor: favoriteIds.has(trackForPlaylistModal.videoId)
+                    ? 'var(--ytm-accent)'
+                    : 'var(--ytm-border)',
+                }}
+                className="w-full px-3.5 py-2.5 rounded-xl border flex items-center justify-between text-left transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Heart
+                    className={`w-4 h-4 shrink-0 ${
+                      favoriteIds.has(trackForPlaylistModal.videoId)
+                        ? 'fill-[#fa2d48] text-[#fa2d48]'
+                        : ''
+                    }`}
+                    style={{
+                      color: favoriteIds.has(trackForPlaylistModal.videoId)
+                        ? '#fa2d48'
+                        : 'var(--ytm-accent)',
+                    }}
+                  />
+                  <span className="text-xs sm:text-sm font-bold truncate">
+                    {favoriteIds.has(trackForPlaylistModal.videoId)
+                      ? 'Saved in Liked Songs (Tap to remove)'
+                      : 'Save to Liked Songs (Library)'}
+                  </span>
+                </div>
+                <span style={{ color: 'var(--ytm-text-muted)' }} className="text-[11px]">
+                  {favoriteTracks.length} songs
+                </span>
+              </button>
+
               {playlists.length === 0 ? (
                 <p style={{ color: 'var(--ytm-text-muted)' }} className="text-xs py-3 text-center">
                   No custom playlists yet. Create one below!
@@ -9499,6 +9942,172 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
               <Plus className="w-4 h-4" />
               <span>New playlist</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== ARTIST PROFILE FULL-SCREEN SHEET (TRIGGERED BY CLICKING ANY ARTIST NAME) ==================== */}
+      {isMelodiesPage && selectedArtistForProfile && (
+        <div
+          style={{
+            backgroundColor: 'var(--ytm-bg)',
+            backgroundImage: dynamicShellDarkGradient,
+            color: 'var(--ytm-text)',
+            paddingTop: 'max(0.5rem, env(safe-area-inset-top, 0px))',
+            paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom, 0px))',
+          }}
+          className="fixed inset-0 z-[175] w-screen h-[var(--stable-vh,100dvh)] flex flex-col overflow-hidden backdrop-blur-2xl liquid-overlay-in"
+        >
+          {/* Artist Header Bar */}
+          <div
+            style={{
+              backgroundColor: 'var(--ytm-sheet-bg)',
+              borderColor: 'var(--ytm-border)',
+            }}
+            className="w-full border-b shrink-0 px-3 sm:px-6 py-3"
+          >
+            <div className="max-w-3xl mx-auto flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic(10);
+                    setSelectedArtistForProfile(null);
+                  }}
+                  style={{
+                    backgroundColor: 'var(--ytm-surface)',
+                    borderColor: 'var(--ytm-border)',
+                    color: 'var(--ytm-text)',
+                  }}
+                  className="w-9 h-9 rounded-full border flex items-center justify-center cursor-pointer active:scale-90 transition-transform shrink-0"
+                  aria-label="Back from Artist Profile"
+                  title="Back"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+
+                <div
+                  style={{
+                    backgroundColor: 'var(--ytm-surface-elevated)',
+                    borderColor: 'var(--ytm-accent)',
+                  }}
+                  className="w-12 h-12 rounded-full overflow-hidden border-2 shrink-0 shadow-md"
+                >
+                  <HighResThumbnail
+                    videoId={(artistProfileTracks[0] || displayTrack).videoId}
+                    rawThumbnail={(artistProfileTracks[0] || displayTrack).thumbnail}
+                    alt={selectedArtistForProfile}
+                    aspect="square"
+                    size="sm"
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span
+                      style={{ color: 'var(--ytm-accent)' }}
+                      className="text-[10px] font-extrabold uppercase tracking-widest"
+                    >
+                      Artist Profile
+                    </span>
+                  </div>
+                  <h3
+                    style={{ color: 'var(--ytm-text)' }}
+                    className="text-base sm:text-xl font-black tracking-tight truncate"
+                  >
+                    {selectedArtistForProfile}
+                  </h3>
+                  <p style={{ color: 'var(--ytm-text-muted)' }} className="text-[11px] truncate">
+                    {isLoadingArtistProfile
+                      ? 'Loading top songs...'
+                      : `${artistProfileTracks.length} top songs available`}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {artistProfileTracks.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic(15);
+                      const first = artistProfileTracks[0];
+                      setSelectedArtistForProfile(null);
+                      handleSelectTrack(
+                        first,
+                        artistProfileTracks,
+                        `ARTIST_${selectedArtistForProfile.toUpperCase()}`,
+                        true
+                      );
+                    }}
+                    style={{
+                      backgroundColor: 'var(--ytm-accent)',
+                      color: 'var(--ytm-accent-text)',
+                    }}
+                    className="px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md active:scale-95 transition-transform cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Play All</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Artist Songs List */}
+          <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+            <div className="max-w-3xl mx-auto p-3.5 sm:p-6 space-y-3 pb-12">
+              {isLoadingArtistProfile && artistProfileTracks.length === 0 ? (
+                <div
+                  style={{ color: 'var(--ytm-text-muted)' }}
+                  className="py-20 flex flex-col items-center justify-center gap-3"
+                >
+                  <Loader2 className="w-7 h-7 animate-spin" style={{ color: 'var(--ytm-accent)' }} />
+                  <span className="text-xs font-semibold">
+                    Loading {selectedArtistForProfile}&apos;s top tracks...
+                  </span>
+                </div>
+              ) : artistProfileTracks.length === 0 ? (
+                <div
+                  style={{
+                    backgroundColor: 'var(--ytm-surface)',
+                    borderColor: 'var(--ytm-border)',
+                    color: 'var(--ytm-text-muted)',
+                  }}
+                  className="py-16 px-4 rounded-2xl border text-center text-xs font-semibold"
+                >
+                  No tracks found for {selectedArtistForProfile}.
+                </div>
+              ) : (
+                <div
+                  style={{
+                    backgroundColor: 'var(--ytm-surface)',
+                    borderColor: 'var(--ytm-border)',
+                  }}
+                  className="rounded-2xl border p-2 space-y-0.5"
+                >
+                  <MemoSongList
+                    tracks={artistProfileTracks}
+                    queueLabel={`ARTIST_${selectedArtistForProfile.toUpperCase()}`}
+                    currentTrackId={displayTrack.videoId}
+                    isPlaying={isPlaying}
+                    favoriteIds={favoriteIds}
+                    onPreCue={handlePreCueTrack}
+                    onSelect={(song, ctx, label) => {
+                      setSelectedArtistForProfile(null);
+                      handleSelectTrack(song, ctx, label, true);
+                    }}
+                    onToggleFavorite={handleToggleFavorite}
+                    onOpenPlaylistModal={handleOpenPlaylistModal}
+                    onAddToQueue={handleAddTrackToQueue}
+                    onRemoveFromPlaylist={handleRemoveTrackFromPlaylist}
+                    onMoveQueueItem={handleMoveQueueItem}
+                    onRemoveFromQueue={handleRemoveFromQueue}
+                  />
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -9688,19 +10297,18 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
       {isMelodiesPage && isKashishHubOpen && (
         <div
           style={{
-            ...musicPlayerDarkThemeVars,
-            backgroundColor: '#08070d',
+            backgroundColor: 'var(--ytm-bg)',
             backgroundImage: dynamicShellDarkGradient,
-            color: '#f8fafc',
+            color: 'var(--ytm-text)',
             paddingTop: 'max(0.5rem, env(safe-area-inset-top, 0px))',
             paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom, 0px))',
           }}
-          className="ytm-opaque-dark fixed inset-0 z-[165] w-screen h-[var(--stable-vh,100dvh)] flex flex-col overflow-hidden liquid-overlay-in"
+          className="fixed inset-0 z-[165] w-screen h-[var(--stable-vh,100dvh)] flex flex-col overflow-hidden backdrop-blur-2xl liquid-overlay-in"
         >
           {/* Sticky Top Header with Swipe-Down to Dismiss */}
           <div
             style={{
-              backgroundColor: '#120f1c',
+              backgroundColor: 'var(--ytm-sheet-bg)',
               borderColor: 'var(--ytm-border)',
             }}
             className="w-full border-b shrink-0 select-none"

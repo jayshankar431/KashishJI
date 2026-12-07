@@ -60,7 +60,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -220,6 +222,7 @@ fun NativeMainShell(
     // If Admin Panel hides the currently active section/tab, smoothly redirect to Home
     LaunchedEffect(
         activeTab,
+        site.features.prepareExam,
         site.features.music,
         site.features.games,
         site.features.gallery,
@@ -228,6 +231,7 @@ fun NativeMainShell(
         site.features.theme
     ) {
         val disabled = when (activeTab) {
+            "prepare-exam" -> !site.features.prepareExam
             "music" -> !site.features.music
             "games" -> !site.features.games
             "gallery" -> !site.features.gallery
@@ -263,6 +267,33 @@ fun NativeMainShell(
         }
     }
 
+    // Back handler for sub-rooms and non-home primary tabs
+    BackHandler(
+        enabled = activeTab != "home" &&
+            hugHologramSessionId == 0 &&
+            !showEqualizerModal &&
+            !showLibrarySheet &&
+            !showNowPlayingSheet &&
+            !showSendPicSheet &&
+            !showRecordVoiceSheet
+    ) {
+        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (isSubRoom) {
+            onSelectTab("rooms")
+        } else {
+            onSelectTab("home")
+        }
+    }
+
+    // Track visited primary tabs so switching between Home, Melodies, and Rooms is 0ms instant
+    // without tearing down LazyColumns, images, or scroll state.
+    var visitedMainTabs by remember { mutableStateOf(setOf("home", "rooms", "music")) }
+    LaunchedEffect(activeTab) {
+        if (activeTab == "home" || activeTab == "rooms" || activeTab == "music") {
+            visitedMainTabs = visitedMainTabs + activeTab
+        }
+    }
+
     KashishThemedBackground {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -289,181 +320,71 @@ fun NativeMainShell(
                 )
 
                 // Main Content Viewport + Floating Sticky Mini-Player + Fixed Bottom Nav Bar
-                val reducedMotion = false
-                val viewConfig = LocalViewConfiguration.current
-                val density = LocalDensity.current
-                val swipeThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
-                val touchSlopPx = remember(viewConfig) { viewConfig.touchSlop.coerceAtLeast(8f) }
-                val mainTabs = remember(site.features.music) {
-                    if (site.features.music) listOf("music", "home", "rooms") else listOf("home", "rooms")
-                }
+                // Zero outer drag-gesture interception so every card, carousel, slider, and game canvas responds instantaneously.
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .pointerInput(activeTab, mainTabs) {
-                            val velocityTracker = VelocityTracker()
-                            var gestureAxis = 0 // 0 = undecided, 1 = horizontal tab switch, 2 = vertical scroll
-                            var totalDx = 0f
-                            var totalDy = 0f
-                            detectDragGestures(
-                                onDragStart = {
-                                    velocityTracker.resetTracking()
-                                    gestureAxis = 0
-                                    totalDx = 0f
-                                    totalDy = 0f
-                                },
-                                onDrag = { change, dragAmount ->
-                                    totalDx += dragAmount.x
-                                    totalDy += dragAmount.y
-                                    velocityTracker.addPosition(change.uptimeMillis, Offset(totalDx, totalDy))
-                                    if (gestureAxis == 0) {
-                                        if (abs(totalDx) >= touchSlopPx || abs(totalDy) >= touchSlopPx) {
-                                            gestureAxis = if (abs(totalDx) >= abs(totalDy) * 1.25f) 1 else 2
-                                        }
-                                    }
-                                    if (gestureAxis == 1) {
-                                        change.consume()
-                                    }
-                                },
-                                onDragEnd = {
-                                    if (gestureAxis == 1) {
-                                        val vx = velocityTracker.calculateVelocity().x
-                                        val currentIdx = mainTabs.indexOf(activeTab)
-                                        if (currentIdx >= 0) {
-                                            when {
-                                                totalDx <= -swipeThresholdPx || vx <= -350f -> {
-                                                    if (currentIdx < mainTabs.lastIndex) {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        onSelectTab(mainTabs[currentIdx + 1])
-                                                    }
-                                                }
-                                                totalDx >= swipeThresholdPx || vx >= 350f -> {
-                                                    if (currentIdx > 0) {
-                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                        onSelectTab(mainTabs[currentIdx - 1])
-                                                    }
-                                                }
-                                            }
-                                        } else if (activeTab != "prepare-exam" && (activeTab in SUB_ROOM_TABS || activeTab.startsWith("custom_tab_"))) {
-                                            if (totalDx >= swipeThresholdPx || vx >= 350f) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                onSelectTab("rooms")
-                                            }
-                                        }
-                                    }
-                                    gestureAxis = 0
-                                    totalDx = 0f
-                                    totalDy = 0f
-                                },
-                                onDragCancel = {
-                                    gestureAxis = 0
-                                    totalDx = 0f
-                                    totalDy = 0f
-                                }
-                            )
-                        }
                 ) {
-                    AnimatedContent(
-                        targetState = activeTab,
-                        transitionSpec = {
-                            (fadeIn(tween(170)) + scaleIn(
-                                initialScale = 0.972f,
-                                animationSpec = KashishMotion.LivingFlowTabSpring
-                            )) togetherWith fadeOut(tween(115))
-                        },
-                        label = "native_tab_liquid"
-                    ) { tab ->
-                        when {
-                            tab == "music" -> NativeMusicPlayerScreen(
-                                initialSearchQuery = pendingMusicQuery,
-                                bottomInsetDp = bottomContentInsetDp,
-                                onConsumeInitialQuery = { pendingMusicQuery = "" },
-                                onOpenNowPlaying = { showNowPlayingSheet = true },
-                                onOpenEqualizer = { showEqualizerModal = true },
-                                onOpenLibrary = { showLibrarySheet = true }
-                            )
+                    val isHomeActive = activeTab == "home" || (!isSubRoom && activeTab != "music" && activeTab != "rooms")
+                    val isMusicActive = activeTab == "music"
+                    val isRoomsActive = activeTab == "rooms"
 
-                            tab == "rooms" -> NativeRoomsScreen(
-                                site = site,
-                                bottomInsetDp = bottomContentInsetDp,
-                                onSelectRoom = { roomId -> onSelectTab(roomId) },
-                                onPlayMusicQuery = { query ->
-                                    pendingMusicQuery = query
-                                    onSelectTab("music")
+                    val homeAlpha by animateFloatAsState(
+                        targetValue = if (isHomeActive) 1f else 0f,
+                        animationSpec = tween(durationMillis = 150),
+                        label = "tab_home_alpha"
+                    )
+                    val homeScale by animateFloatAsState(
+                        targetValue = if (isHomeActive) 1f else 0.985f,
+                        animationSpec = KashishMotion.LivingFlowTabSpring,
+                        label = "tab_home_scale"
+                    )
+
+                    val musicAlpha by animateFloatAsState(
+                        targetValue = if (isMusicActive) 1f else 0f,
+                        animationSpec = tween(durationMillis = 150),
+                        label = "tab_music_alpha"
+                    )
+                    val musicScale by animateFloatAsState(
+                        targetValue = if (isMusicActive) 1f else 0.985f,
+                        animationSpec = KashishMotion.LivingFlowTabSpring,
+                        label = "tab_music_scale"
+                    )
+
+                    val roomsAlpha by animateFloatAsState(
+                        targetValue = if (isRoomsActive) 1f else 0f,
+                        animationSpec = tween(durationMillis = 150),
+                        label = "tab_rooms_alpha"
+                    )
+                    val roomsScale by animateFloatAsState(
+                        targetValue = if (isRoomsActive) 1f else 0.985f,
+                        animationSpec = KashishMotion.LivingFlowTabSpring,
+                        label = "tab_rooms_scale"
+                    )
+
+                    if ("home" in visitedMainTabs) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(if (isHomeActive) 1f else 0f)
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    layout(placeable.width, placeable.height) {
+                                        if (isHomeActive || homeAlpha > 0.01f) {
+                                            placeable.placeRelative(0, 0)
+                                        } else {
+                                            placeable.placeRelative(placeable.width * 3, 0)
+                                        }
+                                    }
                                 }
-                            )
-
-                            tab == "prepare-exam" -> NativePrepareExamScreen(
-                                bottomInsetDp = bottomContentInsetDp,
-                                onBack = { onSelectTab("rooms") }
-                            )
-
-                            tab == "gallery" -> NativeGalleryScreen(
-                                site = site,
-                                bottomInsetDp = bottomContentInsetDp,
-                                onNavigateTab = onSelectTab,
-                                onPlayMusicQuery = { query ->
-                                    pendingMusicQuery = query
-                                    onSelectTab("music")
+                                .graphicsLayer {
+                                    alpha = homeAlpha
+                                    scaleX = homeScale
+                                    scaleY = homeScale
                                 }
-                            )
-
-                            tab == "games" -> NativeGamesScreen(
-                                site = site,
-                                bottomInsetDp = bottomContentInsetDp,
-                                onBack = { onSelectTab("rooms") },
-                                onNavigateTab = onSelectTab,
-                                onPlayMusicQuery = { query ->
-                                    pendingMusicQuery = query
-                                    onSelectTab("music")
-                                }
-                            )
-
-                            tab == "secret-letter" -> NativeSecretLetterScreen(
-                                site = site,
-                                bottomInsetDp = bottomContentInsetDp,
-                                onNavigateTab = onSelectTab,
-                                onPlayMusicQuery = { query ->
-                                    pendingMusicQuery = query
-                                    onSelectTab("music")
-                                }
-                            )
-
-                            tab == "name-game" -> NativeNameGameScreen(
-                                site = site,
-                                bottomInsetDp = bottomContentInsetDp,
-                                onNavigateTab = onSelectTab,
-                                onPlayMusicQuery = { query ->
-                                    pendingMusicQuery = query
-                                    onSelectTab("music")
-                                }
-                            )
-
-                            tab == "theme" -> NativeThemeScreen(
-                                activeThemeId = activeThemeId,
-                                bottomInsetDp = bottomContentInsetDp
-                            )
-
-                            tab == "settings" -> NativeSettingsAndNotificationsScreen(
-                                isAdmin = isAdmin,
-                                bottomInsetDp = bottomContentInsetDp,
-                                onNavigateTab = onSelectTab,
-                                onSignOut = onSignOut
-                            )
-
-                            tab.startsWith("custom_tab_") -> NativeCustomTabScreen(
-                                tabId = tab,
-                                site = site,
-                                bottomInsetDp = bottomContentInsetDp,
-                                onNavigateTab = onSelectTab,
-                                onPlayMusicQuery = { query ->
-                                    pendingMusicQuery = query
-                                    onSelectTab("music")
-                                }
-                            )
-
-                            else -> NativeHomeScreen(
+                        ) {
+                            NativeHomeScreen(
                                 site = site,
                                 isAdmin = isAdmin,
                                 bottomInsetDp = bottomContentInsetDp,
@@ -479,6 +400,161 @@ fun NativeMainShell(
                                     hugHologramSessionId += 1
                                 }
                             )
+                        }
+                    }
+
+                    if (site.features.music && "music" in visitedMainTabs) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(if (isMusicActive) 1f else 0f)
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    layout(placeable.width, placeable.height) {
+                                        if (isMusicActive || musicAlpha > 0.01f) {
+                                            placeable.placeRelative(0, 0)
+                                        } else {
+                                            placeable.placeRelative(placeable.width * 3, 0)
+                                        }
+                                    }
+                                }
+                                .graphicsLayer {
+                                    alpha = musicAlpha
+                                    scaleX = musicScale
+                                    scaleY = musicScale
+                                }
+                        ) {
+                            NativeMusicPlayerScreen(
+                                initialSearchQuery = pendingMusicQuery,
+                                bottomInsetDp = bottomContentInsetDp,
+                                onConsumeInitialQuery = { pendingMusicQuery = "" },
+                                onOpenNowPlaying = { showNowPlayingSheet = true },
+                                onOpenEqualizer = { showEqualizerModal = true },
+                                onOpenLibrary = { showLibrarySheet = true }
+                            )
+                        }
+                    }
+
+                    if ("rooms" in visitedMainTabs) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(if (isRoomsActive) 1f else 0f)
+                                .layout { measurable, constraints ->
+                                    val placeable = measurable.measure(constraints)
+                                    layout(placeable.width, placeable.height) {
+                                        if (isRoomsActive || roomsAlpha > 0.01f) {
+                                            placeable.placeRelative(0, 0)
+                                        } else {
+                                            placeable.placeRelative(placeable.width * 3, 0)
+                                        }
+                                    }
+                                }
+                                .graphicsLayer {
+                                    alpha = roomsAlpha
+                                    scaleX = roomsScale
+                                    scaleY = roomsScale
+                                }
+                        ) {
+                            NativeRoomsScreen(
+                                site = site,
+                                bottomInsetDp = bottomContentInsetDp,
+                                onSelectRoom = { roomId -> onSelectTab(roomId) },
+                                onPlayMusicQuery = { query ->
+                                    pendingMusicQuery = query
+                                    onSelectTab("music")
+                                }
+                            )
+                        }
+                    }
+
+                    if (isSubRoom) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(2f)
+                        ) {
+                            AnimatedContent(
+                                targetState = activeTab,
+                                transitionSpec = {
+                                    (fadeIn(tween(150)) + scaleIn(
+                                        initialScale = 0.975f,
+                                        animationSpec = KashishMotion.LivingFlowTabSpring
+                                    )) togetherWith fadeOut(tween(100))
+                                },
+                                label = "native_subroom_liquid"
+                            ) { tab ->
+                                when {
+                                    tab == "prepare-exam" -> NativePrepareExamScreen(
+                                        bottomInsetDp = bottomContentInsetDp,
+                                        onBack = { onSelectTab("rooms") }
+                                    )
+
+                                    tab == "gallery" -> NativeGalleryScreen(
+                                        site = site,
+                                        bottomInsetDp = bottomContentInsetDp,
+                                        onNavigateTab = onSelectTab,
+                                        onPlayMusicQuery = { query ->
+                                            pendingMusicQuery = query
+                                            onSelectTab("music")
+                                        }
+                                    )
+
+                                    tab == "games" -> NativeGamesScreen(
+                                        site = site,
+                                        bottomInsetDp = bottomContentInsetDp,
+                                        onBack = { onSelectTab("rooms") },
+                                        onNavigateTab = onSelectTab,
+                                        onPlayMusicQuery = { query ->
+                                            pendingMusicQuery = query
+                                            onSelectTab("music")
+                                        }
+                                    )
+
+                                    tab == "secret-letter" -> NativeSecretLetterScreen(
+                                        site = site,
+                                        bottomInsetDp = bottomContentInsetDp,
+                                        onNavigateTab = onSelectTab,
+                                        onPlayMusicQuery = { query ->
+                                            pendingMusicQuery = query
+                                            onSelectTab("music")
+                                        }
+                                    )
+
+                                    tab == "name-game" -> NativeNameGameScreen(
+                                        site = site,
+                                        bottomInsetDp = bottomContentInsetDp,
+                                        onNavigateTab = onSelectTab,
+                                        onPlayMusicQuery = { query ->
+                                            pendingMusicQuery = query
+                                            onSelectTab("music")
+                                        }
+                                    )
+
+                                    tab == "theme" -> NativeThemeScreen(
+                                        activeThemeId = activeThemeId,
+                                        bottomInsetDp = bottomContentInsetDp
+                                    )
+
+                                    tab == "settings" -> NativeSettingsAndNotificationsScreen(
+                                        isAdmin = isAdmin,
+                                        bottomInsetDp = bottomContentInsetDp,
+                                        onNavigateTab = onSelectTab,
+                                        onSignOut = onSignOut
+                                    )
+
+                                    tab.startsWith("custom_tab_") -> NativeCustomTabScreen(
+                                        tabId = tab,
+                                        site = site,
+                                        bottomInsetDp = bottomContentInsetDp,
+                                        onNavigateTab = onSelectTab,
+                                        onPlayMusicQuery = { query ->
+                                            pendingMusicQuery = query
+                                            onSelectTab("music")
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
 

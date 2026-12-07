@@ -147,23 +147,68 @@
           }
         } catch (e) {}
 
-        // In Vite dev or AI Studio preview iframe, silently unregister any stale Service Worker
-        // without triggering a page reload that could interrupt the iframe postMessage handshake.
+        // In Vite dev or AI Studio preview iframe, unregister any stale Service Worker AND purge
+        // stale Workbox precaches so an old production index.html never blocks /src/main.tsx.
         try {
-          var isEmbeddedPreview = window.self !== window.top || /\.run\.app$/i.test(window.location.hostname || '');
-          if (
-            (isEmbeddedPreview || document.querySelector('script[src*="/@vite/client"]')) &&
-            'serviceWorker' in navigator
-          ) {
-            navigator.serviceWorker
-              .getRegistrations()
-              .then(function (regs) {
-                if (!regs || regs.length === 0) return;
-                regs.forEach(function (r) {
-                  r.unregister().catch(function () {});
-                });
-              })
-              .catch(function () {});
+          var hostName = (window.location.hostname || '').toLowerCase();
+          var isEmbeddedPreview =
+            window.self !== window.top ||
+            /\.run\.app$/i.test(hostName) ||
+            hostName === 'localhost' ||
+            hostName === '127.0.0.1';
+          if (isEmbeddedPreview || document.querySelector('script[src*="/@vite/client"]')) {
+            if ('serviceWorker' in navigator) {
+              var hadController = !!navigator.serviceWorker.controller;
+              navigator.serviceWorker
+                .getRegistrations()
+                .then(function (regs) {
+                  if (!regs || regs.length === 0) return false;
+                  return Promise.all(
+                    regs.map(function (r) {
+                      return r.unregister().catch(function () {});
+                    })
+                  ).then(function () {
+                    return true;
+                  });
+                })
+                .then(function (didUnregister) {
+                  if ('caches' in window) {
+                    return caches
+                      .keys()
+                      .then(function (keys) {
+                        return Promise.all(
+                          keys.map(function (k) {
+                            return caches.delete(k).catch(function () {});
+                          })
+                        );
+                      })
+                      .then(function () {
+                        return didUnregister;
+                      });
+                  }
+                  return didUnregister;
+                })
+                .then(function (didUnregister) {
+                  if (hadController && didUnregister) {
+                    try {
+                      if (sessionStorage.getItem('kashish_sw_purged_reload') !== '1') {
+                        sessionStorage.setItem('kashish_sw_purged_reload', '1');
+                        window.location.reload();
+                      }
+                    } catch (e) {}
+                  }
+                })
+                .catch(function () {});
+            } else if ('caches' in window) {
+              caches
+                .keys()
+                .then(function (keys) {
+                  keys.forEach(function (k) {
+                    caches.delete(k).catch(function () {});
+                  });
+                })
+                .catch(function () {});
+            }
           }
         } catch (e) {}
 
@@ -207,11 +252,58 @@
   </head>
   <body class="antialiased selection:bg-rose-200 selection:text-rose-900 overflow-x-clip font-sans">
     <div id="root">
-      <div style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px;">
+      <div id="kashish-boot-splash" style="min-height:100dvh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-family:system-ui,-apple-system,sans-serif;text-align:center;padding:24px;">
         <div style="font-size:44px;line-height:1;">💖</div>
-        <div style="font-size:15px;font-weight:600;opacity:0.88;">Opening Kashish's World...</div>
+        <div id="kashish-boot-status" style="font-size:15px;font-weight:600;opacity:0.88;">Opening Kashish's World...</div>
       </div>
     </div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script
+      id="kashish-main-entry"
+      type="module"
+      src="/src/main.tsx"
+      onerror="window.__KASHISH_MAIN_SCRIPT_ERROR__ = true;"
+    ></script>
+    <script>
+      (function () {
+        // Boot watchdog: only retry importing /src/main.tsx if the primary entry script threw a network error.
+        setTimeout(function () {
+          if (window.__KASHISH_APP_MOUNTED__ || window.__KASHISH_REACT_ROOT__) return;
+          if (!window.__KASHISH_MAIN_SCRIPT_ERROR__) return;
+          try {
+            import('/src/main.tsx?boot_retry=' + Date.now()).catch(function () {});
+          } catch (e) {}
+        }, 3500);
+
+        setTimeout(function () {
+          if (window.__KASHISH_APP_MOUNTED__ || window.__KASHISH_REACT_ROOT__) return;
+          var splash = document.getElementById('kashish-boot-splash');
+          if (!splash) return;
+          var btn = document.getElementById('kashish-boot-reload-btn');
+          if (btn) return;
+          var b = document.createElement('button');
+          b.id = 'kashish-boot-reload-btn';
+          b.type = 'button';
+          b.textContent = 'Refresh & Open Now ✨';
+          b.style.cssText =
+            'margin-top:8px;padding:10px 22px;border-radius:9999px;border:none;background:#f43f5e;color:#fff;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 6px 20px rgba(244,63,94,0.4);';
+          b.onclick = function () {
+            try {
+              if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                  regs.forEach(function (r) { r.unregister(); });
+                });
+              }
+              if ('caches' in window) {
+                caches.keys().then(function (keys) {
+                  keys.forEach(function (k) { caches.delete(k); });
+                });
+              }
+            } catch (e) {}
+            window.location.replace(window.location.pathname + '?_fresh=' + Date.now());
+          };
+          splash.appendChild(b);
+        }, 6000);
+      })();
+    </script>
   </body>
 </html>
