@@ -8376,10 +8376,12 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
 
             {/* 2A. MAIN ARTWORK & CONTROLS SCREEN (WHEN UP NEXT / LYRICS / RELATED DRAWER IS CLOSED) */}
             {keepMelodiesUiMounted && !isAppleSheetDrawerOpen && (
-              <div className="flex-1 min-h-0 flex flex-col justify-evenly py-1 overflow-hidden">
+              <div className="flex-1 min-h-0 flex flex-col justify-between pt-1 pb-1 overflow-hidden">
+                {/* UPPER BLOCK: Album Artwork + 4 Round Labeled Buttons + Song Title & Clickable Artists */}
+                <div className="w-full flex flex-col items-center gap-3 shrink-0">
                 {/* Responsive 1:1 Square Album Artwork */}
                 {(!showVideoViewport || !isVideoAvailableForCurrentTrack) && (
-                  <div className="w-full flex items-center justify-center my-auto py-1">
+                  <div className="w-full flex items-center justify-center pt-1">
                     <div
                       onClick={handleTogglePlayPause}
                       onTouchStart={(e) => {
@@ -8425,7 +8427,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                         window.addEventListener('touchend', handleTouchEnd, { passive: true });
                       }}
                       style={{ backgroundColor: 'var(--ytm-surface-elevated)' }}
-                      className={`relative w-[min(70vw,33dvh)] sm:w-[min(72vw,37dvh)] max-w-[300px] aspect-square rounded-[24px] overflow-hidden cursor-pointer select-none transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                      className={`relative w-[min(66vw,30dvh)] sm:w-[min(68vw,34dvh)] max-w-[288px] aspect-square rounded-[24px] overflow-hidden cursor-pointer select-none transition-all duration-500 ease-[cubic-bezier(0.32,0.72,0,1)] ${
                         isPlaying
                           ? 'scale-100 shadow-[0_24px_50px_rgba(0,0,0,0.45)] ring-1 ring-[var(--ytm-border)]'
                           : 'scale-[0.90] opacity-92 shadow-[0_12px_28px_rgba(0,0,0,0.28)] ring-1 ring-[var(--ytm-border)]'
@@ -8493,10 +8495,10 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                   </div>
                 )}
 
-                {/* 4 CENTERED LABELED ACTION BUTTONS BETWEEN THUMBNAIL AND SONG TITLE:
-                    1. Lyrics | 2. Save to Library | 3. Equalizer | 4. Sleep */}
-                <div className="w-full flex items-center justify-center gap-2.5 sm:gap-4 py-1 shrink-0">
-                  {/* 1. Lyrics Button */}
+                {/* 4 CENTERED ROUND LABELED ACTION BUTTONS BETWEEN THUMBNAIL AND SONG TITLE:
+                    1. Lyrics | 2. Save to Playlist | 3. Equalizer | 4. Sleep */}
+                <div className="w-full flex items-start justify-center gap-4 sm:gap-6 pt-1 shrink-0">
+                  {/* 1. Lyrics Round Button */}
                   <button
                     type="button"
                     onClick={() => {
@@ -8508,111 +8510,137 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                         setShowInlineArtworkLyrics((prev) => !prev);
                       }
                     }}
-                    style={{
-                      backgroundColor: showInlineArtworkLyrics
-                        ? 'var(--ytm-accent-soft)'
-                        : 'var(--ytm-surface)',
-                      borderColor: showInlineArtworkLyrics
-                        ? 'var(--ytm-accent)'
-                        : 'var(--ytm-border)',
-                      color: showInlineArtworkLyrics
-                        ? 'var(--ytm-accent)'
-                        : 'var(--ytm-text)',
-                    }}
-                    className="flex flex-col items-center justify-center gap-1 min-w-[68px] sm:min-w-[78px] px-2.5 py-1.5 rounded-2xl border shadow-xs transition-all active:scale-90 cursor-pointer"
+                    className="flex flex-col items-center justify-center gap-1.5 group active:scale-90 transition-transform cursor-pointer"
                     title="View Song Lyrics"
                     aria-label="Lyrics"
                   >
-                    <Sparkles className="w-4 h-4 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
-                    <span className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight">
+                    <span
+                      style={{
+                        backgroundColor: showInlineArtworkLyrics
+                          ? 'var(--ytm-accent-soft)'
+                          : 'var(--ytm-surface)',
+                        borderColor: showInlineArtworkLyrics
+                          ? 'var(--ytm-accent)'
+                          : 'var(--ytm-border)',
+                      }}
+                      className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border shadow-sm flex items-center justify-center transition-colors"
+                    >
+                      <Sparkles className="w-4.5 h-4.5 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
+                    </span>
+                    <span
+                      style={{
+                        color: showInlineArtworkLyrics ? 'var(--ytm-accent)' : 'var(--ytm-text-muted)',
+                      }}
+                      className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight"
+                    >
                       Lyrics
                     </span>
                   </button>
 
-                  {/* 2. Save to Library Button */}
+                  {/* 2. Save to Playlist Round Button */}
                   <button
                     type="button"
                     onClick={() => {
                       triggerHaptic(12);
                       setTrackForPlaylistModal(displayTrack);
                     }}
-                    style={{
-                      backgroundColor: favoriteIds.has(displayTrack.videoId)
-                        ? 'var(--ytm-accent-soft)'
-                        : 'var(--ytm-surface)',
-                      borderColor: favoriteIds.has(displayTrack.videoId)
-                        ? 'var(--ytm-accent)'
-                        : 'var(--ytm-border)',
-                      color: 'var(--ytm-text)',
-                    }}
-                    className="flex flex-col items-center justify-center gap-1 min-w-[78px] sm:min-w-[90px] px-2.5 py-1.5 rounded-2xl border shadow-xs transition-all active:scale-90 cursor-pointer"
-                    title="Save to Library or Playlist"
-                    aria-label="Save to Library"
+                    className="flex flex-col items-center justify-center gap-1.5 group active:scale-90 transition-transform cursor-pointer"
+                    title="Save to Playlist"
+                    aria-label="Save to Playlist"
                   >
-                    <FolderPlus className="w-4 h-4 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
-                    <span className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight whitespace-nowrap">
-                      Save to Library
+                    <span
+                      style={{
+                        backgroundColor: playlists.some((pl) =>
+                          pl.tracks.some((tr) => tr.videoId === displayTrack.videoId)
+                        )
+                          ? 'var(--ytm-accent-soft)'
+                          : 'var(--ytm-surface)',
+                        borderColor: playlists.some((pl) =>
+                          pl.tracks.some((tr) => tr.videoId === displayTrack.videoId)
+                        )
+                          ? 'var(--ytm-accent)'
+                          : 'var(--ytm-border)',
+                      }}
+                      className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border shadow-sm flex items-center justify-center transition-colors"
+                    >
+                      <FolderPlus className="w-4.5 h-4.5 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
+                    </span>
+                    <span
+                      style={{ color: 'var(--ytm-text-muted)' }}
+                      className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight whitespace-nowrap"
+                    >
+                      Save to Playlist
                     </span>
                   </button>
 
-                  {/* 3. Equalizer Button */}
+                  {/* 3. Equalizer Round Button */}
                   <button
                     type="button"
                     onClick={() => {
                       triggerHaptic(12);
                       setIsEqMenuOpen(true);
                     }}
-                    style={{
-                      backgroundColor:
-                        activeEqPreset !== 'Flat'
-                          ? 'var(--ytm-accent-soft)'
-                          : 'var(--ytm-surface)',
-                      borderColor:
-                        activeEqPreset !== 'Flat'
-                          ? 'var(--ytm-accent)'
-                          : 'var(--ytm-border)',
-                      color:
-                        activeEqPreset !== 'Flat'
-                          ? 'var(--ytm-accent)'
-                          : 'var(--ytm-text)',
-                    }}
-                    className="flex flex-col items-center justify-center gap-1 min-w-[68px] sm:min-w-[78px] px-2.5 py-1.5 rounded-2xl border shadow-xs transition-all active:scale-90 cursor-pointer"
+                    className="flex flex-col items-center justify-center gap-1.5 group active:scale-90 transition-transform cursor-pointer"
                     title={`Studio Equalizer (${activeEqPreset})`}
                     aria-label="Equalizer"
                   >
-                    <Sliders className="w-4 h-4 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
-                    <span className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight">
+                    <span
+                      style={{
+                        backgroundColor:
+                          activeEqPreset !== 'Flat'
+                            ? 'var(--ytm-accent-soft)'
+                            : 'var(--ytm-surface)',
+                        borderColor:
+                          activeEqPreset !== 'Flat'
+                            ? 'var(--ytm-accent)'
+                            : 'var(--ytm-border)',
+                      }}
+                      className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border shadow-sm flex items-center justify-center transition-colors"
+                    >
+                      <Sliders className="w-4.5 h-4.5 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
+                    </span>
+                    <span
+                      style={{
+                        color: activeEqPreset !== 'Flat' ? 'var(--ytm-accent)' : 'var(--ytm-text-muted)',
+                      }}
+                      className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight"
+                    >
                       Equalizer
                     </span>
                   </button>
 
-                  {/* 4. Sleep Timer Button */}
+                  {/* 4. Sleep Timer Round Button */}
                   <button
                     type="button"
                     onClick={() => {
                       triggerHaptic(12);
                       setIsSleepMenuOpen(true);
                     }}
-                    style={{
-                      backgroundColor:
-                        sleepRemainingSec !== null
-                          ? 'var(--ytm-accent-soft)'
-                          : 'var(--ytm-surface)',
-                      borderColor:
-                        sleepRemainingSec !== null
-                          ? 'var(--ytm-accent)'
-                          : 'var(--ytm-border)',
-                      color:
-                        sleepRemainingSec !== null
-                          ? 'var(--ytm-accent)'
-                          : 'var(--ytm-text)',
-                    }}
-                    className="flex flex-col items-center justify-center gap-1 min-w-[68px] sm:min-w-[78px] px-2.5 py-1.5 rounded-2xl border shadow-xs transition-all active:scale-90 cursor-pointer"
+                    className="flex flex-col items-center justify-center gap-1.5 group active:scale-90 transition-transform cursor-pointer"
                     title="Sleep Timer"
                     aria-label="Sleep Timer"
                   >
-                    <Moon className="w-4 h-4 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
-                    <span className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight whitespace-nowrap">
+                    <span
+                      style={{
+                        backgroundColor:
+                          sleepRemainingSec !== null
+                            ? 'var(--ytm-accent-soft)'
+                            : 'var(--ytm-surface)',
+                        borderColor:
+                          sleepRemainingSec !== null
+                            ? 'var(--ytm-accent)'
+                            : 'var(--ytm-border)',
+                      }}
+                      className="w-11 h-11 sm:w-12 sm:h-12 rounded-full border shadow-sm flex items-center justify-center transition-colors"
+                    >
+                      <Moon className="w-4.5 h-4.5 shrink-0" style={{ color: 'var(--ytm-accent)' }} />
+                    </span>
+                    <span
+                      style={{
+                        color: sleepRemainingSec !== null ? 'var(--ytm-accent)' : 'var(--ytm-text-muted)',
+                      }}
+                      className="text-[10px] sm:text-[11px] font-bold leading-none tracking-tight whitespace-nowrap"
+                    >
                       {sleepRemainingSec !== null
                         ? `Sleep (${Math.ceil(sleepRemainingSec / 60)}m)`
                         : 'Sleep'}
@@ -8620,8 +8648,8 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                   </button>
                 </div>
 
-                {/* Track Title, Clickable Multi-Artist Names & Action Buttons */}
-                <div className="w-full flex items-center justify-between gap-3 pt-0.5">
+                {/* Track Title, Clickable Multi-Artist Names & Heart Button */}
+                <div className="w-full flex items-center justify-between gap-3 pt-1">
                   <div className="min-w-0 flex-1 overflow-hidden pr-1">
                     <h2
                       style={{ color: 'var(--ytm-text)' }}
@@ -8668,7 +8696,7 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                         borderColor: 'var(--ytm-border)',
                         color: 'var(--ytm-text)',
                       }}
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
+                      className="w-10 h-10 rounded-full border flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
                       title="Favorite song"
                       aria-label="Favorite song"
                     >
@@ -8680,113 +8708,103 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                         }`}
                       />
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setTrackForPlaylistModal(displayTrack)}
-                      style={{
-                        backgroundColor: 'var(--ytm-surface)',
-                        borderColor: 'var(--ytm-border)',
-                        color: 'var(--ytm-text)',
-                      }}
-                      className="w-9 h-9 sm:w-10 sm:h-10 rounded-full border flex items-center justify-center cursor-pointer active:scale-90 transition-transform"
-                      title="Add to playlist"
-                      aria-label="Add to playlist"
-                    >
-                      <FolderPlus className="w-4.5 h-4.5" />
-                    </button>
                   </div>
                 </div>
-
-                {/* Progress Bar Scrubber */}
-                <div className="w-full pt-1">
-                  <PlayerProgressBar
-                    variant="apple"
-                    getPlaybackMetrics={getPlaybackMetrics}
-                    onSeekTo={handleSeekTo}
-                    isPlaying={isPlaying}
-                    trackId={displayTrack.videoId}
-                    fallbackDurationSec={displayTrack.durationSeconds || 215}
-                    accentColor="var(--ytm-accent)"
-                    trackBg="var(--ytm-border)"
-                    textColor="var(--ytm-text-muted)"
-                  />
                 </div>
 
-                {/* Transport Controls */}
-                <div className="w-full flex items-center justify-between px-2 sm:px-6 py-1">
-                  <button
-                    type="button"
-                    onClick={handleToggleShuffle}
-                    style={{
-                      backgroundColor: isShuffle ? 'var(--ytm-accent-soft)' : 'transparent',
-                      color: isShuffle ? 'var(--ytm-accent)' : 'var(--ytm-text-muted)',
-                    }}
-                    className="p-2 rounded-full transition-all cursor-pointer active:scale-90"
-                    title={isShuffle ? 'Shuffle On' : 'Shuffle Off'}
-                    aria-label="Toggle shuffle"
-                  >
-                    <Shuffle className="w-5 h-5" />
-                  </button>
+                {/* LOWER DOCKED CONTROLS: Seek Bar + Transport Controls Positioned Lower */}
+                <div className="w-full mt-auto pt-4 pb-1 space-y-2.5 shrink-0">
+                  {/* Progress Bar Scrubber */}
+                  <div className="w-full">
+                    <PlayerProgressBar
+                      variant="apple"
+                      getPlaybackMetrics={getPlaybackMetrics}
+                      onSeekTo={handleSeekTo}
+                      isPlaying={isPlaying}
+                      trackId={displayTrack.videoId}
+                      fallbackDurationSec={displayTrack.durationSeconds || 215}
+                      accentColor="var(--ytm-accent)"
+                      trackBg="var(--ytm-border)"
+                      textColor="var(--ytm-text-muted)"
+                    />
+                  </div>
 
-                  <button
-                    type="button"
-                    onClick={playPrevTrack}
-                    style={{ color: 'var(--ytm-text)' }}
-                    className="p-2.5 rounded-full active:scale-90 transition-all cursor-pointer"
-                    title="Previous"
-                    aria-label="Previous track"
-                  >
-                    <SkipBack className="w-7 h-7 sm:w-8 sm:h-8 fill-current" />
-                  </button>
+                  {/* Transport Controls */}
+                  <div className="w-full flex items-center justify-between px-2 sm:px-6 pt-0.5 pb-1">
+                    <button
+                      type="button"
+                      onClick={handleToggleShuffle}
+                      style={{
+                        backgroundColor: isShuffle ? 'var(--ytm-accent-soft)' : 'transparent',
+                        color: isShuffle ? 'var(--ytm-accent)' : 'var(--ytm-text-muted)',
+                      }}
+                      className="p-2 rounded-full transition-all cursor-pointer active:scale-90"
+                      title={isShuffle ? 'Shuffle On' : 'Shuffle Off'}
+                      aria-label="Toggle shuffle"
+                    >
+                      <Shuffle className="w-5 h-5" />
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={handleTogglePlayPause}
-                    style={{
-                      backgroundColor: 'var(--ytm-accent)',
-                      color: 'var(--ytm-accent-text)',
-                    }}
-                    className="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center shadow-lg ring-1 ring-[var(--ytm-border)] active:scale-90 transition-all cursor-pointer"
-                    title={isPlaying ? 'Pause' : 'Play'}
-                    aria-label={isPlaying ? 'Pause' : 'Play'}
-                  >
-                    {isBuffering ? (
-                      <Loader2 className="w-8 h-8 animate-spin" />
-                    ) : isPlaying ? (
-                      <Pause className="w-8 h-8 sm:w-9 sm:h-9 fill-current" />
-                    ) : (
-                      <Play className="w-8 h-8 sm:w-9 sm:h-9 fill-current ml-1" />
-                    )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={playPrevTrack}
+                      style={{ color: 'var(--ytm-text)' }}
+                      className="p-2.5 rounded-full active:scale-90 transition-all cursor-pointer"
+                      title="Previous"
+                      aria-label="Previous track"
+                    >
+                      <SkipBack className="w-7 h-7 sm:w-8 sm:h-8 fill-current" />
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={playNextTrack}
-                    style={{ color: 'var(--ytm-text)' }}
-                    className="p-2.5 rounded-full active:scale-90 transition-all cursor-pointer"
-                    title="Next"
-                    aria-label="Next track"
-                  >
-                    <SkipForward className="w-7 h-7 sm:w-8 sm:h-8 fill-current" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={handleTogglePlayPause}
+                      style={{
+                        backgroundColor: 'var(--ytm-accent)',
+                        color: 'var(--ytm-accent-text)',
+                      }}
+                      className="w-15 h-15 sm:w-16 sm:h-16 rounded-full flex items-center justify-center shadow-lg ring-1 ring-[var(--ytm-border)] active:scale-90 transition-all cursor-pointer"
+                      title={isPlaying ? 'Pause' : 'Play'}
+                      aria-label={isPlaying ? 'Pause' : 'Play'}
+                    >
+                      {isBuffering ? (
+                        <Loader2 className="w-8 h-8 animate-spin" />
+                      ) : isPlaying ? (
+                        <Pause className="w-8 h-8 sm:w-9 sm:h-9 fill-current" />
+                      ) : (
+                        <Play className="w-8 h-8 sm:w-9 sm:h-9 fill-current ml-1" />
+                      )}
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={handleToggleRepeat}
-                    style={{
-                      backgroundColor: repeatMode !== 'off' ? 'var(--ytm-accent-soft)' : 'transparent',
-                      color: repeatMode !== 'off' ? 'var(--ytm-accent)' : 'var(--ytm-text-muted)',
-                    }}
-                    className="p-2 rounded-full transition-all cursor-pointer active:scale-90"
-                    title={`Repeat: ${repeatMode}`}
-                    aria-label="Toggle repeat mode"
-                  >
-                    {repeatMode === 'one' ? (
-                      <Repeat1 className="w-5 h-5" />
-                    ) : (
-                      <Repeat className="w-5 h-5" />
-                    )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={playNextTrack}
+                      style={{ color: 'var(--ytm-text)' }}
+                      className="p-2.5 rounded-full active:scale-90 transition-all cursor-pointer"
+                      title="Next"
+                      aria-label="Next track"
+                    >
+                      <SkipForward className="w-7 h-7 sm:w-8 sm:h-8 fill-current" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleRepeat}
+                      style={{
+                        backgroundColor: repeatMode !== 'off' ? 'var(--ytm-accent-soft)' : 'transparent',
+                        color: repeatMode !== 'off' ? 'var(--ytm-accent)' : 'var(--ytm-text-muted)',
+                      }}
+                      className="p-2 rounded-full transition-all cursor-pointer active:scale-90"
+                      title={`Repeat: ${repeatMode}`}
+                      aria-label="Toggle repeat mode"
+                    >
+                      {repeatMode === 'one' ? (
+                        <Repeat1 className="w-5 h-5" />
+                      ) : (
+                        <Repeat className="w-5 h-5" />
+                      )}
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -10564,18 +10582,35 @@ export const DarlingMusicPlayer: React.FC<DarlingMusicPlayerProps> = memo(({
                         backgroundColor: 'var(--ytm-surface)',
                         borderColor: 'var(--ytm-border)',
                       }}
-                      className="py-12 px-4 text-center rounded-2xl border space-y-2"
+                      className="py-10 px-4 text-center rounded-2xl border space-y-3"
                     >
                       <ListMusic
-                        className="w-8 h-8 mx-auto opacity-80"
+                        className="w-9 h-9 mx-auto opacity-85"
                         style={{ color: 'var(--ytm-accent)' }}
                       />
-                      <p style={{ color: 'var(--ytm-text)' }} className="text-sm font-bold">
-                        No playlists created yet
-                      </p>
-                      <p style={{ color: 'var(--ytm-text-muted)' }} className="text-xs">
-                        Create your own custom playlists to organize your favorite tracks.
-                      </p>
+                      <div className="space-y-1">
+                        <p style={{ color: 'var(--ytm-text)' }} className="text-sm font-bold">
+                          No playlists created yet
+                        </p>
+                        <p style={{ color: 'var(--ytm-text-muted)' }} className="text-xs">
+                          Create your own custom playlists to organize your favorite tracks.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsKashishHubOpen(false);
+                          setIsCreatePlaylistOpen(true);
+                        }}
+                        style={{
+                          backgroundColor: 'var(--ytm-accent)',
+                          color: 'var(--ytm-accent-text)',
+                        }}
+                        className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full text-xs font-bold shadow-sm active:scale-95 transition-transform cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Create New Playlist</span>
+                      </button>
                     </div>
                   ) : (
                     <div className="space-y-2.5">

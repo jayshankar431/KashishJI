@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Favorite
@@ -189,6 +190,14 @@ data class NativeEqState(
     val trebleDb: Int = 0
 )
 
+@Immutable
+data class NativeUserPlaylist(
+    val id: String,
+    val name: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val tracks: List<NativeSongItem> = emptyList()
+)
+
 private data class EqPresetSpec(
     val name: String,
     val bass: Int,
@@ -225,6 +234,7 @@ private const val QUICK_PICKS_TARGET_COUNT = 36
  */
 object NativeMusicSession {
     private const val EQ_PREFS = "kashish_native_eq_v3"
+    private const val PLAYLISTS_PREFS = "kashish_native_playlists_v1"
     private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _queue = MutableStateFlow<List<NativeSongItem>>(emptyList())
@@ -263,6 +273,9 @@ object NativeMusicSession {
     private val _sleepAtEndOfTrack = MutableStateFlow(false)
     val sleepAtEndOfTrack: StateFlow<Boolean> = _sleepAtEndOfTrack.asStateFlow()
 
+    private val _playlists = MutableStateFlow<List<NativeUserPlaylist>>(emptyList())
+    val playlists: StateFlow<List<NativeUserPlaylist>> = _playlists.asStateFlow()
+
     private val queueLock = Any()
     private val navigationGeneration = AtomicLong(0L)
     private var sleepTimerJob: Job? = null
@@ -281,10 +294,169 @@ object NativeMusicSession {
     private val attemptedQuickPickKeys = HashSet<String>()
     @Volatile
     private var eqInitialized = false
+    @Volatile
+    private var playlistsLoaded = false
+
+    fun ensurePlaylistsLoaded(context: Context) {
+        if (playlistsLoaded) return
+        val appCtx = context.applicationContext
+        synchronized(queueLock) {
+            if (playlistsLoaded) return
+            playlistsLoaded = true
+            val prefs = appCtx.getSharedPreferences(PLAYLISTS_PREFS, Context.MODE_PRIVATE)
+            val raw = prefs.getString("playlists_json", null)
+            if (raw.isNullOrBlank()) {
+                _playlists.value = emptyList()
+                return
+            }
+            val parsed = mutableListOf<NativeUserPlaylist>()
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    val name = obj.optString("name", "").trim()
+                    if (id.isEmpty() || name.isEmpty()) continue
+                    val createdAt = obj.optLong("createdAt", System.currentTimeMillis())
+                    val tracksArr = obj.optJSONArray("tracks")
+                    val tracks = mutableListOf<NativeSongItem>()
+                    if (tracksArr != null) {
+                        for (j in 0 until tracksArr.length()) {
+                            val tObj = tracksArr.optJSONObject(j) ?: continue
+                            val vid = tObj.optString("videoId", "").trim()
+                            if (vid.isEmpty()) continue
+                            tracks.add(
+                                NativeSongItem(
+                                    videoId = vid,
+                                    title = tObj.optString("title", "Unknown Song"),
+                                    artist = tObj.optString("artist", "Music Artist"),
+                                    thumbnail = tObj.optString("thumbnail", ""),
+                                    durationText = tObj.optString("durationText", "")
+                                )
+                            )
+                        }
+                    }
+                    parsed.add(
+                        NativeUserPlaylist(
+                            id = id,
+                            name = name,
+                            createdAt = createdAt,
+                            tracks = tracks
+                        )
+                    )
+                }
+            } catch (_: Exception) {
+            }
+            _playlists.value = parsed
+        }
+    }
+
+    private fun persistPlaylistsLocked(context: Context, list: List<NativeUserPlaylist>) {
+        val arr = JSONArray()
+        list.forEach { pl ->
+            val tracksArr = JSONArray()
+            pl.tracks.forEach { tr ->
+                tracksArr.put(
+                    JSONObject().apply {
+                        put("videoId", tr.videoId)
+                        put("title", tr.title)
+                        put("artist", tr.artist)
+                        put("thumbnail", tr.thumbnail)
+                        put("durationText", tr.durationText)
+                    }
+                )
+            }
+            arr.put(
+                JSONObject().apply {
+                    put("id", pl.id)
+                    put("name", pl.name)
+                    put("createdAt", pl.createdAt)
+                    put("tracks", tracksArr)
+                }
+            )
+        }
+        context.applicationContext
+            .getSharedPreferences(PLAYLISTS_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString("playlists_json", arr.toString())
+            .apply()
+    }
+
+    fun createPlaylist(
+        context: Context,
+        rawName: String,
+        initialTrack: NativeSongItem? = null
+    ): NativeUserPlaylist? {
+        val cleanName = rawName.trim()
+        if (cleanName.isEmpty()) return null
+        ensurePlaylistsLoaded(context)
+        val created = NativeUserPlaylist(
+            id = "pl_${System.currentTimeMillis()}_${(1000..9999).random()}",
+            name = cleanName,
+            createdAt = System.currentTimeMillis(),
+            tracks = if (initialTrack != null && initialTrack.videoId.isNotBlank()) listOf(initialTrack) else emptyList()
+        )
+        synchronized(queueLock) {
+            val next = listOf(created) + _playlists.value
+            _playlists.value = next
+            persistPlaylistsLocked(context, next)
+        }
+        return created
+    }
+
+    fun toggleTrackInPlaylist(
+        context: Context,
+        playlistId: String,
+        song: NativeSongItem
+    ): Boolean {
+        if (song.videoId.isBlank()) return false
+        ensurePlaylistsLoaded(context)
+        var added = false
+        synchronized(queueLock) {
+            val next = _playlists.value.map { pl ->
+                if (pl.id != playlistId) {
+                    pl
+                } else {
+                    val exists = pl.tracks.any { it.videoId == song.videoId }
+                    if (exists) {
+                        added = false
+                        pl.copy(tracks = pl.tracks.filterNot { it.videoId == song.videoId })
+                    } else {
+                        added = true
+                        pl.copy(tracks = listOf(song) + pl.tracks)
+                    }
+                }
+            }
+            _playlists.value = next
+            persistPlaylistsLocked(context, next)
+        }
+        return added
+    }
+
+    fun removeTrackFromPlaylist(context: Context, playlistId: String, videoId: String) {
+        ensurePlaylistsLoaded(context)
+        synchronized(queueLock) {
+            val next = _playlists.value.map { pl ->
+                if (pl.id != playlistId) pl else pl.copy(tracks = pl.tracks.filterNot { it.videoId == videoId })
+            }
+            _playlists.value = next
+            persistPlaylistsLocked(context, next)
+        }
+    }
+
+    fun deletePlaylist(context: Context, playlistId: String) {
+        ensurePlaylistsLoaded(context)
+        synchronized(queueLock) {
+            val next = _playlists.value.filterNot { it.id == playlistId }
+            _playlists.value = next
+            persistPlaylistsLocked(context, next)
+        }
+    }
 
     fun initEq(context: Context) {
         val appCtx = context.applicationContext
         sessionAppContext = appCtx
+        ensurePlaylistsLoaded(appCtx)
         NativeMusicPlayerEngine.onTrackEndedListener = {
             handleTrackEnded(appCtx)
         }
@@ -2653,15 +2825,24 @@ fun NativeUnifiedMusicPlayerSheet(
     val lastSkipDirection by NativeMusicSession.lastSkipDirection.collectAsStateWithLifecycle()
     val sleepSecLeft by NativeMusicSession.sleepTimerSecLeft.collectAsStateWithLifecycle()
     val sleepAtEnd by NativeMusicSession.sleepAtEndOfTrack.collectAsStateWithLifecycle()
+    val userPlaylists by NativeMusicSession.playlists.collectAsStateWithLifecycle()
     val dao = remember(context) { NativeAppDatabase.getInstance(context).dao() }
     val favorites by dao.observeFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
     val favoriteIdsSet = remember(favorites) { favorites.map { it.videoId }.toSet() }
     val isFav = favoriteIdsSet.contains(playback.videoId)
+    val isInAnyPlaylist = remember(userPlaylists, playback.videoId) {
+        playback.videoId.isNotEmpty() && userPlaylists.any { pl -> pl.tracks.any { it.videoId == playback.videoId } }
+    }
+
+    LaunchedEffect(Unit) {
+        NativeMusicSession.ensurePlaylistsLoaded(context)
+    }
 
     var activeBottomTab by remember { mutableStateOf("player") } // "player" | "upnext"
     var showArtworkLyrics by remember(playback.videoId) { mutableStateOf(false) }
     var showSearchInPlayer by remember { mutableStateOf(false) }
     var showLibraryInPlayer by remember { mutableStateOf(false) }
+    var showSaveToPlaylistModal by remember { mutableStateOf(false) }
     var selectedArtistForProfile by remember { mutableStateOf<String?>(null) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var lyricsText by remember(playback.videoId) { mutableStateOf<String?>(null) }
@@ -2784,6 +2965,8 @@ fun NativeUnifiedMusicPlayerSheet(
 
     BackHandler(enabled = isExpanded) {
         when {
+            showSaveToPlaylistModal -> showSaveToPlaylistModal = false
+            showSleepTimerSheet -> showSleepTimerSheet = false
             showLibraryInPlayer -> showLibraryInPlayer = false
             showSearchInPlayer -> showSearchInPlayer = false
             selectedArtistForProfile != null -> selectedArtistForProfile = null
@@ -3240,12 +3423,12 @@ fun NativeUnifiedMusicPlayerSheet(
                 val horizontalSwipeThresholdPx = remember(density) { with(density) { 26.dp.toPx() } }
                 val touchSlopPx = remember(viewConfig) { viewConfig.touchSlop.coerceAtLeast(8f) }
                 val artworkDragX = remember { Animatable(0f) }
+                val screenHeightDp = LocalConfiguration.current.screenHeightDp
+                val artworkSizeDp = remember(screenHeightDp) { (screenHeightDp * 0.34f).coerceIn(196f, 290f).dp }
                 Box(
                     modifier = Modifier
-                        .weight(1f, fill = false)
+                        .size(artworkSizeDp)
                         .align(Alignment.CenterHorizontally)
-                        .padding(horizontal = 14.dp)
-                        .aspectRatio(1f)
                         .graphicsLayer {
                             translationX = artworkDragX.value
                             val absX = abs(artworkDragX.value)
@@ -3411,142 +3594,146 @@ fun NativeUnifiedMusicPlayerSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(14.dp))
 
-                // 4 CENTERED LABELED ACTION BUTTONS BETWEEN THUMBNAIL AND SONG TITLE:
-                // 1. Lyrics | 2. Save to Library | 3. Equalizer | 4. Sleep
+                // 4 CENTERED ROUND LABELED ACTION BUTTONS BETWEEN THUMBNAIL AND SONG TITLE:
+                // 1. Lyrics | 2. Save to Playlist | 3. Equalizer | 4. Sleep
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.Top
                 ) {
-                    // 1. Lyrics Button
+                    // 1. Lyrics Round Button
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .kashishTouchClickable(pressedScale = 0.92f) {
+                            .kashishTouchClickable(pressedScale = 0.90f) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 showArtworkLyrics = !showArtworkLyrics
-                            }
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (showArtworkLyrics) t.ytmAccentSoft else t.ytmSurface)
-                            .border(
-                                1.dp,
-                                if (showArtworkLyrics) t.ytmAccent else t.ytmBorder,
-                                RoundedCornerShape(16.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoAwesome,
-                            contentDescription = "Lyrics",
-                            tint = t.ytmAccent,
-                            modifier = Modifier.size(17.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(if (showArtworkLyrics) t.ytmAccentSoft else t.ytmSurface)
+                                .border(
+                                    1.dp,
+                                    if (showArtworkLyrics) t.ytmAccent else t.ytmBorder,
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "Lyrics",
+                                tint = t.ytmAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Text(
                             text = "Lyrics",
                             color = if (showArtworkLyrics) t.ytmAccent else t.ytmText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // 2. Save to Library Button
+                    // 2. Save to Playlist Round Button
                     Column(
                         modifier = Modifier
-                            .weight(1.18f)
-                            .kashishTouchClickable(pressedScale = 0.92f) {
+                            .weight(1.15f)
+                            .kashishTouchClickable(pressedScale = 0.90f) {
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                 if (playback.videoId.isNotEmpty()) {
-                                    val wasFav = isFav
-                                    NativeMusicSession.toggleFavorite(
-                                        context,
-                                        NativeSongItem(
-                                            playback.videoId,
-                                            playback.title,
-                                            playback.artist,
-                                            playback.thumbnail
-                                        )
-                                    )
-                                    Toast.makeText(
-                                        context,
-                                        if (!wasFav) "Saved to Library (Liked Songs) 💖" else "Removed from Liked Songs",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    showSaveToPlaylistModal = true
                                 } else {
                                     showLibraryInPlayer = true
                                 }
-                            }
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (isFav) t.ytmAccentSoft else t.ytmSurface)
-                            .border(
-                                1.dp,
-                                if (isFav) t.ytmAccent else t.ytmBorder,
-                                RoundedCornerShape(16.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isFav) Icons.Rounded.Favorite else Icons.Rounded.LibraryMusic,
-                            contentDescription = "Save to Library",
-                            tint = t.ytmAccent,
-                            modifier = Modifier.size(17.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(if (isInAnyPlaylist) t.ytmAccentSoft else t.ytmSurface)
+                                .border(
+                                    1.dp,
+                                    if (isInAnyPlaylist) t.ytmAccent else t.ytmBorder,
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isInAnyPlaylist) Icons.Rounded.Check else Icons.Rounded.QueueMusic,
+                                contentDescription = "Save to Playlist",
+                                tint = t.ytmAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Text(
-                            text = if (isFav) "In Library" else "Save to Library",
-                            color = if (isFav) t.ytmAccent else t.ytmText,
+                            text = "Save to Playlist",
+                            color = if (isInAnyPlaylist) t.ytmAccent else t.ytmText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // 3. Equalizer Button
+                    // 3. Equalizer Round Button
                     val eqActive = eqState.preset != "Flat" || eqState.bassDb != 0 || eqState.midDb != 0 || eqState.trebleDb != 0
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .kashishTouchClickable(pressedScale = 0.92f) {
+                            .kashishTouchClickable(pressedScale = 0.90f) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 onOpenEqualizer()
-                            }
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (eqActive) t.ytmAccentSoft else t.ytmSurface)
-                            .border(
-                                1.dp,
-                                if (eqActive) t.ytmAccent else t.ytmBorder,
-                                RoundedCornerShape(16.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Equalizer,
-                            contentDescription = "Equalizer",
-                            tint = t.ytmAccent,
-                            modifier = Modifier.size(17.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(if (eqActive) t.ytmAccentSoft else t.ytmSurface)
+                                .border(
+                                    1.dp,
+                                    if (eqActive) t.ytmAccent else t.ytmBorder,
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Equalizer,
+                                contentDescription = "Equalizer",
+                                tint = t.ytmAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Text(
                             text = "Equalizer",
                             color = if (eqActive) t.ytmAccent else t.ytmText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
 
-                    // 4. Sleep Timer Button
+                    // 4. Sleep Timer Round Button
                     val sleepActive = sleepSecLeft > 0 || sleepAtEnd
                     val sleepShortLabel = when {
                         sleepSecLeft > 0 -> "Sleep (${(sleepSecLeft + 59) / 60}m)"
@@ -3556,39 +3743,45 @@ fun NativeUnifiedMusicPlayerSheet(
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .kashishTouchClickable(pressedScale = 0.92f) {
+                            .kashishTouchClickable(pressedScale = 0.90f) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 showSleepTimerSheet = true
-                            }
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(if (sleepActive) t.ytmAccentSoft else t.ytmSurface)
-                            .border(
-                                1.dp,
-                                if (sleepActive) t.ytmAccent else t.ytmBorder,
-                                RoundedCornerShape(16.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 7.dp),
+                            },
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Timer,
-                            contentDescription = "Sleep",
-                            tint = t.ytmAccent,
-                            modifier = Modifier.size(17.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .clip(CircleShape)
+                                .background(if (sleepActive) t.ytmAccentSoft else t.ytmSurface)
+                                .border(
+                                    1.dp,
+                                    if (sleepActive) t.ytmAccent else t.ytmBorder,
+                                    CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Timer,
+                                contentDescription = "Sleep",
+                                tint = t.ytmAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Text(
                             text = sleepShortLabel,
                             color = if (sleepActive) t.ytmAccent else t.ytmText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
 
                 // Track Title, Clickable Separate Artists & Favorite Heart
                 Row(
@@ -3753,12 +3946,13 @@ fun NativeUnifiedMusicPlayerSheet(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                // Push Seek Bar & Play/Pause controls lower down into the comfortable bottom thumb zone
+                Spacer(modifier = Modifier.weight(1f).heightIn(min = 18.dp))
 
                 // Isolated Scrubber Composable (1Hz updates isolated purely to this leaf!)
                 NativeIsolatedPlaybackScrubber()
 
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // Primary Playback Controls (Shuffle / Prev / Play-Pause / Next / Repeat)
                 Row(
@@ -3875,7 +4069,7 @@ fun NativeUnifiedMusicPlayerSheet(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 }
             } else {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -4453,6 +4647,31 @@ fun NativeUnifiedMusicPlayerSheet(
         )
     }
 
+    if (showSaveToPlaylistModal && playback.videoId.isNotEmpty()) {
+        NativeSaveToPlaylistDialog(
+            song = NativeSongItem(
+                videoId = playback.videoId,
+                title = playback.title,
+                artist = playback.artist,
+                thumbnail = playback.thumbnail
+            ),
+            playlists = userPlaylists,
+            isLiked = isFav,
+            onToggleLiked = {
+                NativeMusicSession.toggleFavorite(
+                    context,
+                    NativeSongItem(
+                        videoId = playback.videoId,
+                        title = playback.title,
+                        artist = playback.artist,
+                        thumbnail = playback.thumbnail
+                    )
+                )
+            },
+            onDismiss = { showSaveToPlaylistModal = false }
+        )
+    }
+
     selectedArtistForProfile?.let { artistName ->
         NativeArtistProfileSheet(
             artistName = artistName,
@@ -4819,7 +5038,7 @@ private fun EqBandSlider(
 }
 
 /**
- * Music Library Sheet: Liked Songs (Room), Play History (Room), and Active Queue.
+ * Music Library Sheet: Custom Playlists (with Create Playlist), Liked Songs (Room), and Play History (Room).
  */
 @Composable
 fun NativeMusicLibrarySheet(
@@ -4833,13 +5052,23 @@ fun NativeMusicLibrarySheet(
     val dao = remember(context) { NativeAppDatabase.getInstance(context).dao() }
     val favorites by dao.observeFavorites().collectAsStateWithLifecycle(initialValue = emptyList())
     val recent by dao.observeRecentTracks().collectAsStateWithLifecycle(initialValue = emptyList())
+    val playlists by NativeMusicSession.playlists.collectAsStateWithLifecycle()
     val activeVideoIdFlow = remember {
         NativeMusicPlayerEngine.playbackStateFlow.map { it.videoId }.distinctUntilChanged()
     }
     val activeVideoId by activeVideoIdFlow.collectAsStateWithLifecycle(initialValue = "")
     val favIds = remember(favorites) { favorites.map { it.videoId }.toSet() }
 
-    var activeTab by remember { mutableIntStateOf(0) } // 0=Liked, 1=History
+    LaunchedEffect(Unit) {
+        NativeMusicSession.ensurePlaylistsLoaded(context)
+    }
+
+    var activeTab by remember { mutableIntStateOf(0) } // 0=Playlists, 1=Liked, 2=History
+    var selectedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    val selectedPlaylist = remember(playlists, selectedPlaylistId) {
+        playlists.firstOrNull { it.id == selectedPlaylistId }
+    }
     val libraryListState = rememberLazyListState()
     val density = LocalDensity.current
     val dismissThresholdPx = remember(density) { with(density) { 56.dp.toPx() } }
@@ -4860,7 +5089,6 @@ fun NativeMusicLibrarySheet(
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 val curY = sheetDragOffsetY.value
-                // If the sheet is already pulled down and user drags back up, return sheet to 0 before scrolling list
                 if (available.y < 0f && curY > 0f) {
                     val consumedY = (-curY).coerceAtLeast(available.y)
                     scope.launch {
@@ -4928,7 +5156,7 @@ fun NativeMusicLibrarySheet(
             KashishSurfaceCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .fillMaxHeight(0.84f)
+                    .fillMaxHeight(0.86f)
                     .nestedScroll(librarySwipeConnection)
                     .graphicsLayer { translationY = sheetDragOffsetY.value }
                     .clickable(
@@ -4945,7 +5173,7 @@ fun NativeMusicLibrarySheet(
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    // Top Drag Handle + Swipe-Down Sensor Area (tracks cumulative delta so translationY never zeroes velocity)
+                    // Top Drag Handle + Header
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -4989,39 +5217,93 @@ fun NativeMusicLibrarySheet(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = t.ytmAccent)
+                                if (selectedPlaylist != null && activeTab == 0) {
+                                    IconButton(
+                                        onClick = { selectedPlaylistId = null },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = "Back",
+                                            tint = t.ytmText
+                                        )
+                                    }
+                                } else {
+                                    Icon(Icons.Rounded.QueueMusic, contentDescription = null, tint = t.ytmAccent)
+                                }
                                 Text(
-                                    text = "Your Music Library",
+                                    text = if (selectedPlaylist != null && activeTab == 0) selectedPlaylist.name else "Your Music Library",
                                     color = t.ytmText,
-                                    fontSize = 19.sp,
+                                    fontSize = 18.sp,
                                     fontFamily = FontFamily.Serif,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(
-                                onClick = onDismiss,
-                                modifier = Modifier.size(48.dp)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmText)
+                                Row(
+                                    modifier = Modifier
+                                        .kashishTouchClickable(pressedScale = 0.94f) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            showCreatePlaylistDialog = true
+                                        }
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(t.ytmAccent)
+                                        .padding(horizontal = 11.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Add,
+                                        contentDescription = "New Playlist",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Playlist",
+                                        color = Color.White,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                IconButton(
+                                    onClick = onDismiss,
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmText)
+                                }
                             }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
 
+                    // 3 Tabs: Playlists | Liked | History
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        listOf("Liked (${favorites.size})", "History (${recent.size})").forEachIndexed { idx, label ->
+                        listOf(
+                            "Playlists (${playlists.size})",
+                            "Liked (${favorites.size})",
+                            "History (${recent.size})"
+                        ).forEachIndexed { idx, label ->
                             val selected = activeTab == idx
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 44.dp)
-                                    .kashishTouchClickable(pressedScale = 0.95f) { activeTab = idx }
+                                    .heightIn(min = 40.dp)
+                                    .kashishTouchClickable(pressedScale = 0.95f) {
+                                        activeTab = idx
+                                        if (idx != 0) selectedPlaylistId = null
+                                    }
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (selected) t.ytmChipActiveBg else t.ytmChipBg)
                                     .border(
@@ -5029,13 +5311,13 @@ fun NativeMusicLibrarySheet(
                                         if (selected) t.ytmChipActiveBg else t.ytmBorder,
                                         RoundedCornerShape(999.dp)
                                     )
-                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    .padding(horizontal = 8.dp, vertical = 9.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = label,
                                     color = if (selected) t.ytmChipActiveText else t.ytmChipText,
-                                    fontSize = 13.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -5046,74 +5328,780 @@ fun NativeMusicLibrarySheet(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    val displayedSongs = remember(activeTab, favorites, recent) {
-                        when (activeTab) {
-                            0 -> favorites.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
-                            else -> recent.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
+                    when (activeTab) {
+                        0 -> {
+                            if (selectedPlaylist != null) {
+                                // Selected Playlist Detail View
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${selectedPlaylist.tracks.size} song${if (selectedPlaylist.tracks.size == 1) "" else "s"}",
+                                        color = t.ytmTextMuted,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (selectedPlaylist.tracks.isNotEmpty()) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .kashishTouchClickable(pressedScale = 0.94f) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        NativeMusicSession.playSong(
+                                                            context,
+                                                            selectedPlaylist.tracks.first(),
+                                                            selectedPlaylist.tracks
+                                                        )
+                                                        onDismiss()
+                                                        onOpenNowPlaying()
+                                                    }
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(t.ytmAccent)
+                                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = "Play All",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Text(
+                                                    text = "Play All",
+                                                    color = Color.White,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                NativeMusicSession.deletePlaylist(context, selectedPlaylist.id)
+                                                selectedPlaylistId = null
+                                                Toast.makeText(context, "Playlist deleted", Toast.LENGTH_SHORT).show()
+                                            },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Delete,
+                                                contentDescription = "Delete Playlist",
+                                                tint = t.ytmTextMuted,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                if (selectedPlaylist.tracks.isEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "This playlist is empty.\nTap \"Save to Playlist\" on any song to add it here.",
+                                            color = t.ytmTextMuted,
+                                            fontSize = 13.sp,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(24.dp)
+                                        )
+                                    }
+                                } else {
+                                    LazyColumn(
+                                        state = libraryListState,
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        items(
+                                            selectedPlaylist.tracks,
+                                            key = { "pl_tr_${selectedPlaylist.id}_${it.videoId}" }
+                                        ) { song ->
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Box(modifier = Modifier.weight(1f)) {
+                                                    SongListRowCard(
+                                                        song = song,
+                                                        isActive = activeVideoId == song.videoId,
+                                                        isFavorite = favIds.contains(song.videoId),
+                                                        onPlay = {
+                                                            NativeMusicSession.playSong(context, song, selectedPlaylist.tracks)
+                                                            onDismiss()
+                                                            onOpenNowPlaying()
+                                                        },
+                                                        onToggleFavorite = {
+                                                            NativeMusicSession.toggleFavorite(context, song)
+                                                        }
+                                                    )
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                        NativeMusicSession.removeTrackFromPlaylist(
+                                                            context,
+                                                            selectedPlaylist.id,
+                                                            song.videoId
+                                                        )
+                                                    },
+                                                    modifier = Modifier.size(36.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Close,
+                                                        contentDescription = "Remove from playlist",
+                                                        tint = t.ytmTextMuted,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else if (playlists.isEmpty()) {
+                                // Empty Playlists State with prominent Create Playlist CTA
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .padding(24.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(62.dp)
+                                            .clip(CircleShape)
+                                            .background(t.ytmAccentSoft)
+                                            .border(1.dp, t.ytmAccent.copy(alpha = 0.45f), CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.QueueMusic,
+                                            contentDescription = null,
+                                            tint = t.ytmAccent,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(14.dp))
+                                    Text(
+                                        text = "No playlists yet",
+                                        color = t.ytmText,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = "Create your own custom playlists for late-night drives, romantic moods, or daily favorites.",
+                                        color = t.ytmTextMuted,
+                                        fontSize = 12.5.sp,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            showCreatePlaylistDialog = true
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = t.ytmAccent,
+                                            contentColor = Color.White
+                                        ),
+                                        shape = RoundedCornerShape(999.dp),
+                                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Add,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Create New Playlist",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyColumn(
+                                    state = libraryListState,
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    items(playlists, key = { "user_pl_${it.id}" }) { pl ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .kashishTouchClickable(pressedScale = 0.97f) {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    selectedPlaylistId = pl.id
+                                                }
+                                                .clip(RoundedCornerShape(18.dp))
+                                                .background(t.ytmSurface)
+                                                .border(1.dp, t.ytmBorder, RoundedCornerShape(18.dp))
+                                                .padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            val cover = pl.tracks.firstOrNull()?.thumbnail.orEmpty()
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(52.dp)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .background(t.ytmAccentSoft),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (cover.startsWith("http", ignoreCase = true)) {
+                                                    AsyncImage(
+                                                        model = cover,
+                                                        contentDescription = pl.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.MusicNote,
+                                                        contentDescription = null,
+                                                        tint = t.ytmAccent,
+                                                        modifier = Modifier.size(24.dp)
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = pl.name,
+                                                    color = t.ytmText,
+                                                    fontSize = 14.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = "${pl.tracks.size} song${if (pl.tracks.size == 1) "" else "s"}",
+                                                    color = t.ytmTextMuted,
+                                                    fontSize = 12.sp
+                                                )
+                                            }
+                                            if (pl.tracks.isNotEmpty()) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(38.dp)
+                                                        .kashishTouchClickable(pressedScale = 0.90f) {
+                                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            NativeMusicSession.playSong(context, pl.tracks.first(), pl.tracks)
+                                                            onDismiss()
+                                                            onOpenNowPlaying()
+                                                        }
+                                                        .clip(CircleShape)
+                                                        .background(t.ytmAccent),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.PlayArrow,
+                                                        contentDescription = "Play Playlist",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    NativeMusicSession.deletePlaylist(context, pl.id)
+                                                    Toast.makeText(context, "Deleted \"${pl.name}\"", Toast.LENGTH_SHORT).show()
+                                                },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Delete,
+                                                    contentDescription = "Delete",
+                                                    tint = t.ytmTextMuted,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> {
+                            val displayedSongs = remember(activeTab, favorites, recent) {
+                                when (activeTab) {
+                                    1 -> favorites.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
+                                    else -> recent.map { NativeSongItem(it.videoId, it.title, it.artist, it.thumbnail, it.durationText) }
+                                }
+                            }
+
+                            if (displayedSongs.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxWidth()
+                                        .pointerInput(dismissThresholdPx) {
+                                            val velocityTracker = VelocityTracker()
+                                            var totalDy = 0f
+                                            detectVerticalDragGestures(
+                                                onDragStart = {
+                                                    velocityTracker.resetTracking()
+                                                    totalDy = 0f
+                                                },
+                                                onVerticalDrag = { change, dragAmount ->
+                                                    change.consume()
+                                                    totalDy += dragAmount
+                                                    velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDy))
+                                                    val nextY = (sheetDragOffsetY.value + dragAmount).coerceAtLeast(0f)
+                                                    scope.launch { sheetDragOffsetY.snapTo(nextY) }
+                                                },
+                                                onDragEnd = {
+                                                    releaseSheetDrag(velocityTracker.calculateVelocity().y)
+                                                },
+                                                onDragCancel = {
+                                                    releaseSheetDrag(0f)
+                                                }
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = when (activeTab) {
+                                            1 -> "Tap the heart on any song to build your Liked collection 💖"
+                                            else -> "Songs you play will appear here automatically 🎵"
+                                        },
+                                        color = t.ytmTextMuted,
+                                        fontSize = 13.sp,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.padding(24.dp)
+                                    )
+                                }
+                            } else {
+                                LazyColumn(
+                                    state = libraryListState,
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    items(displayedSongs, key = { "lib_${activeTab}_${it.videoId}" }) { song ->
+                                        SongListRowCard(
+                                            song = song,
+                                            isActive = activeVideoId == song.videoId,
+                                            isFavorite = favIds.contains(song.videoId),
+                                            onPlay = {
+                                                NativeMusicSession.playSong(context, song, displayedSongs)
+                                                onDismiss()
+                                                onOpenNowPlaying()
+                                            },
+                                            onToggleFavorite = {
+                                                NativeMusicSession.toggleFavorite(context, song)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCreatePlaylistDialog) {
+        NativeCreatePlaylistDialog(
+            onDismiss = { showCreatePlaylistDialog = false },
+            onCreated = { created ->
+                showCreatePlaylistDialog = false
+                activeTab = 0
+                selectedPlaylistId = created.id
+                Toast.makeText(context, "Playlist \"${created.name}\" created", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
+}
+
+@Composable
+private fun NativeCreatePlaylistDialog(
+    onDismiss: () -> Unit,
+    onCreated: (NativeUserPlaylist) -> Unit
+) {
+    val context = LocalContext.current
+    val t = LocalKashishTheme.current
+    val haptic = LocalHapticFeedback.current
+    var nameInput by remember { mutableStateOf("") }
+
+    Dialog(onDismissRequest = onDismiss) {
+        KashishSurfaceCard(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            containerColor = t.ytmSheetBg,
+            borderColor = t.ytmBorder
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "New Playlist",
+                        color = t.ytmText,
+                        fontSize = 18.sp,
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmTextMuted)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { if (it.length <= 50) nameInput = it },
+                    placeholder = {
+                        Text(
+                            text = "e.g., Late Night Vibes",
+                            color = t.ytmTextMuted
+                        )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = t.ytmText,
+                        unfocusedTextColor = t.ytmText,
+                        focusedBorderColor = t.ytmAccent,
+                        unfocusedBorderColor = t.ytmBorder,
+                        cursorColor = t.ytmAccent
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            val created = NativeMusicSession.createPlaylist(context, nameInput)
+                            if (created != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onCreated(created)
+                            }
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Button(
+                        enabled = nameInput.trim().isNotEmpty(),
+                        onClick = {
+                            val created = NativeMusicSession.createPlaylist(context, nameInput)
+                            if (created != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onCreated(created)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = t.ytmAccent,
+                            contentColor = Color.White
+                        ),
+                        shape = RoundedCornerShape(999.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                    ) {
+                        Text(
+                            text = "Create Playlist",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeSaveToPlaylistDialog(
+    song: NativeSongItem,
+    playlists: List<NativeUserPlaylist>,
+    isLiked: Boolean,
+    onToggleLiked: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val t = LocalKashishTheme.current
+    val haptic = LocalHapticFeedback.current
+    var newPlaylistName by remember { mutableStateOf("") }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0x99000000))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            KashishSurfaceCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 560.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {},
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                containerColor = t.ytmSheetBg,
+                borderColor = t.ytmBorder
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .size(width = 44.dp, height = 4.5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(t.ytmTextMuted.copy(alpha = 0.45f))
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Save to Playlist",
+                                color = t.ytmText,
+                                fontSize = 18.sp,
+                                fontFamily = FontFamily.Serif,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = song.title.ifBlank { "Current Track" },
+                                color = t.ytmTextMuted,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(onClick = onDismiss, modifier = Modifier.size(38.dp)) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Close", tint = t.ytmText)
                         }
                     }
 
-                    if (displayedSongs.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .pointerInput(dismissThresholdPx) {
-                                    val velocityTracker = VelocityTracker()
-                                    var totalDy = 0f
-                                    detectVerticalDragGestures(
-                                        onDragStart = {
-                                            velocityTracker.resetTracking()
-                                            totalDy = 0f
-                                        },
-                                        onVerticalDrag = { change, dragAmount ->
-                                            change.consume()
-                                            totalDy += dragAmount
-                                            velocityTracker.addPosition(change.uptimeMillis, Offset(0f, totalDy))
-                                            val nextY = (sheetDragOffsetY.value + dragAmount).coerceAtLeast(0f)
-                                            scope.launch { sheetDragOffsetY.snapTo(nextY) }
-                                        },
-                                        onDragEnd = {
-                                            releaseSheetDrag(velocityTracker.calculateVelocity().y)
-                                        },
-                                        onDragCancel = {
-                                            releaseSheetDrag(0f)
-                                        }
-                                    )
-                                },
-                            contentAlignment = Alignment.Center
+                    // Quick Create & Add inline row
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newPlaylistName,
+                            onValueChange = { if (it.length <= 50) newPlaylistName = it },
+                            placeholder = {
+                                Text(
+                                    text = "New playlist name...",
+                                    color = t.ytmTextMuted,
+                                    fontSize = 13.sp
+                                )
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = t.ytmText,
+                                unfocusedTextColor = t.ytmText,
+                                focusedBorderColor = t.ytmAccent,
+                                unfocusedBorderColor = t.ytmBorder,
+                                cursorColor = t.ytmAccent
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Button(
+                            enabled = newPlaylistName.trim().isNotEmpty(),
+                            onClick = {
+                                val created = NativeMusicSession.createPlaylist(context, newPlaylistName, song)
+                                if (created != null) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    newPlaylistName = ""
+                                    Toast.makeText(
+                                        context,
+                                        "Saved to \"${created.name}\"",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = t.ytmAccent,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp)
                         ) {
-                            Text(
-                                text = when (activeTab) {
-                                    0 -> "Tap the heart on any song to build your Liked collection 💖"
-                                    else -> "Songs you play will appear here automatically 🎵"
-                                },
-                                color = t.ytmTextMuted,
-                                fontSize = 13.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.padding(24.dp)
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Create and add",
+                                modifier = Modifier.size(18.dp)
                             )
                         }
+                    }
+
+                    // Liked Songs shortcut row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .kashishTouchClickable(pressedScale = 0.97f) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onToggleLiked()
+                            }
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isLiked) t.ytmAccentSoft else t.ytmSurface)
+                            .border(
+                                1.dp,
+                                if (isLiked) t.ytmAccent else t.ytmBorder,
+                                RoundedCornerShape(16.dp)
+                            )
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(t.ytmAccentSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isLiked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                                contentDescription = null,
+                                tint = t.ytmAccent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Liked Songs",
+                                color = t.ytmText,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isLiked) "Saved in Liked Songs" else "Tap to add to Liked Songs",
+                                color = t.ytmTextMuted,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                        if (isLiked) {
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Liked",
+                                tint = t.ytmAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    if (playlists.isEmpty()) {
+                        Text(
+                            text = "Create your first playlist above to organize songs your way.",
+                            color = t.ytmTextMuted,
+                            fontSize = 12.5.sp,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp)
+                        )
                     } else {
                         LazyColumn(
-                            state = libraryListState,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.heightIn(max = 260.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(displayedSongs, key = { "lib_${activeTab}_${it.videoId}" }) { song ->
-                                SongListRowCard(
-                                    song = song,
-                                    isActive = activeVideoId == song.videoId,
-                                    isFavorite = favIds.contains(song.videoId),
-                                    onPlay = {
-                                        NativeMusicSession.playSong(context, song, displayedSongs)
-                                        onDismiss()
-                                        onOpenNowPlaying()
-                                    },
-                                    onToggleFavorite = {
-                                        NativeMusicSession.toggleFavorite(context, song)
+                            items(playlists, key = { "save_pl_${it.id}" }) { pl ->
+                                val alreadyAdded = pl.tracks.any { it.videoId == song.videoId }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .kashishTouchClickable(pressedScale = 0.97f) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            val added = NativeMusicSession.toggleTrackInPlaylist(context, pl.id, song)
+                                            Toast.makeText(
+                                                context,
+                                                if (added) "Added to \"${pl.name}\"" else "Removed from \"${pl.name}\"",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(if (alreadyAdded) t.ytmAccentSoft else t.ytmSurface)
+                                        .border(
+                                            1.dp,
+                                            if (alreadyAdded) t.ytmAccent else t.ytmBorder,
+                                            RoundedCornerShape(16.dp)
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(t.ytmSurfaceElevated),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.QueueMusic,
+                                            contentDescription = null,
+                                            tint = t.ytmAccent,
+                                            modifier = Modifier.size(20.dp)
+                                        )
                                     }
-                                )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = pl.name,
+                                            color = t.ytmText,
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${pl.tracks.size} song${if (pl.tracks.size == 1) "" else "s"}",
+                                            color = t.ytmTextMuted,
+                                            fontSize = 11.5.sp
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (alreadyAdded) Icons.Rounded.CheckCircle else Icons.Rounded.Add,
+                                        contentDescription = if (alreadyAdded) "In playlist" else "Add to playlist",
+                                        tint = if (alreadyAdded) t.ytmAccent else t.ytmTextMuted,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
                     }

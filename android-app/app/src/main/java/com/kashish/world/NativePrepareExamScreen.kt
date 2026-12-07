@@ -5,6 +5,7 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -16,7 +17,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -79,9 +82,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -90,6 +96,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -102,6 +109,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1741,6 +1749,13 @@ fun NativePrepareExamScreen(
                 .widthIn(max = 520.dp)
                 .fillMaxWidth()
                 .fillMaxHeight()
+                .then(
+                    if (chapterPickerSubject != null) {
+                        Modifier.blur(26.dp, BlurredEdgeTreatment.Unbounded)
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(
                     start = horizontalPad,
                     end = horizontalPad,
@@ -3608,18 +3623,48 @@ fun NativePrepareExamScreen(
             onDismissRequest = { chapterPickerSubject = null },
             properties = DialogProperties(usePlatformDefaultWidth = false)
         ) {
-            KashishSurfaceCard(
+            val dialogView = LocalView.current
+            SideEffect {
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                if (window != null) {
+                    window.setDimAmount(0.62f)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+                        window.attributes = window.attributes.apply {
+                            blurBehindRadius = 72
+                        }
+                        window.setBackgroundBlurRadius(60)
+                    }
+                }
+            }
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.94f)
-                    .widthIn(max = 460.dp)
-                    .fillMaxHeight(0.84f),
-                shape = RoundedCornerShape(26.dp)
+                    .fillMaxSize()
+                    .background(t.bg.copy(alpha = 0.62f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { chapterPickerSubject = null },
+                contentAlignment = Alignment.Center
             ) {
-                Column(
+                KashishSurfaceCard(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp)
+                        .fillMaxWidth(0.94f)
+                        .widthIn(max = 460.dp)
+                        .fillMaxHeight(0.84f)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {},
+                    shape = RoundedCornerShape(26.dp),
+                    containerColor = t.cardSolid.copy(alpha = 0.96f),
+                    borderColor = t.cardBorder
                 ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                    ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -3770,7 +3815,7 @@ fun NativePrepareExamScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .background(t.cardSubtle)
+                                    .background(t.cardSubtle.copy(alpha = 0.94f))
                                     .border(1.dp, t.cardBorder, RoundedCornerShape(14.dp))
                                     .kashishTouchClickable(pressedScale = 0.98f) {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -3785,7 +3830,7 @@ fun NativePrepareExamScreen(
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
-                                                .background(t.card)
+                                                .background(t.cardSolid)
                                                 .border(1.dp, t.cardBorder, RoundedCornerShape(6.dp))
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
@@ -3826,6 +3871,7 @@ fun NativePrepareExamScreen(
                             }
                         }
                     }
+                }
                 }
             }
         }

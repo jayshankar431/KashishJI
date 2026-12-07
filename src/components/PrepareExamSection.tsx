@@ -2978,14 +2978,20 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
       {chapterPickerSubject && (
         <div
           onClick={() => setChapterPickerSubject(null)}
-          className="fixed inset-0 z-[1390] bg-black/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-2.5 sm:p-4"
+          style={{
+            backdropFilter: 'blur(28px) saturate(150%)',
+            WebkitBackdropFilter: 'blur(28px) saturate(150%)',
+          }}
+          className="fixed inset-0 z-[1390] bg-black/60 backdrop-blur-2xl flex items-end sm:items-center justify-center p-2.5 sm:p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             style={{
-              backgroundColor: 'var(--card-solid)',
+              backgroundColor: 'color-mix(in srgb, var(--card-solid) 88%, transparent)',
               borderColor: 'var(--card-border)',
-              boxShadow: '0 14px 40px rgba(0,0,0,0.55)',
+              backdropFilter: 'blur(36px) saturate(165%)',
+              WebkitBackdropFilter: 'blur(36px) saturate(165%)',
+              boxShadow: '0 20px 56px rgba(0,0,0,0.62)',
             }}
             className="w-full max-w-md max-h-[84dvh] rounded-3xl border p-4 sm:p-5 flex flex-col gap-3.5"
           >
@@ -3083,9 +3089,13 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                       setChapterClassFilter(tab.key);
                     }}
                     style={{
-                      backgroundColor: active ? 'var(--accent)' : 'var(--card-subtle)',
+                      backgroundColor: active
+                        ? 'var(--accent)'
+                        : 'color-mix(in srgb, var(--card-subtle) 86%, transparent)',
                       borderColor: active ? 'var(--accent)' : 'var(--card-border)',
                       color: active ? 'var(--accent-text)' : 'var(--text)',
+                      backdropFilter: 'blur(18px)',
+                      WebkitBackdropFilter: 'blur(18px)',
                     }}
                     className="min-h-[38px] rounded-xl border text-xs font-bold cursor-pointer transition-colors"
                   >
@@ -3113,9 +3123,11 @@ export const PrepareExamSection: React.FC<PrepareExamSectionProps> = ({ onBack }
                         launchSubjectOrChapter(chapterPickerSubject, ch);
                       }}
                       style={{
-                        backgroundColor: 'var(--card-subtle)',
+                        backgroundColor: 'color-mix(in srgb, var(--card-subtle) 88%, transparent)',
                         borderColor: 'var(--card-border)',
                         color: 'var(--text)',
+                        backdropFilter: 'blur(22px) saturate(140%)',
+                        WebkitBackdropFilter: 'blur(22px) saturate(140%)',
                       }}
                       className="w-full min-h-[52px] px-3.5 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-2.5 hover:border-[var(--accent)] active:scale-[0.985] transition-all cursor-pointer"
                     >
