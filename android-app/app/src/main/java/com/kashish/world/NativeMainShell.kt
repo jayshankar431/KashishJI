@@ -562,6 +562,7 @@ fun NativeMainShell(
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
+                            .zIndex(10f)
                             .fillMaxWidth()
                     ) {
                         NativeBottomNavBar(

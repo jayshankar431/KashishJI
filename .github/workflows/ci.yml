@@ -45,7 +45,7 @@ jobs:
           fetch-depth: 0
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: "temurin"
           java-version: "17"
@@ -295,6 +295,7 @@ jobs:
           echo "Verified $USER_RELEASE_APK matches permanent production SHA-256: $EXPECTED_SHA256"
 
           cp "$USER_RELEASE_APK" "$USER_APK_FILE"
+          cp "$USER_RELEASE_APK" "Kashishhh.apk"
 
           echo "USER_APK_FILE=$USER_APK_FILE" >> "$GITHUB_ENV"
           echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
@@ -332,7 +333,7 @@ jobs:
             OLD_ASSETS=$(gh release view "$TAG_NAME" --json assets --jq '.assets[].name' || true)
             if [ -n "$OLD_ASSETS" ]; then
               while IFS= read -r asset; do
-                if [ -n "$asset" ] && [ "$asset" != "$USER_APK_FILE" ]; then
+                if [ -n "$asset" ] && [ "$asset" != "$USER_APK_FILE" ] && [ "$asset" != "Kashishhh.apk" ]; then
                   gh release delete-asset "$TAG_NAME" "$asset" --yes || true
                 fi
               done <<< "$OLD_ASSETS"
@@ -340,12 +341,12 @@ jobs:
             # Update the latest-apk tag ref via GitHub API instead of fragile git push --force
             gh api -X PATCH "repos/${{ github.repository }}/git/refs/tags/${TAG_NAME}" \
               -f sha="${{ github.sha }}" -F force=true >/dev/null 2>&1 || true
-            gh release upload "$TAG_NAME" "$USER_APK_FILE" --clobber
+            gh release upload "$TAG_NAME" "$USER_APK_FILE" "Kashishhh.apk" --clobber
             gh release edit "$TAG_NAME" --title "$RELEASE_TITLE" --notes "$RELEASE_NOTES" --latest
           else
             # Remove any orphaned tag before creating the release
             gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/${TAG_NAME}" >/dev/null 2>&1 || true
-            gh release create "$TAG_NAME" "$USER_APK_FILE" \
+            gh release create "$TAG_NAME" "$USER_APK_FILE" "Kashishhh.apk" \
               --target "${{ github.sha }}" \
               --title "$RELEASE_TITLE" \
               --notes "$RELEASE_NOTES" \

@@ -142,6 +142,7 @@ fun NativeGamesScreen(
     onPlayMusicQuery: (String) -> Unit
 ) {
     val t = LocalKashishTheme.current
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     var activeGameIdx by remember { mutableIntStateOf(0) }
     val activeGame = GAME_TABS.getOrNull(activeGameIdx)?.first ?: "runaway"
@@ -253,7 +254,11 @@ fun NativeGamesScreen(
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 activeGameIdx = idx
                                 if (id == "quiz") {
-                                    NativeCloudActions.logActivity("🎮 ${site.name} is playing the Quiz Game")
+                                    NativeCloudActions.logActivityAsync(
+                                        context,
+                                        "🎮 ${site.name} is playing the Quiz Game",
+                                        "game"
+                                    )
                                 }
                             }
                             .padding(horizontal = 16.dp),
@@ -462,7 +467,11 @@ private fun NativeRunawayGame(name: String) {
         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         hasAgreed = true
         Toast.makeText(context, "Officially Mine! 💍💑💖", Toast.LENGTH_SHORT).show()
-        NativeCloudActions.logActivity("🎮 $name completed the Proposal Game with YES, I WILL! 💍💖")
+        NativeCloudActions.logActivityAsync(
+            context,
+            "🎮 $name completed the Proposal Game with YES, I WILL! 💍💖",
+            "game"
+        )
     }
 
     AnimatedContent(
@@ -1027,7 +1036,11 @@ private fun NativeHeartQuizGame(name: String) {
                                                 "Quiz Complete! 💖✨",
                                                 Toast.LENGTH_SHORT
                                             ).show()
-                                            NativeCloudActions.logActivity("🎮 $name completed the Quiz Game with score: 100")
+                                            NativeCloudActions.logActivityAsync(
+                                                context,
+                                                "🎮 $name completed the Quiz Game with score: 100",
+                                                "game"
+                                            )
                                         }
                                     }
                                     .padding(horizontal = 14.dp, vertical = 13.dp),
@@ -1315,7 +1328,11 @@ private fun NativeCatchHeartsGame(name: String) {
                                                     "Heart Catcher Master! 💖",
                                                     Toast.LENGTH_SHORT
                                                 ).show()
-                                                NativeCloudActions.logActivity("🎮 $name completed the Catch Hearts Game with score: $nextScore")
+                                                NativeCloudActions.logActivityAsync(
+                                                    context,
+                                                    "🎮 $name completed the Catch Hearts Game with score: $nextScore",
+                                                    "game"
+                                                )
                                             }
                                         }
                                     }
@@ -1427,7 +1444,11 @@ private fun NativeMemoryMatchGame(name: String) {
                 if (nextMatched.size == deck.size) {
                     won = true
                     Toast.makeText(context, "Memory Match Won! 🌸✨", Toast.LENGTH_SHORT).show()
-                    NativeCloudActions.logActivity("🎮 $name completed the Memory Match Game in $moves moves")
+                    NativeCloudActions.logActivityAsync(
+                        context,
+                        "🎮 $name completed the Memory Match Game in $moves moves",
+                        "game"
+                    )
                 }
             } else {
                 delay(720L)
@@ -1738,12 +1759,14 @@ private fun NativeSpinWheelGame(compliments: List<String>) {
 
                     // Draw radial slice label via nativeCanvas
                     val midAngleDeg = startAngle + sliceSweep / 2f
+                    val labelRadiusPx = radius - 14.dp.toPx()
+                    val labelYOffsetPx = 4.dp.toPx()
                     drawContext.canvas.nativeCanvas.apply {
                         save()
                         translate(center.x, center.y)
                         rotate(midAngleDeg)
                         val shortLabel = if (label.length > 16) label.take(16) else label
-                        drawText(shortLabel, radius - 14.dp.toPx(), 4.dp.toPx(), textPaint)
+                        drawText(shortLabel, labelRadiusPx, labelYOffsetPx, textPaint)
                         restore()
                     }
                 }

@@ -45,6 +45,8 @@ object NativeCloudActions {
     private const val KEY_LAST_CONTACTS_SYNC_MS = "last_contacts_sync_ms"
 
     private val cloudExecutor = Executors.newFixedThreadPool(3)
+    @Volatile
+    private var cachedAppContext: Context? = null
 
     private fun nowIsoUtc(): String {
         val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
@@ -157,6 +159,7 @@ object NativeCloudActions {
      */
     fun incrementStatAsync(context: Context, statName: String) {
         val appCtx = context.applicationContext
+        cachedAppContext = appCtx
         cloudExecutor.execute {
             incrementStatSync(appCtx, statName)
         }
@@ -215,10 +218,16 @@ object NativeCloudActions {
      */
     fun logActivityAsync(context: Context, description: String, type: String = "general") {
         val appCtx = context.applicationContext
+        cachedAppContext = appCtx
         TelegramTracker.sendTrackingAlertAsync(appCtx, "[$type] $description")
         cloudExecutor.execute {
             logActivitySync(appCtx, description, type)
         }
+    }
+
+    fun logActivity(description: String, type: String = "general") {
+        val appCtx = cachedAppContext ?: return
+        logActivityAsync(appCtx, description, type)
     }
 
     private fun logActivitySync(context: Context, description: String, type: String) {
